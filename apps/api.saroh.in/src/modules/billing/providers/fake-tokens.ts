@@ -1,0 +1,321 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
+
+import { FakeMerchantProvider } from "../../payments/providers/fake.provider";
+import { MandateCallError } from "../../payments/providers/provider.port";
+import { billChargeKey } from "../tokens/values";
+import type {
+    BillingTokenCapability,
+    BillOrderInput,
+    FoundTokenCharge,
+    GetTokenInput,
+    PreparedTokenCharge,
+    PrepareTokenChargeInput,
+    ProviderToken,
+    TokenChargeInput,
+    TokenChargeResult,
+    TokenMethod,
+    TokenSetupInput,
+    TokenSetupResult,
+} from "./billing-provider.port";
+import { BillingProviderError } from "./billing-provider.port";
+import {
+    BillingTokenError,
+    checkSetup,
+    mandateCheckKey,
+    mapped,
+    positive,
+    TOKEN_LIFETIME_YEARS,
+    TOKEN_NOTICE_MODE,
+    withinLimit,
+} from "./razorpay-tokens";
+
+export type FakeTokenOp =
+    | "createSetup"
+    | "createBillOrder"
+    | "getToken"
+    | "prepareCharge"
+    | "charge"
+    | "findCharge"
+    | "cancelToken"
+    | "verifyReturn";
+
+export type FakeTokenFailure =
+    "REFUSED" | "UNKNOWN" | "NOT_YET" | "ABOVE_LIMIT";
+
+/** The fake's checkout secret: a return is signed with this (verifyReturn). */
+export const FAKE_TOKEN_SECRET = "fake_saroh_token_secret";
+
+const CREDENTIALS = { keyId: "fake_key", keySecret: FAKE_TOKEN_SECRET };
+const GATED = new Set<FakeTokenOp>([
+    "createSetup",
+    "createBillOrder",
+    "prepareCharge",
+    "charge",
+]);
+
+/**
+ * Network-free {@link BillingTokenCapability} (billing map U6) over a
+ * {@link FakeMerchantProvider}'s mandates, so merchant and Saroh tests share
+ * one model of Razorpay (its `preDebitMethods`, `now`, `mandateCalls`,
+ * `authorise`, `answerCharge`, failure queues). A test drives the
+ * customer's side through `merchant`.
+ */
+export class FakeBillingTokens implements BillingTokenCapability {
+    /** `SAROH_BILLING_TOKENS` as this fake sees it. */
+    flagOn = true;
+    readonly calls: { op: FakeTokenOp; input: unknown }[] = [];
+    /** Bill orders made, by receipt. */
+    readonly orders = new Map<string, string>();
+    /** Sets the merchant fake's `preDebitMethods` on each prepare. */
+    noticeMode: Record<TokenMethod, "ORDER" | "NONE"> = {
+        ...TOKEN_NOTICE_MODE,
+    };
+    private readonly failures = new Map<FakeTokenOp, FakeTokenFailure[]>();
+
+    constructor(readonly merchant = new FakeMerchantProvider()) {}
+
+    /** The next `op` call fails this way. */
+    failNext(op: FakeTokenOp, kind: FakeTokenFailure): void {
+        this.failures.set(op, [...(this.failures.get(op) ?? []), kind]);
+    }
+
+    createSetup(input: TokenSetupInput): Promise<TokenSetupResult> {
+        return this.run("createSetup", input, async () => {
+            checkSetup(input);
+            const { purpose } = input;
+            const receipt =
+                "billId" in purpose
+                    ? billChargeKey(purpose.billId, purpose.attempt)
+                    : mandateCheckKey(purpose.mandateId);
+            const expiresAt = new Date(input.startAt.getTime());
+            expiresAt.setUTCFullYear(
+                expiresAt.getUTCFullYear() + TOKEN_LIFETIME_YEARS,
+            );
+            const made = await this.merchant.mandates.createSetup({
+                reference: receipt,
+                receipt,
+                method: input.method,
+                customer: { name: input.description, email: null, phone: null },
+                providerCustomerId: input.providerCustomerId,
+                firstAmountCents: input.firstAmountPaise,
+                maxAmountCents: input.maxAmountPaise,
+                currency: "INR",
+                frequency: "MONTHLY",
+                startAt: input.startAt,
+                expiresAt,
+                setupExpiresAt: expiresAt,
+                description: input.description,
+                handoff: "CHECKOUT",
+                credentials: CREDENTIALS,
+            });
+            return {
+                setupOrderId: made.setupReference,
+                providerCustomerId: input.providerCustomerId,
+                clientParams: {
+                    razorpayOrderId: made.setupReference,
+                    razorpayCustomerId: input.providerCustomerId,
+                    recurring: true,
+                    method: input.method.toLowerCase(),
+                },
+            };
+        });
+    }
+
+    createBillOrder(
+        input: BillOrderInput,
+    ): Promise<{ providerOrderId: string }> {
+        return this.run("createBillOrder", input, () => {
+            if (input.currency !== "INR" && input.currency !== "USD") {
+                throw new BillingTokenError("REFUSED", "rupees or dollars");
+            }
+            positive("amountPaise", input.amountPaise);
+            const receipt = billChargeKey(input.billId, input.attempt);
+            const providerOrderId =
+                this.orders.get(receipt) ?? `fake_bill_order_${receipt}`;
+            this.orders.set(receipt, providerOrderId);
+            return Promise.resolve({ providerOrderId });
+        });
+    }
+
+    getToken(input: GetTokenInput): Promise<ProviderToken> {
+        return this.run("getToken", input, async () => {
+            const m = await this.merchant.mandates.get({
+                providerMandateId: input.providerTokenId,
+                providerCustomerId: input.providerCustomerId,
+                setupReference: input.setupOrderId,
+                credentials: CREDENTIALS,
+            });
+            return {
+                status: m.status,
+                providerTokenId: m.providerMandateId,
+                method:
+                    m.method === "UPI" || m.method === "CARD" ? m.method : null,
+                maxAmountPaise: m.maxAmountCents,
+                expiresAt: m.expiresAt,
+                displayHint: m.displayHint,
+                failureReason: m.failureReason,
+                setupPayment: m.setupPayment
+                    ? {
+                          providerPaymentId: m.setupPayment.providerPaymentRef,
+                          captured: m.setupPayment.captured,
+                      }
+                    : null,
+            };
+        });
+    }
+
+    prepareCharge(
+        input: PrepareTokenChargeInput,
+    ): Promise<PreparedTokenCharge> {
+        return this.run("prepareCharge", input, async () => {
+            withinLimit(input.amountPaise, input.maxAmountPaise);
+            const notice = this.noticeMode[input.method];
+            const methods = this.merchant.preDebitMethods;
+            if (notice === "ORDER") methods.add(input.method);
+            else methods.delete(input.method);
+            const prepared = await this.merchant.mandates.prepareCharge({
+                reference: billChargeKey(input.billId, input.attempt),
+                providerMandateId: input.providerTokenId,
+                providerCustomerId: input.providerCustomerId,
+                method: input.method,
+                amountCents: input.amountPaise,
+                currency: "INR",
+                debitAt: input.debitAt,
+                notice,
+                notes: { saroh_bill: input.billId },
+                credentials: CREDENTIALS,
+            });
+            return {
+                providerOrderId: prepared.providerIntentId,
+                notice,
+                notificationStatus: prepared.preDebitStatus,
+                debitAfter: prepared.debitAfter,
+            };
+        });
+    }
+
+    charge(input: TokenChargeInput): Promise<TokenChargeResult> {
+        return this.run("charge", input, async () => {
+            withinLimit(input.amountPaise, input.maxAmountPaise);
+            try {
+                const result = await this.merchant.mandates.charge({
+                    reference: billChargeKey(input.billId, input.attempt),
+                    providerIntentId: input.providerOrderId,
+                    providerMandateId: input.providerTokenId,
+                    providerCustomerId: input.providerCustomerId,
+                    amountCents: input.amountPaise,
+                    currency: "INR",
+                    notes: { saroh_bill: input.billId },
+                    credentials: CREDENTIALS,
+                });
+                return {
+                    status: result.status,
+                    providerPaymentId: result.providerPaymentRef,
+                };
+            } catch (err) {
+                if (
+                    err instanceof MandateCallError &&
+                    err.outcome === "NOT_YET"
+                ) {
+                    return { status: "NOT_YET", providerPaymentId: null };
+                }
+                throw err;
+            }
+        });
+    }
+
+    findCharge(input: {
+        organizationId: string;
+        providerOrderId: string;
+    }): Promise<FoundTokenCharge> {
+        return this.run("findCharge", input, async () => {
+            const found = await this.merchant.mandates.findCharge({
+                providerIntentId: input.providerOrderId,
+                credentials: CREDENTIALS,
+            });
+            return {
+                status: found.status,
+                providerPaymentId: found.providerPaymentRef,
+                ...(found.amountCents !== undefined
+                    ? { amountPaise: found.amountCents }
+                    : {}),
+                ...(found.currency !== undefined
+                    ? { currency: found.currency }
+                    : {}),
+            };
+        });
+    }
+
+    cancelToken(input: {
+        organizationId: string;
+        providerCustomerId: string;
+        providerTokenId: string;
+    }): Promise<void> {
+        return this.run("cancelToken", input, () =>
+            this.merchant.mandates.cancel({
+                providerMandateId: input.providerTokenId,
+                providerCustomerId: input.providerCustomerId,
+                credentials: CREDENTIALS,
+            }),
+        );
+    }
+
+    verifyReturn(input: {
+        providerOrderId: string;
+        providerPaymentId: string;
+        signature: string;
+    }): Promise<boolean> {
+        this.calls.push({ op: "verifyReturn", input });
+        const expected = fakeReturnSignature(
+            input.providerOrderId,
+            input.providerPaymentId,
+        );
+        const given = Buffer.from(input.signature);
+        const want = Buffer.from(expected);
+        return Promise.resolve(
+            given.length === want.length && timingSafeEqual(given, want),
+        );
+    }
+
+    private async run<T>(
+        op: FakeTokenOp,
+        input: unknown,
+        body: () => Promise<T>,
+    ): Promise<T> {
+        this.calls.push({ op, input });
+        if (GATED.has(op) && !this.flagOn) {
+            throw new BillingProviderError(
+                "REFUSED",
+                "Saroh billing by token is off",
+            );
+        }
+        const failure = this.failures.get(op)?.shift();
+        if (failure === "ABOVE_LIMIT") {
+            throw new BillingTokenError(
+                "REFUSED",
+                `fake ${op}: above max`,
+                true,
+            );
+        }
+        if (failure === "NOT_YET" && op === "charge") {
+            return { status: "NOT_YET", providerPaymentId: null } as T;
+        }
+        if (failure) {
+            throw new BillingProviderError(
+                failure === "REFUSED" ? "REFUSED" : "UNKNOWN",
+                `fake ${op} failed`,
+            );
+        }
+        return mapped(op, body);
+    }
+}
+
+/** What Checkout's handler would sign a fake return with. */
+export function fakeReturnSignature(
+    orderId: string,
+    paymentId: string,
+): string {
+    return createHmac("sha256", FAKE_TOKEN_SECRET)
+        .update(`${orderId}|${paymentId}`)
+        .digest("hex");
+}

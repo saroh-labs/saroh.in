@@ -4,6 +4,7 @@ import { Module } from "@nestjs/common";
 import { env } from "../../env";
 import { BillingModule } from "../billing/billing.module";
 import { billingProviderFactoryProvider } from "../billing/providers/provider.factory";
+import { FeatureFlagModule } from "../feature-flags/feature-flags.module";
 import { JobHandlerRegistry } from "../jobs/job-handler.registry";
 import { JobsModule } from "../jobs/jobs.module";
 import { OrganizationContextModule } from "../organizations/organization-context.module";
@@ -30,6 +31,8 @@ const CHAIN_CHECK_MS = 6 * 60 * 60 * 1000;
 @Module({
     imports: [
         BillingModule,
+        // The billing provider factory asks flags (billing map U6).
+        FeatureFlagModule,
         JobsModule,
         OrganizationContextModule,
         PricingModule,

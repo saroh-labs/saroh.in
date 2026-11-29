@@ -2,10 +2,12 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 
 import { Logger } from "@nestjs/common";
 
+import type { FeatureFlagService } from "../../feature-flags/feature-flags.service";
 import type {
     BillingCustomer,
     BillingEventPhase,
     BillingProvider,
+    BillingTokenCapability,
     CancelSubscriptionOptions,
     CheckoutStatus,
     CreateOrderInput,
@@ -41,6 +43,7 @@ import {
     razorpayPaidCharges,
     razorpayRefundOrDispute,
 } from "./razorpay-reconcile";
+import { SarohRazorpayTokens } from "./razorpay-tokens";
 
 /** How long one call to Razorpay may take (Node's fetch has no deadline). */
 const CALL_TIMEOUT_MS = 15_000;
@@ -285,6 +288,17 @@ export class RazorpayBillingProvider implements BillingProvider {
     readonly orders: ProviderOrderCapability = {
         createOrder: (input) => this.createOrder(input),
     };
+
+    /**
+     * Saroh billing on tokens (billing map U6): set when the factory hands
+     * over the flags service, which the adapter asks before each set-up and
+     * charge. No caller yet (U7).
+     */
+    readonly tokens?: BillingTokenCapability;
+
+    constructor(flags?: Pick<FeatureFlagService, "isEnabled">) {
+        if (flags) this.tokens = new SarohRazorpayTokens(flags);
+    }
 
     readonly customers: ProviderCustomerCapability = {
         configured: () =>

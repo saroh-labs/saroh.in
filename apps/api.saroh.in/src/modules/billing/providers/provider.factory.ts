@@ -1,6 +1,8 @@
 import type { Provider } from "@nestjs/common";
 import { NotFoundException } from "@nestjs/common";
 
+import { FeatureFlagService } from "../../feature-flags/feature-flags.service";
+
 import type {
     BillingProvider,
     BillingProviderFactory,
@@ -31,8 +33,11 @@ export class DefaultBillingProviderFactory implements BillingProviderFactory {
     }
 }
 
-function defaultProviders(): BillingProvider[] {
-    return [new RazorpayBillingProvider(), new CashfreeBillingProvider()];
+/** With the flags service, Razorpay also bills by token (billing map U6). */
+export function defaultProviders(
+    flags?: Pick<FeatureFlagService, "isEnabled">,
+): BillingProvider[] {
+    return [new RazorpayBillingProvider(flags), new CashfreeBillingProvider()];
 }
 
 /**
@@ -42,6 +47,7 @@ function defaultProviders(): BillingProvider[] {
  */
 export const billingProviderFactoryProvider: Provider = {
     provide: BILLING_PROVIDER_FACTORY,
-    useFactory: (): BillingProviderFactory =>
-        new DefaultBillingProviderFactory(),
+    inject: [FeatureFlagService],
+    useFactory: (flags: FeatureFlagService): BillingProviderFactory =>
+        new DefaultBillingProviderFactory(defaultProviders(flags)),
 };

@@ -15,6 +15,7 @@ import {
 import { FlagKey } from "../../feature-flags/flags";
 import type { MandateMethod } from "./provider.port";
 import { MandateCallError, supportsMandates } from "./provider.port";
+import { RazorpayMandates } from "./razorpay-mandates";
 import { RazorpayProvider } from "./razorpay.provider";
 
 const CREDS = { keyId: "rzp_test_key", keySecret: "rzp_test_secret_value" };
@@ -845,5 +846,238 @@ describe("cancel", () => {
             ).outcome,
         ).toBe("REFUSED");
         expect(fetchMock).not.toHaveBeenCalled();
+    });
+});
+
+// Saroh billing's token adapter (billing map U6) passes these optional
+// fields; absent, every body is byte for byte what a merchant sent before.
+describe("optional fields Saroh billing passes (merchant default unchanged)", () => {
+    function rawBody(n: number): string {
+        const [, init] = fetchMock.mock.calls[n] as [string, RequestInit];
+        return init.body as string;
+    }
+    const DEFAULT_SETUP_ORDER = {
+        amount: 100,
+        currency: "INR",
+        customer_id: RZP.customerId,
+        method: "upi",
+        receipt: SETUP.reference,
+        payment_capture: true,
+        notes: { saroh_mandate_id: SETUP.reference },
+        token: {
+            max_amount: 180_000,
+            expire_at: 2106259200,
+            frequency: "as_presented",
+        },
+    };
+    function setupAnswers() {
+        fetchMock
+            .mockReturnValueOnce(answer(200, authCustomer()))
+            .mockReturnValueOnce(answer(200, authOrder()));
+    }
+
+    it("startAt: the token's start_time; absent, none", async () => {
+        setupAnswers();
+        await mandates.createSetup(SETUP);
+        expect(rawBody(1)).toBe(JSON.stringify(DEFAULT_SETUP_ORDER));
+
+        fetchMock.mockReset();
+        setupAnswers();
+        await mandates.createSetup({
+            ...SETUP,
+            startAt: new Date(1790093600 * 1000),
+        });
+        expect(call(1).body).toMatchObject({
+            token: { start_time: 1790093600 },
+        });
+    });
+
+    it("providerCustomerId: no customer call, the order is on that customer", async () => {
+        fetchMock.mockReturnValueOnce(answer(200, authOrder()));
+        const result = await mandates.createSetup({
+            ...SETUP,
+            providerCustomerId: "cust_GivenAlready01",
+        });
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(call(0).url).toBe("https://api.razorpay.com/v1/orders");
+        expect(call(0).body).toMatchObject({
+            customer_id: "cust_GivenAlready01",
+        });
+        expect(result.providerCustomerId).toBe("cust_GivenAlready01");
+    });
+
+    it("receipt and notes replace the order's defaults", async () => {
+        fetchMock.mockReturnValueOnce(answer(200, authOrder()));
+        await mandates.createSetup({
+            ...SETUP,
+            providerCustomerId: RZP.customerId,
+            receipt: "sb_cmbill_1",
+            notes: { saroh_bill: "cmbill" },
+        });
+        expect(call(0).body).toMatchObject({
+            receipt: "sb_cmbill_1",
+            notes: { saroh_bill: "cmbill" },
+        });
+    });
+
+    const PREP = {
+        reference: "inv_cminvoice000000000001_1",
+        providerMandateId: RZP.tokenId,
+        providerCustomerId: RZP.customerId,
+        method: "UPI" as MandateMethod,
+        amountCents: 120000,
+        currency: "INR",
+        debitAt: new Date(1790093600 * 1000),
+        credentials: CREDS,
+    };
+    function prepAnswers() {
+        fetchMock
+            .mockReturnValueOnce(answer(200, { items: [] }))
+            .mockReturnValueOnce(answer(200, chargeOrder("created")));
+    }
+
+    it("prepare's default body is unchanged; notice NONE drops the notice on UPI, ORDER adds it on card", async () => {
+        prepAnswers();
+        await mandates.prepareCharge(PREP);
+        expect(rawBody(1)).toBe(
+            JSON.stringify({
+                amount: 120000,
+                currency: "INR",
+                receipt: PREP.reference,
+                payment_capture: true,
+                notes: { saroh_charge: PREP.reference },
+                notification: {
+                    token_id: RZP.tokenId,
+                    payment_after: 1790093600,
+                },
+            }),
+        );
+
+        fetchMock.mockReset();
+        prepAnswers();
+        await mandates.prepareCharge({ ...PREP, notice: "NONE" });
+        expect(call(1).body).not.toHaveProperty("notification");
+
+        fetchMock.mockReset();
+        prepAnswers();
+        await mandates.prepareCharge({
+            ...PREP,
+            method: "CARD",
+            notice: "ORDER",
+        });
+        expect(call(1).body).toHaveProperty("notification");
+    });
+
+    it("prepare and charge take replacement notes", async () => {
+        prepAnswers();
+        await mandates.prepareCharge({ ...PREP, notes: { saroh_bill: "b" } });
+        expect((call(1).body as { notes: unknown }).notes).toEqual({
+            saroh_bill: "b",
+        });
+
+        fetchMock.mockReset();
+        fetchMock
+            .mockReturnValueOnce(answer(200, { items: [] }))
+            .mockReturnValueOnce(answer(200, { id: RZP.customerId }))
+            .mockReturnValueOnce(answer(200, { razorpay_payment_id: "pay_1" }));
+        const charge = {
+            reference: PREP.reference,
+            providerIntentId: RZP.chargeOrderId,
+            providerMandateId: RZP.tokenId,
+            providerCustomerId: RZP.customerId,
+            amountCents: 120000,
+            currency: "INR",
+            credentials: CREDS,
+        };
+        await mandates.charge(charge);
+        expect((call(2).body as { notes: unknown }).notes).toEqual({
+            saroh_charge: PREP.reference,
+        });
+
+        fetchMock.mockReset();
+        fetchMock
+            .mockReturnValueOnce(answer(200, { items: [] }))
+            .mockReturnValueOnce(answer(200, { id: RZP.customerId }))
+            .mockReturnValueOnce(answer(200, { razorpay_payment_id: "pay_1" }));
+        await mandates.charge({ ...charge, notes: { saroh_bill: "b" } });
+        expect((call(2).body as { notes: unknown }).notes).toEqual({
+            saroh_bill: "b",
+        });
+    });
+
+    it("a refusal carries Razorpay's reason code", async () => {
+        fetchMock
+            .mockReturnValueOnce(answer(200, { items: [] }))
+            .mockReturnValueOnce(answer(200, { id: RZP.customerId }))
+            .mockReturnValueOnce(
+                refusal(400, "amount_exceeds_maximum_amount_allowed"),
+            );
+        const err = await outcome(
+            mandates.charge({
+                reference: PREP.reference,
+                providerIntentId: RZP.chargeOrderId,
+                providerMandateId: RZP.tokenId,
+                providerCustomerId: RZP.customerId,
+                amountCents: 120000,
+                currency: "INR",
+                credentials: CREDS,
+            }),
+        );
+        expect(err.reason).toBe("amount_exceeds_maximum_amount_allowed");
+    });
+});
+
+describe("createOrder / findOrderByReceipt (a plain one-time order)", () => {
+    const rp = new RazorpayMandates();
+    const ORDER = {
+        amountCents: 9824,
+        currency: "INR",
+        receipt: "sb_cmbill_1",
+        notes: { saroh_bill: "cmbill" },
+        credentials: CREDS,
+    };
+
+    it("looks for the receipt first, then makes the order captured on payment", async () => {
+        fetchMock
+            .mockReturnValueOnce(answer(200, { items: [] }))
+            .mockReturnValueOnce(answer(200, { id: "order_New0001" }));
+        await expect(rp.createOrder(ORDER)).resolves.toEqual({
+            providerOrderId: "order_New0001",
+        });
+        expect(call(0).url).toBe(
+            "https://api.razorpay.com/v1/orders?receipt=sb_cmbill_1&count=1",
+        );
+        expect(call(1)).toEqual({
+            url: "https://api.razorpay.com/v1/orders",
+            method: "POST",
+            body: {
+                amount: 9824,
+                currency: "INR",
+                receipt: "sb_cmbill_1",
+                payment_capture: true,
+                notes: { saroh_bill: "cmbill" },
+            },
+        });
+    });
+
+    it("an order already made with the receipt is returned, none made", async () => {
+        fetchMock.mockReturnValueOnce(
+            answer(200, {
+                items: [{ id: "order_Old0001", receipt: "sb_cmbill_1" }],
+            }),
+        );
+        await expect(rp.createOrder(ORDER)).resolves.toEqual({
+            providerOrderId: "order_Old0001",
+        });
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("findOrderByReceipt: null when none matches", async () => {
+        fetchMock.mockReturnValueOnce(
+            answer(200, { items: [{ id: "order_X", receipt: "other" }] }),
+        );
+        await expect(
+            rp.findOrderByReceipt("sb_cmbill_1", CREDS),
+        ).resolves.toBeNull();
     });
 });
