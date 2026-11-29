@@ -161,6 +161,10 @@ export async function createFromSetup(
             window.location.assign(started.url);
             return new Promise<never>(() => undefined);
         }
+        if (started.kind === "window") {
+            // Settings › Plan opens the waiting payment's window (U7).
+            return { made: true, href: "/settings/billing" };
+        }
         if (started.kind === "failed") {
             showError(
                 `${businessName} is set up, but ${checkout.name} isn't started yet.`,

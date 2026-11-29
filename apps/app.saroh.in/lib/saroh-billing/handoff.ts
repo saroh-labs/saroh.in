@@ -60,5 +60,25 @@ export function cleanHandoff(value: unknown): CheckoutHandoff | null {
                 ? customerId
                 : null,
         notes: cleanNotes(v.notes),
+        // An autopay setup's order (U7); never a subscription's window.
+        ...(!subscriptionId && v.recurring === true ? { recurring: true } : {}),
     };
+}
+
+const RETURN_SHAPES = {
+    razorpay_order_id: /^order_[A-Za-z0-9]{1,40}$/,
+    razorpay_payment_id: /^pay_[A-Za-z0-9]{1,40}$/,
+    razorpay_signature: /^[a-f0-9]{64}$/i,
+} as const;
+
+/** Razorpay's return, field by field; anything else is left out (actions take any input). */
+export function windowReturnOf(value: unknown): Record<string, string> {
+    const out: Record<string, string> = {};
+    if (!value || typeof value !== "object") return out;
+    const v = value as Record<string, unknown>;
+    for (const [key, shape] of Object.entries(RETURN_SHAPES)) {
+        const given = v[key];
+        if (typeof given === "string" && shape.test(given)) out[key] = given;
+    }
+    return out;
 }

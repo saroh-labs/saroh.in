@@ -1,0 +1,132 @@
+/**
+ * Saroh's billing tokens as rows (billing map U7): which one renewals
+ * charge, and the two writes that let one go. Neither calls Razorpay: a
+ * token marked for cancel is cancelled there by U9's job.
+ *
+ * Lock order: a caller holding `billing-cycle` and the Subscription row
+ * takes mandates last (README).
+ */
+import type { Prisma, SarohMandate } from "@saroh/database";
+
+import { FeatureFlagService } from "../../feature-flags/feature-flags.service";
+import { FlagKey } from "../../feature-flags/flags";
+import type { BillingProviderFactory } from "../providers/billing-provider.port";
+import { collectionOf, newCheckoutCollection } from "./collection";
+
+type Tx = Prisma.TransactionClient;
+
+/** Saroh's own billing on tokens is Razorpay's (DEC-283): the catalogue's billing provider. */
+export const TOKEN_PROVIDER = "RAZORPAY";
+
+export type TokenCancelReason =
+    | "REPLACED"
+    | "CUSTOMER"
+    | "STAFF"
+    | "PLAN_ENDED"
+    | "PROVIDER"
+    | "PROFILE_SWITCHED"
+    | "ABOVE_TOP_STEP"
+    | "BUSINESS_CLOSED";
+
+export type SetupFailure =
+    "setup_replaced" | "setup_refused" | "setup_abandoned";
+
+/** The token renewals charge (`isCurrent`), and a setup in progress (PENDING), each or null. */
+export async function currentTokenInTx(
+    tx: Tx,
+    organizationId: string,
+): Promise<{ current: SarohMandate | null; pending: SarohMandate | null }> {
+    const rows = await tx.sarohMandate.findMany({
+        where: {
+            organizationId,
+            OR: [{ isCurrent: true }, { status: "PENDING" }],
+        },
+        orderBy: { id: "asc" },
+    });
+    return {
+        current: rows.find((m) => m.isCurrent) ?? null,
+        pending: rows.find((m) => m.status === "PENDING") ?? null,
+    };
+}
+
+/**
+ * Saroh stops using a live token: no longer current, cancel requested.
+ * Guarded, so a second call (or a token already ending) marks nothing.
+ * Returns whether it marked.
+ */
+export async function markTokenForCancelInTx(
+    tx: Tx,
+    mandateId: string,
+    reason: TokenCancelReason,
+    now: Date,
+): Promise<boolean> {
+    const marked = await tx.sarohMandate.updateMany({
+        where: {
+            id: mandateId,
+            cancelRequestedAt: null,
+            status: { in: ["ACTIVE", "PAUSED"] },
+        },
+        data: {
+            isCurrent: false,
+            cancelRequestedAt: now,
+            cancelReason: reason,
+        },
+    });
+    return marked.count > 0;
+}
+
+/** A setup that will never be confirmed: PENDING → FAILED. Returns whether it moved. */
+export async function failPendingSetupInTx(
+    tx: Tx,
+    mandateId: string,
+    failureReason: SetupFailure,
+    now: Date,
+): Promise<boolean> {
+    const failed = await tx.sarohMandate.updateMany({
+        where: { id: mandateId, status: "PENDING" },
+        data: { status: "FAILED", failedAt: now, failureReason },
+    });
+    return failed.count > 0;
+}
+
+/**
+ * Whether this business's next checkout is on tokens (billing map U7):
+ * `SAROH_BILLING_TOKENS` for it, the catalogue's billing provider able to
+ * hold tokens, and no live provider subscription. A business already on
+ * `TOKENS` answers true with the flag off, so turning it off never strands
+ * one mid-path. The switch points call it; nothing else does.
+ */
+export async function tokensForNewCheckout(
+    db: Pick<Prisma.TransactionClient, "subscription">,
+    organizationId: string,
+    providers: BillingProviderFactory,
+    flags: Pick<FeatureFlagService, "isEnabled"> = new FeatureFlagService(),
+): Promise<boolean> {
+    const sub = await db.subscription.findUnique({
+        where: { organizationId },
+        select: {
+            status: true,
+            collection: true,
+            providerSubscriptionId: true,
+        },
+    });
+    if (sub?.status !== "CANCELLED" && collectionOf(sub) === "TOKENS") {
+        return true;
+    }
+    let providerHasTokens = false;
+    try {
+        providerHasTokens = Boolean(providers.get(TOKEN_PROVIDER).tokens);
+    } catch {
+        // No such provider configured here: no token path.
+    }
+    return (
+        newCheckoutCollection({
+            flagOn: await flags.isEnabled(
+                FlagKey.SAROH_BILLING_TOKENS,
+                organizationId,
+            ),
+            providerHasTokens,
+            sub,
+        }) === "TOKENS"
+    );
+}

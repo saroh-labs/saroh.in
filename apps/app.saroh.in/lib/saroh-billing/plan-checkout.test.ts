@@ -39,6 +39,23 @@ function calls(
 }
 
 describe("startPlanCheckout", () => {
+    it("a token checkout's window, with no page link, is paid in Settings › Plan (U7)", async () => {
+        const c = calls(
+            { ok: true, data: { kind: "NEW" } },
+            {
+                ok: true,
+                data: {
+                    kind: "NEW",
+                    authorisationUrl: null,
+                    handoff: { orderId: "order_1" },
+                },
+            },
+        );
+        await expect(startPlanCheckout(GROW, c)).resolves.toEqual({
+            kind: "window",
+        });
+    });
+
     it("quotes, then starts the change, then goes to the provider's page", async () => {
         const c = calls(
             { ok: true, data: { kind: "NEW" } },

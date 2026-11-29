@@ -14,7 +14,7 @@ import type {
     SwitchAuthorise,
 } from "@/lib/billing-profiles/view";
 
-import { cleanHandoff } from "./handoff";
+import { cleanHandoff, windowReturnOf } from "./handoff";
 import type {
     AddonsView,
     ChangeQuote,
@@ -292,14 +292,14 @@ const CONFIRM_STATES = new Set([
  * with Razorpay and move the plan if it's paid. Safe to ask again; a
  * failure to ask reads as still waiting, never as a reason to pay again.
  */
-export async function confirmCheckoutAction(): Promise<
-    ApiResult<ConfirmResult>
-> {
+export async function confirmCheckoutAction(
+    returned?: unknown,
+): Promise<ApiResult<ConfirmResult>> {
     const res = await forgetGateAfter(
         await send<ConfirmResult>(
             "/billing/checkout/confirm",
             "We couldn't check your payment just now. If you've paid, you don't need to pay again.",
-            { method: "POST" },
+            { method: "POST", body: JSON.stringify(windowReturnOf(returned)) },
         ),
     );
     if (!res.ok) return res;

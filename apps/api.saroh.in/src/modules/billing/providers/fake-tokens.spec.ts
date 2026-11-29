@@ -204,5 +204,38 @@ describe("FakeBillingTokens", () => {
                 signature,
             }),
         ).resolves.toBe(false);
+        await expect(
+            fake.verifyReturn({
+                providerOrderId: "order_1",
+                providerPaymentId: "pay_1",
+                signature: "zz".repeat(32),
+            }),
+        ).resolves.toBe(false);
+    });
+
+    it("pay: findCharge on a setup or bill order says what the customer did; unpaid is NONE", async () => {
+        const setup = await fake.createSetup(setupInput());
+        const order = await fake.createBillOrder({
+            organizationId: ORG,
+            billId: BILL,
+            attempt: 2,
+            amountPaise: 7_832,
+            currency: "INR",
+        });
+        const find = (providerOrderId: string) =>
+            fake.findCharge({ organizationId: ORG, providerOrderId });
+        await expect(find(setup.setupOrderId)).resolves.toMatchObject({
+            status: "NONE",
+        });
+        await expect(find(order.providerOrderId)).resolves.toMatchObject({
+            status: "NONE",
+        });
+        fake.pay(order.providerOrderId, "pay_1", 7_832);
+        await expect(find(order.providerOrderId)).resolves.toEqual({
+            status: "SUCCEEDED",
+            providerPaymentId: "pay_1",
+            amountPaise: 7_832,
+            currency: "INR",
+        });
     });
 });

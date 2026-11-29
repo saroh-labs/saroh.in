@@ -32,6 +32,8 @@ export interface QuoteAnswer {
 export interface ChangeAnswer {
     kind: QuoteAnswer["kind"];
     authorisationUrl?: string | null;
+    /** A token checkout's window (U7): paid in Settings › Plan, where it continues. */
+    handoff?: unknown;
 }
 
 export type ApiAnswer<T> =
@@ -45,6 +47,8 @@ export interface PlanCheckoutCalls {
 export type PlanCheckoutResult =
     /** Off to the provider's page to authorise it. */
     | { kind: "authorise"; url: string }
+    /** Paid in Razorpay's window, which Settings › Plan opens (U7). */
+    | { kind: "window" }
     /** Nothing to authorise: on Free, or on the plan already. */
     | { kind: "done" }
     /** It couldn't be started; the business stays on Free. */
@@ -95,6 +99,7 @@ export async function startPlanCheckout(
     if (!change.ok) return { kind: "failed", error: CHECKOUT_FAILED };
     const url = authorisationPage(change.data.authorisationUrl);
     if (url) return { kind: "authorise", url };
+    if (change.data.handoff) return { kind: "window" };
     return change.data.kind === "TO_FREE"
         ? { kind: "done" }
         : { kind: "failed", error: CHECKOUT_FAILED };

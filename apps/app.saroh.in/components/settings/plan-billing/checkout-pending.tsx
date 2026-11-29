@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 
 import { ViewerDate } from "@/components/shared/dates/viewer-date";
 import type { PendingCheckout } from "@/lib/saroh-billing/plan-view";
+import type { WindowReturn } from "@/lib/saroh-billing/razorpay-window";
 import { openRazorpayWindow } from "@/lib/saroh-billing/razorpay-window";
 
 import { runAction } from "@/lib/api/run-action";
@@ -34,12 +35,16 @@ export function CheckoutPending({ pending }: { pending: PendingCheckout }) {
     async function resume() {
         const handoff = pending.handoff;
         if (!handoff) return;
+        let returned: WindowReturn | undefined;
         const outcome = await runAction(
-            () => openRazorpayWindow(handoff, pending.planName),
+            () =>
+                openRazorpayWindow(handoff, pending.planName, (r) => {
+                    returned = r;
+                }),
             { setBusy: setOpening },
         );
         if (!outcome) return;
-        if (outcome === "paid") await confirm(8);
+        if (outcome === "paid") await confirm(8, undefined, returned);
         else if (outcome === "unavailable") {
             showError(
                 "Razorpay's payment window couldn't open.",

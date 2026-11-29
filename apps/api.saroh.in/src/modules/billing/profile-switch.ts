@@ -9,6 +9,15 @@ import { billedByProvider, paidUntil } from "./change-timing";
 import { periodEnd } from "./checkout-quote";
 import { enqueueProviderCancel } from "./provider-cancel.job";
 import { FIRST_MONTH_KEY } from "./saroh-invoice-terms";
+import { chargeInFlight } from "./tokens/bill-state";
+import { refreezeOpenBillsInTx } from "./tokens/bills";
+import { collectionOf } from "./tokens/collection";
+import { lockSubInTx, openBillsInTx } from "./tokens/token-moves";
+import {
+    currentTokenInTx,
+    failPendingSetupInTx,
+    markTokenForCancelInTx,
+} from "./tokens/tokens";
 
 type Tx = Prisma.TransactionClient;
 type Db = Pick<Tx, "organization" | "billingCheckout">;
@@ -205,6 +214,14 @@ export async function profileMoveInTx(
     to: string,
     now: Date,
 ): Promise<ProfileMove> {
+    // Read without a lock first: the token path takes billing-cycle before the row.
+    const peek = await tx.subscription.findUnique({
+        where: { organizationId },
+        select: { collection: true, providerSubscriptionId: true },
+    });
+    if (collectionOf(peek) === "TOKENS") {
+        return profileMoveTokensInTx(tx, organizationId, to, now);
+    }
     await tx.$queryRaw`SELECT "id" FROM "Subscription" WHERE "organizationId" = ${organizationId} FOR UPDATE`;
     await assertProfileFitsEditionInTx(tx, organizationId, to);
     const state = await profileSwitchStateInTx(tx, organizationId);
@@ -396,4 +413,45 @@ async function giveUpInTx(
         providerSubscriptionId: checkout.providerSubscriptionId,
         atCycleEnd: false,
     });
+}
+
+/**
+ * Another billing profile (switch point 10): billed to it from now; the
+ * open renewal bill takes its supply. A token on another profile's
+ * customer can't charge it, so autopay is off until Set up autopay (U16).
+ */
+export async function profileMoveTokensInTx(
+    tx: Tx,
+    organizationId: string,
+    to: string,
+    now: Date,
+): Promise<ProfileMove> {
+    await lockSubInTx(tx, organizationId);
+    await assertProfileFitsEditionInTx(tx, organizationId, to);
+    const org = await tx.organization.findUniqueOrThrow({
+        where: { id: organizationId },
+        select: { billingProfileId: true },
+    });
+    const from = org.billingProfileId;
+    if (from === to) return { kind: "none" };
+    const open = await openBillsInTx(tx, organizationId);
+    if (open.some((b) => b.charges.some(chargeInFlight))) {
+        throw new ConflictException({
+            message: CHECKOUT_WAITING_MESSAGE,
+            details: { field: "billingProfile", code: CHECKOUT_WAITING },
+        });
+    }
+    await tx.organization.update({
+        where: { id: organizationId },
+        data: { billingProfileId: to },
+    });
+    await refreezeOpenBillsInTx(tx, organizationId, now);
+    const { current, pending } = await currentTokenInTx(tx, organizationId);
+    if (current && current.billingProfileId !== to) {
+        await markTokenForCancelInTx(tx, current.id, "PROFILE_SWITCHED", now);
+    }
+    if (pending && pending.billingProfileId !== to) {
+        await failPendingSetupInTx(tx, pending.id, "setup_abandoned", now);
+    }
+    return { kind: "applied", from };
 }

@@ -66,6 +66,7 @@ import {
 import { billingProviderFactoryProvider } from "./providers/provider.factory";
 import { SarohInvoicesService } from "./saroh-invoices.service";
 import { SubscriptionsService } from "./subscriptions.service";
+import { TokenCheckoutService } from "./tokens/token-checkout.service";
 import { UpgradePromptsService } from "./upgrade-prompts";
 import { UpgradePromptsController } from "./upgrade-prompts.controller";
 
@@ -149,6 +150,8 @@ const CHAIN_CHECK_MS = 6 * 60 * 60 * 1000;
         PlanChangeNoticeHandler,
         BillingWebhookService,
         CheckoutService,
+        // Checkout on Saroh's own bills (billing map U7).
+        TokenCheckoutService,
         CheckoutConfirmService,
         ProviderPlanSyncService,
         ProviderCancelHandler,

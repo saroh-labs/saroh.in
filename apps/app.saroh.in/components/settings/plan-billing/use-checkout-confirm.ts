@@ -7,6 +7,7 @@ import { useCallback, useRef, useState } from "react";
 import { afterSettingsSave } from "@/lib/query/invalidate";
 import { confirmCheckoutAction } from "@/lib/saroh-billing/billing-actions";
 import type { ConfirmResult } from "@/lib/saroh-billing/plan-view";
+import type { WindowReturn } from "@/lib/saroh-billing/razorpay-window";
 
 /** How a confirm is going: asking, still waiting for Razorpay, or settled. */
 export type ConfirmPhase = "idle" | "checking" | "waiting" | "settled";
@@ -24,13 +25,17 @@ export function useCheckoutConfirm(planName: string) {
     const busy = useRef(false);
 
     const confirm = useCallback(
-        async (tries = 1, gapMs = 2500): Promise<ConfirmResult["state"]> => {
+        async (
+            tries = 1,
+            gapMs = 2500,
+            returned?: WindowReturn,
+        ): Promise<ConfirmResult["state"]> => {
             if (busy.current) return "waiting";
             busy.current = true;
             setPhase("checking");
             try {
                 for (let i = 0; i < tries; i += 1) {
-                    const res = await confirmCheckoutAction();
+                    const res = await confirmCheckoutAction(returned);
                     const state = res.ok ? res.data.state : "waiting";
                     if (state !== "waiting") {
                         setPhase("settled");

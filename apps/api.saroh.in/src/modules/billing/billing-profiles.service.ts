@@ -21,6 +21,7 @@ import {
 import { nonEmpty, profileIsIndian } from "./billing-details";
 import { enqueueBillingProfileSync } from "./billing-profile-sync";
 import { CATALOGUE_BILLING_PROVIDER } from "./provider-plan-sync.service";
+import { refreezeBillsOfProfile } from "./tokens/token-moves";
 
 /**
  * Billing profiles (DEC-167): who Saroh bills — a legal name, GSTIN,
@@ -590,24 +591,32 @@ export class BillingProfilesService {
         id: string,
         input: BillingProfileInput,
     ): Promise<{ profile: BillingProfileView; businesses: number }> {
+        let supplyChanged: boolean;
         try {
-            await prisma.$transaction(async (tx) => {
+            supplyChanged = await prisma.$transaction(async (tx) => {
                 const current = await tx.billingProfile.findFirst({
                     where: { id, ownerUserId: userId },
-                    select: { gstState: true, country: true },
+                    select: { gstState: true, gstin: true, country: true },
                 });
                 if (!current) throw notFound();
                 const data = profileWrite(input, current);
-                if (Object.keys(data).length === 0) return;
+                if (Object.keys(data).length === 0) return false;
                 if (data.billingEmail) {
                     await assertEmailFree(tx, userId, data.billingEmail, id);
                 }
                 await tx.billingProfile.update({ where: { id }, data });
                 await enqueueBillingProfileSync(tx, id);
+                return (
+                    (data.gstState !== undefined &&
+                        data.gstState !== current.gstState) ||
+                    (data.gstin !== undefined && data.gstin !== current.gstin)
+                );
             });
         } catch (error) {
             throw raceAsTaken(error);
         }
+        // Switch point 10 (billing map U7): open renewal bills take the new supply.
+        if (supplyChanged) await refreezeBillsOfProfile(id, new Date());
         const profile = await this.get(userId, id);
         this.logger.log(
             `billing_profile_updated profile=${id} businesses=${profile.businesses}`,

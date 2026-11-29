@@ -71,8 +71,27 @@ export class FakeBillingTokens implements BillingTokenCapability {
         ...TOKEN_NOTICE_MODE,
     };
     private readonly failures = new Map<FakeTokenOp, FakeTokenFailure[]>();
+    /** What the customer did in the window on a setup or bill order (`pay`). */
+    private readonly paid = new Map<string, FoundTokenCharge>();
 
     constructor(readonly merchant = new FakeMerchantProvider()) {}
+
+    /**
+     * The customer pays (or is declined on) a setup or bill order in the
+     * window: `findCharge` on it then says so, as Razorpay's order does.
+     */
+    pay(
+        providerOrderId: string,
+        providerPaymentId: string,
+        amountPaise: number,
+        status: "SUCCEEDED" | "FAILED" | "PENDING" = "SUCCEEDED",
+    ): void {
+        this.paid.set(providerOrderId, {
+            status,
+            providerPaymentId,
+            ...(status === "SUCCEEDED" ? { amountPaise, currency: "INR" } : {}),
+        });
+    }
 
     /** The next `op` call fails this way. */
     failNext(op: FakeTokenOp, kind: FakeTokenFailure): void {
@@ -229,6 +248,15 @@ export class FakeBillingTokens implements BillingTokenCapability {
         providerOrderId: string;
     }): Promise<FoundTokenCharge> {
         return this.run("findCharge", input, async () => {
+            const paid = this.paid.get(input.providerOrderId);
+            if (paid) return paid;
+            // A setup or bill order no one has paid yet.
+            if (
+                this.merchant.mandateSetups.has(input.providerOrderId) ||
+                [...this.orders.values()].includes(input.providerOrderId)
+            ) {
+                return { status: "NONE", providerPaymentId: null };
+            }
             const found = await this.merchant.mandates.findCharge({
                 providerIntentId: input.providerOrderId,
                 credentials: CREDENTIALS,

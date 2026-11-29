@@ -15,6 +15,19 @@ import { join } from "node:path";
 const MODULES_DIR = join(__dirname, "../..");
 
 const PINNED = [
+    // 1: checkout (quote, current, changePlan; not startOneOff, which serves messaging top-ups).
+    "billing/checkout.service.ts:onTokens",
+    // 2: confirm.
+    "billing/checkout-confirm.service.ts:tokensFor",
+    // 3: add-ons, Saroh's grants and take-backs.
+    "billing/addons.service.ts:onTokens",
+    // 9: business closing (deletion scheduled; window ended).
+    "billing/business-closing.ts:stopRenewalsInTx",
+    "billing/business-closing.ts:end",
+    // 10: profile switch (a profile's edit re-freezes without asking).
+    "billing/profile-switch.ts:profileMoveInTx",
+    // 13: no provider charge for a business on tokens.
+    "billing/addon-charges.ts:queueAddonChargesInTx",
     // 11: billedByProvider callers (checkout, add-ons, profile switch).
     "billing/change-timing.ts:billedByProvider",
     // 12: catalogue publish writes provider plans only while one is live.

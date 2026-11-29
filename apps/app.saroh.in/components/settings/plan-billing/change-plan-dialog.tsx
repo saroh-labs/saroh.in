@@ -31,6 +31,7 @@ import {
     endingAddonsNote,
     quoteSummary,
 } from "@/lib/saroh-billing/quote-words";
+import type { WindowReturn } from "@/lib/saroh-billing/razorpay-window";
 import { openRazorpayWindow } from "@/lib/saroh-billing/razorpay-window";
 
 import { runAction } from "@/lib/api/run-action";
@@ -309,13 +310,15 @@ export function ChangePlanDialog({
             }
             if (res.data.handoff) {
                 setPaying("away");
+                let returned: WindowReturn | undefined;
                 const outcome = await openRazorpayWindow(
                     res.data.handoff,
                     `${picked.name}, ${picked.cycle === "year" ? "yearly" : "monthly"}`,
+                    (r) => (returned = r),
                 );
                 if (outcome === "paid") {
                     setPaying("confirming");
-                    const state = await confirmPaid(8);
+                    const state = await confirmPaid(8, undefined, returned);
                     if (state !== "waiting") {
                         setPaying("no");
                         onClose();

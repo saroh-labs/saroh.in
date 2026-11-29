@@ -6,7 +6,10 @@ import { cn } from "@saroh/ui/lib/utils";
 import { showError, showSuccess } from "@saroh/ui/toast";
 import { useState, useTransition } from "react";
 
-import { setAddonAction } from "@/lib/saroh-billing/billing-actions";
+import {
+    confirmCheckoutAction,
+    setAddonAction,
+} from "@/lib/saroh-billing/billing-actions";
 import type { AddonRow } from "@/lib/saroh-billing/plan-view";
 import { openRazorpayWindow } from "@/lib/saroh-billing/razorpay-window";
 import { asOrg, useSettingsSave } from "@/lib/settings/use-settings";
@@ -53,7 +56,12 @@ export function AddonsCard({
             // it is paid now, and it's held once the payment lands.
             const handoff = res.data.payment?.handoff;
             if (handoff) {
-                const outcome = await openRazorpayWindow(handoff, row.name);
+                const outcome = await openRazorpayWindow(
+                    handoff,
+                    row.name,
+                    // A token checkout's pack is applied on its confirm (U7).
+                    (r) => void confirmCheckoutAction(r),
+                );
                 if (outcome === "paid") {
                     showSuccess(
                         `${row.name}: paid for this month. It's yours as soon as the payment is confirmed.`,

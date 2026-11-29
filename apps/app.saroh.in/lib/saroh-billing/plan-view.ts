@@ -208,6 +208,8 @@ export interface CheckoutHandoff {
     customerId?: string | null;
     /** Who is billed, kept on Razorpay's payment record. */
     notes?: Record<string, string>;
+    /** The order sets up autopay (billing map U7): opened with `recurring: "1"`. */
+    recurring?: boolean;
 }
 
 export interface CheckoutView {

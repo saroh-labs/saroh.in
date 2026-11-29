@@ -36,7 +36,7 @@ import {
     AuditOutcome,
     AuditService,
 } from "../audit/audit.service";
-import { gstinProblem, stateCode, stateName } from "../invoices/gst-states";
+import { gstinProblem, stateCode } from "../invoices/gst-states";
 import { settleFreeLimitInTx } from "../organizations/free-business";
 import { assertWorkspaceWrite } from "../organizations/organization-lifecycle.gate";
 import { allows, authorize } from "../organizations/organization-policy";
@@ -55,23 +55,14 @@ import type { EndingAddon, HeldAddon } from "./addons-ending";
 import { addonsEndingWith } from "./addons-ending";
 import { autopayTakes, planTaxOf } from "./autopay-currency";
 import { BillingCustomers } from "./billing-customer";
-import type {
-    BillingDetail,
-    BillingDetailsSent,
-    BillingParty,
-    CheckoutDetails,
-} from "./billing-details";
+import type { BillingDetail, BillingDetailsSent } from "./billing-details";
 import {
-    addressComplete,
-    billingEmail,
-    billingName,
     checkoutDetails,
     missingBillingDetails,
     nonEmpty,
     readBillingParty,
 } from "./billing-details";
 import { enqueueBillingProfileSync } from "./billing-profile-sync";
-import { BILLING_EMAIL_TAKEN } from "./billing-profiles.service";
 import type { Term } from "./billing-term";
 import {
     isOneTime,
@@ -88,6 +79,16 @@ import {
 import type { FirstMonthMove } from "./change-timing";
 import { leavesWithCycle, paidUntil } from "./change-timing";
 import { chargesStartInTx } from "./charges-start";
+import type { CheckoutsView, CheckoutView } from "./checkout-party";
+import {
+    assertMayChangeProfile,
+    billingCustomer,
+    billingDetailsView,
+    dropOpenCheckout,
+    handoff,
+    partyFor,
+    saveBillingProfile,
+} from "./checkout-party";
 import type {
     ChangeKind,
     ChangeQuote,
@@ -117,12 +118,9 @@ import {
     trialTakenBy,
 } from "./offers";
 import { PlansService } from "./plans.service";
-import { profileSwitchStateInTx, renewalProfileOf } from "./profile-switch";
 import { enqueueProviderCancel } from "./provider-cancel.job";
 import { CATALOGUE_BILLING_PROVIDER } from "./provider-plan-sync.service";
 import type {
-    BillingCustomer,
-    BillingProvider,
     BillingProviderFactory,
     CheckoutHandoff,
 } from "./providers/billing-provider.port";
@@ -130,41 +128,16 @@ import {
     BILLING_PROVIDER_FACTORY,
     BillingProviderError,
 } from "./providers/billing-provider.port";
-import { billingNotes } from "./providers/razorpay.provider";
 import { assertSarohKeeps, assertSarohSells } from "./saroh-bills";
+import type {
+    AutopayChoice,
+    TokenChangeResult,
+    TokenQuoteView,
+} from "./tokens/token-checkout-rules";
+import { TokenCheckoutService } from "./tokens/token-checkout.service";
+import { tokensForNewCheckout } from "./tokens/tokens";
 
-/**
- * The quote's word on who is billed: the billing profile (its id and legal
- * name; null when the business has none, and must be given one before a
- * paid checkout), what is missing, and a phone.
- */
-function billingDetailsView(
-    party: BillingParty,
-): Pick<ChangePlanQuoteView, "registeredAddress" | "billingDetails"> {
-    return {
-        registeredAddress: addressComplete(party.profile),
-        billingDetails: {
-            profile: party.profile
-                ? { id: party.profile.id, legalName: party.profile.legalName }
-                : null,
-            missing: missingBillingDetails(party),
-            phone: Boolean(nonEmpty(party.profile?.phone)),
-        },
-    };
-}
-
-/** The notes that name no person: the profile's id and the business. */
-const NON_PERSONAL_NOTES = ["billing_profile_id", "saroh_business"] as const;
-
-function nonPersonalNotes(
-    notes: Record<string, string>,
-): Record<string, string> {
-    const out: Record<string, string> = {};
-    for (const key of NON_PERSONAL_NOTES) {
-        if (notes[key]) out[key] = notes[key];
-    }
-    return out;
-}
+export type { CheckoutsView, CheckoutView } from "./checkout-party";
 
 type Tx = Prisma.TransactionClient;
 
@@ -180,10 +153,6 @@ export const CHECKOUT_TTL_MS = 24 * 60 * 60 * 1000;
  */
 export const COUPON_TRIES_PER_ORG = 10;
 export const COUPON_TRIES_PER_PERSON = 30;
-
-/** A checkout refused for changing another owner's billing profile. */
-export const PROFILE_NOT_YOURS =
-    "This billing profile is another owner's, so only they can change it. Choose one of your own profiles in Plan & billing.";
 
 /** `GET …/billing/change-plan`: what a change would be, and cost. */
 export interface ChangePlanQuoteView {
@@ -279,26 +248,6 @@ export interface ChangePlanQuoteView {
     };
 }
 
-/** A checkout as the business sees it; never the provider's link. */
-export interface CheckoutView {
-    id: string;
-    kind: string;
-    status: string;
-    plan: { id: string; name: string; version: number };
-    cycle: string;
-    pricePaise: number;
-    chargeNowPaise: number;
-    chargeNowGstPaise: number;
-    /** A coupon's discount off each of the first `discountCharges` charges. */
-    discountPaise: number;
-    discountCharges: number;
-    startAt: string | null;
-    expiresAt: string;
-    createdAt: string;
-    /** Monthly autopay, or yearly's one payment (DEC-093). */
-    payment: PaymentKind;
-}
-
 /** `POST …/billing/change-plan`. */
 export type ChangePlanResult =
     | {
@@ -328,28 +277,6 @@ export type ChangePlanResult =
 
 /** The kinds of change that make a checkout. */
 export type CheckoutKind = "NEW" | "UPGRADE" | "SCHEDULED" | "TRIAL" | "RENEW";
-
-/** `GET …/billing/checkout`: the checkouts still in play. */
-export interface CheckoutsView {
-    /**
-     * Waiting for the business to pay; `handoff` reopens the same payment
-     * (never a second mandate) when the provider has a window.
-     */
-    open: (CheckoutView & { handoff: CheckoutHandoff | null }) | null;
-    scheduled: CheckoutView | null;
-    /**
-     * What the plan it's on was approved for (DEC-093, DEC-161, #803), when
-     * it has an end: when the autopay runs out (or the year paid ends), how
-     * it's paid, whether the request to approve the next is open, and how
-     * many monthly charges the autopay covers (1 for a year paid once).
-     */
-    term: {
-        endsAt: string;
-        payment: PaymentKind;
-        renewOpen: boolean;
-        charges: number;
-    } | null;
-}
 
 const SUB_SELECT = {
     id: true,
@@ -428,8 +355,72 @@ export class CheckoutService {
         @Inject(BILLING_PROVIDER_FACTORY)
         private readonly providers: BillingProviderFactory,
         @Optional() private readonly audit?: AuditService,
+        @Optional() private readonly tokens?: TokenCheckoutService,
     ) {
         this.customers = new BillingCustomers(providers, this.logger);
+    }
+
+    // ── Switch point 1 (billing map U7) ────────────────────────────────
+    // The routes come through these: a business on tokens goes to
+    // `TokenCheckoutService` after the shared guards, any other to the
+    // methods below, unchanged (their callers and types are the old path's).
+
+    /** Whether this business's checkout is on Saroh's own bills. */
+    private async onTokens(organizationId: string): Promise<boolean> {
+        return (
+            this.tokens !== undefined &&
+            (await tokensForNewCheckout(prisma, organizationId, this.providers))
+        );
+    }
+
+    /** `GET …/billing/change-plan`. */
+    async routeQuote(
+        ctx: OrganizationContext,
+        input: {
+            plan: string;
+            cycle: BillingCycle;
+            coupon?: string | null;
+            autopay?: AutopayChoice | null;
+        },
+        now: Date = new Date(),
+    ): Promise<ChangePlanQuoteView | TokenQuoteView> {
+        if (!this.tokens || !(await this.onTokens(ctx.organizationId))) {
+            return this.quote(ctx, input, now);
+        }
+        authorize(ctx, "billing:read");
+        await assertSarohKeeps(ctx, now);
+        await this.limitCouponTries(ctx, input.coupon, now);
+        return this.tokens.quote(ctx, input, now);
+    }
+
+    /** `GET …/billing/checkout`. */
+    async routeCurrent(
+        ctx: OrganizationContext,
+        now: Date = new Date(),
+    ): Promise<CheckoutsView> {
+        if (!this.tokens || !(await this.onTokens(ctx.organizationId))) {
+            return this.current(ctx, now);
+        }
+        authorize(ctx, "billing:read");
+        return this.tokens.current(ctx, now);
+    }
+
+    /** `POST …/billing/change-plan`. */
+    async routeChangePlan(
+        ctx: OrganizationContext,
+        input: Parameters<CheckoutService["changePlan"]>[1] & {
+            autopay?: AutopayChoice | null;
+        },
+        now: Date = new Date(),
+    ): Promise<ChangePlanResult | TokenChangeResult> {
+        if (!this.tokens || !(await this.onTokens(ctx.organizationId))) {
+            return this.changePlan(ctx, input, now);
+        }
+        authorize(ctx, "billing:manage");
+        await assertSarohKeeps(ctx, now);
+        const billTo = checkoutBillTo(input);
+        await this.limitCouponTries(ctx, input.coupon, now);
+        return this.tokens.changePlan(ctx, input, billTo, now);
     }
 
     /** The business's billing profile's customer at the provider (DEC-167). */
@@ -450,7 +441,7 @@ export class CheckoutService {
                 now,
                 ctx.edition ?? "INDIA",
             );
-        const party = await this.partyFor(ctx.organizationId, quote.kind);
+        const party = await partyFor(ctx.organizationId, quote.kind);
         const details = billingDetailsView(party);
         return {
             ...this.quoteView(
@@ -500,7 +491,8 @@ export class CheckoutService {
             ? {
                   ...checkoutView(openRow, openRow.plan),
                   handoff: allows(ctx, "billing:manage")
-                      ? await this.handoff(
+                      ? await handoff(
+                            this.providers,
                             ctx,
                             openRow,
                             payNowOf(openRow, openRow.plan.currency) +
@@ -557,127 +549,6 @@ export class CheckoutService {
         return termOf(sub, await termCheckoutOf(prisma, checkout), now);
     }
 
-    /**
-     * What the browser opens the provider's checkout window with: the
-     * provider's public key, the subscription or order, and the billing
-     * profile's email and phone, pre-filled. Null when the provider has no
-     * window (its page link is used instead).
-     */
-    private async handoff(
-        ctx: OrganizationContext,
-        row: Pick<
-            BillingCheckout,
-            | "provider"
-            | "providerSubscriptionId"
-            | "providerPlanId"
-            | "providerCustomerId"
-            | "billingProfileId"
-            | "billToGstin"
-            | "billToEmail"
-            | "billToPhone"
-        >,
-        amountPaise: number,
-        currency: string,
-    ): Promise<CheckoutHandoff | null> {
-        let provider: BillingProvider;
-        try {
-            provider = this.providers.get(row.provider);
-        } catch {
-            // A provider no longer known: the page link, if any, is the way.
-            return null;
-        }
-        const keyId = provider.publicKey?.() ?? null;
-        if (!keyId) return null;
-        const customer = await this.billingCustomer(ctx, row);
-        const oneTime = isOneTime(row);
-        // Another owner's profile (a co-owner paying for a business billed
-        // to it): its email, phone, GSTIN and address stay its owner's
-        // (R2), so the window is prefilled with none of them and the notes
-        // name only the profile and the business.
-        const theirs = await this.profileOfAnother(
-            ctx,
-            customer.billingProfileId ?? null,
-        );
-        return {
-            provider: row.provider,
-            keyId,
-            subscriptionId: oneTime ? null : row.providerSubscriptionId,
-            orderId: oneTime ? row.providerSubscriptionId : null,
-            amountPaise: oneTime ? amountPaise : null,
-            currency,
-            // Only cards take a currency other than rupees (Razorpay): the
-            // API says so, the browser never infers it (KTD4).
-            cardOnly: currency !== "INR",
-            prefill: {
-                name: customer.name,
-                email: theirs ? null : customer.email,
-                contact: theirs ? null : customer.contact,
-            },
-            // Razorpay's window takes a customer with an order; a
-            // subscription's customer is the one it authorises.
-            customerId: oneTime ? (row.providerCustomerId ?? null) : null,
-            notes: theirs
-                ? nonPersonalNotes(billingNotes(customer))
-                : billingNotes(customer),
-        };
-    }
-
-    /** Whether the profile is someone else's than the caller's. */
-    private async profileOfAnother(
-        ctx: OrganizationContext,
-        billingProfileId: string | null,
-    ): Promise<boolean> {
-        if (!billingProfileId) return false;
-        const profile = await prisma.billingProfile.findUnique({
-            where: { id: billingProfileId },
-            select: { ownerUserId: true },
-        });
-        return Boolean(profile) && profile?.ownerUserId !== ctx.userId;
-    }
-
-    /**
-     * Who Saroh bills (DEC-167): the checkout's billing profile (else the
-     * business's) — its legal name (else the business's name), billing
-     * email, phone, GSTIN and address — with the business and the profile
-     * named for the provider's notes. What a checkout made before profiles
-     * kept of an email, phone or GSTIN fills what there is no profile for.
-     */
-    private async billingCustomer(
-        ctx: OrganizationContext,
-        given: {
-            billingProfileId?: string | null;
-            billToGstin: string | null;
-            billToEmail?: string | null;
-            billToPhone?: string | null;
-        },
-    ): Promise<BillingCustomer> {
-        const party = await readBillingParty(
-            prisma,
-            ctx.organizationId,
-            given.billingProfileId,
-        );
-        const profile = party.profile;
-        return {
-            name: billingName(party) ?? "",
-            businessName: party.orgName,
-            email: billingEmail(party) ?? nonEmpty(given.billToEmail),
-            contact: nonEmpty(profile?.phone) ?? nonEmpty(given.billToPhone),
-            gstin: profile ? profile.gstin : given.billToGstin,
-            address: profile?.addressLine1
-                ? {
-                      line1: profile.addressLine1,
-                      line2: profile.addressLine2 ?? null,
-                      city: profile.city ?? null,
-                      state: stateName(profile.gstState),
-                      postalCode: profile.postalCode ?? null,
-                  }
-                : null,
-            organizationId: ctx.organizationId,
-            businessSlug: party.orgSlug,
-            billingProfileId: profile?.id ?? null,
-        };
-    }
-
     /** Change plan: to Free at once or at period end, else a checkout. */
     async changePlan(
         ctx: OrganizationContext,
@@ -704,7 +575,7 @@ export class CheckoutService {
             ctx.edition ?? "INDIA",
         );
         const { target, quote, subscription, coupon } = resolved;
-        const party = await this.partyFor(ctx.organizationId, quote.kind);
+        const party = await partyFor(ctx.organizationId, quote.kind);
         const viewOf = (r: typeof resolved) =>
             this.quoteView(
                 r.target,
@@ -773,12 +644,17 @@ export class CheckoutService {
         const profileId = party.profile?.id;
         if (!profileId) throw new Error("checkoutDetails passed no profile");
         if (Object.keys(details.profile).length) {
-            await this.assertMayChangeProfile(
+            await assertMayChangeProfile(
                 ctx,
                 profileId,
                 input.confirmSharedProfile === true,
             );
-            await this.saveBillingProfile(ctx, profileId, details.profile);
+            await saveBillingProfile(
+                this.audit,
+                ctx,
+                profileId,
+                details.profile,
+            );
         }
         // Whole now: nothing is missing any more.
         view.registeredAddress = true;
@@ -828,25 +704,6 @@ export class CheckoutService {
                 ),
             );
         }
-    }
-
-    /**
-     * Who a change is billed to: the business's billing profile, or —
-     * for a change that starts at the renewal while the business is
-     * moving to another profile then (U6) — that one, so one scheduled
-     * checkout carries both (`profile-switch.ts`).
-     */
-    private async partyFor(
-        organizationId: string,
-        kind: ChangeKind,
-    ): Promise<BillingParty> {
-        const atRenewal = kind === "SCHEDULED" || kind === "RENEW";
-        const moving = atRenewal
-            ? renewalProfileOf(
-                  await profileSwitchStateInTx(prisma, organizationId),
-              )
-            : null;
-        return readBillingParty(prisma, organizationId, moving);
     }
 
     /**
@@ -921,95 +778,6 @@ export class CheckoutService {
         if (result.kind === "TO_FREE")
             throw new Error("a switch is a checkout");
         return result;
-    }
-
-    /**
-     * A checkout may change the billing profile it bills (anything it fills
-     * in or replaces) only as Plan & billing's Edit would (owner, 18 Oct
-     * 2026): the profile is its owner's, so no one else changes it here;
-     * and one billing more than one business is changed only once the
-     * owner has seen "This changes Saroh's invoices for N businesses." —
-     * the same words as Edit's — and confirmed. Refused before anything is
-     * written or asked of the provider.
-     */
-    private async assertMayChangeProfile(
-        ctx: OrganizationContext,
-        billingProfileId: string,
-        confirmed: boolean,
-    ): Promise<void> {
-        const profile = await prisma.billingProfile.findUnique({
-            where: { id: billingProfileId },
-            select: {
-                ownerUserId: true,
-                _count: {
-                    select: {
-                        organizations: { where: { deletedRetainedAt: null } },
-                    },
-                },
-            },
-        });
-        if (!profile) throw new Error("the checkout's profile is gone");
-        if (profile.ownerUserId !== ctx.userId) {
-            throw new ConflictException({
-                message: PROFILE_NOT_YOURS,
-                details: { field: "billingProfile", code: "profile-not-yours" },
-            });
-        }
-        const businesses = profile._count.organizations;
-        if (businesses > 1 && !confirmed) {
-            throw new ConflictException({
-                message: `This changes Saroh's invoices for ${businesses} businesses.`,
-                details: {
-                    field: "billingProfile",
-                    code: "profile-shared",
-                    businesses,
-                },
-            });
-        }
-    }
-
-    /**
-     * What a checkout filled in of the business's billing profile: what it
-     * was missing, and a GSTIN given, once `assertMayChangeProfile` allows
-     * it. Its customer at the provider is brought up to date by the sync
-     * queued with it.
-     */
-    private async saveBillingProfile(
-        ctx: OrganizationContext,
-        billingProfileId: string,
-        fields: CheckoutDetails["profile"],
-    ): Promise<void> {
-        try {
-            await prisma.$transaction(async (tx) => {
-                await tx.billingProfile.update({
-                    where: { id: billingProfileId },
-                    data: fields,
-                });
-                await enqueueBillingProfileSync(tx, billingProfileId);
-            });
-        } catch (error) {
-            // The owner already bills another profile to that email.
-            if (prismaErrorCode(error) === "P2002") {
-                throw new ConflictException({
-                    message: BILLING_EMAIL_TAKEN,
-                    details: { field: "billingEmail" },
-                });
-            }
-            throw error;
-        }
-        await this.audit?.record({
-            action: AuditAction.ProfileUpdate,
-            actorUserId: ctx.userId,
-            actorRoleKey: ctx.roleKey,
-            organizationId: ctx.organizationId,
-            targetType: "billing_profile",
-            targetId: billingProfileId,
-            outcome: AuditOutcome.Success,
-            metadata: {
-                fields: Object.keys(fields),
-                via: "checkout",
-            },
-        });
     }
 
     // ── Steps ───────────────────────────────────────────────────────────
@@ -1546,7 +1314,7 @@ export class CheckoutService {
             now,
         );
         const provider = this.providers.get(CATALOGUE_BILLING_PROVIDER);
-        const customer = await this.billingCustomer(ctx, billTo);
+        const customer = await billingCustomer(ctx, billTo);
         // Every checkout's order or subscription is linked to the customer
         // of the billing profile the business is billed to (DEC-167: made
         // by a job when the profile was, made now if it hasn't been), so
@@ -1710,7 +1478,7 @@ export class CheckoutService {
                         now,
                     );
                 }
-                await this.dropOpenCheckout(tx, ctx.organizationId);
+                await dropOpenCheckout(tx, ctx.organizationId);
                 // The profile's customer brought up to date with what it
                 // has now, details given here included.
                 if (billTo.billingProfileId) {
@@ -1753,7 +1521,8 @@ export class CheckoutService {
             quote: view,
             checkout: checkoutView(row, target),
             authorisationUrl: made.authorisationUrl ?? null,
-            handoff: await this.handoff(
+            handoff: await handoff(
+                this.providers,
                 ctx,
                 row,
                 quote.payNowTotalPaise,
@@ -1805,7 +1574,7 @@ export class CheckoutService {
                 reference: input.reference,
                 organizationId: ctx.organizationId,
                 planKey: input.itemKey,
-                customer: await this.billingCustomer(ctx, billTo),
+                customer: await billingCustomer(ctx, billTo),
             }));
         } catch (error) {
             if (error instanceof HttpException) throw error;
@@ -1816,7 +1585,8 @@ export class CheckoutService {
                 "We couldn't start the payment. Try again in a minute.",
             );
         }
-        const handoff = await this.handoff(
+        const window = await handoff(
+            this.providers,
             ctx,
             {
                 provider: CATALOGUE_BILLING_PROVIDER,
@@ -1834,36 +1604,8 @@ export class CheckoutService {
         return {
             provider: CATALOGUE_BILLING_PROVIDER,
             providerOrderId,
-            handoff,
+            handoff: window,
         };
-    }
-
-    /** An OPEN checkout is replaced by a new one. */
-    private async dropOpenCheckout(tx: Tx, organizationId: string) {
-        const open = await tx.billingCheckout.findMany({
-            where: { organizationId, status: "OPEN" },
-        });
-        for (const c of open) {
-            await tx.billingCheckout.update({
-                where: { id: c.id },
-                data: { status: "CANCELLED", endedReason: "replaced" },
-            });
-            // A month's order given up: its add-on lines go with it.
-            await tx.subscriptionAddonCharge.updateMany({
-                where: {
-                    provider: c.provider,
-                    providerSubscriptionId: c.providerSubscriptionId,
-                    status: "SENT",
-                },
-                data: { status: "DROPPED" },
-            });
-            await enqueueProviderCancel(tx, {
-                organizationId,
-                provider: c.provider,
-                providerSubscriptionId: c.providerSubscriptionId,
-                atCycleEnd: false,
-            });
-        }
     }
 
     /** Every OPEN or SCHEDULED checkout given up, its provider side too. */

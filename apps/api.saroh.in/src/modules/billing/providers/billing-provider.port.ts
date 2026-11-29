@@ -420,6 +420,11 @@ export interface CheckoutHandoff {
     customerId?: string | null;
     /** Who is billed, shown on the provider's payment record. */
     notes?: Record<string, string>;
+    /**
+     * The order sets up autopay (billing map U7): the window is opened
+     * with `recurring: "1"` and the customer. Absent: false.
+     */
+    recurring?: boolean;
 }
 
 /**

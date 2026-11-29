@@ -619,6 +619,11 @@ describe("verifyReturn", () => {
         await expect(verify("order_Other", "pay_S1", signature)).resolves.toBe(
             false,
         );
+        // Not hex at all, at the right length or not: false, never a throw.
+        await expect(verify(ORDER, "pay_S1", "zz".repeat(32))).resolves.toBe(
+            false,
+        );
+        await expect(verify(ORDER, "pay_S1", "abc")).resolves.toBe(false);
         expect(fetchMock).not.toHaveBeenCalled();
         expect(flags.isEnabled).not.toHaveBeenCalled();
     });
