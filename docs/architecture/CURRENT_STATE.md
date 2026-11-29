@@ -1,116 +1,114 @@
-# Current State
+# Current state
 
-Audit date: 2026-07-17. Scope: the full pnpm/Turborepo monorepo at `saroh-labs/saroh.in` (local remote currently names `himohitmehta/saroh.io`).
+As of 29 Nov 2026, the production release that follows development at
+`f36a0e718`. The pre-build audit this file used to hold (17 Jul 2026) is in
+git history. It described the repo before Stages 0–7 and is no longer true.
 
-> **⚠️ SUPERSEDED (2026-07-20) — pre-build snapshot.** This document describes the repo
-> _before_ Stages 0–7 were built and was **not** refreshed as they landed. Several claims
-> below are now false: "`Store` is the effective tenant root" (Organization is the tenant
-> root since Stage 1 / B5 made `Store.organizationId` NOT NULL); "sites fetchers return
-> null" / "publishing not implemented end to end" (Stage 2 shipped Site/Page/Publication +
-> a working public renderer); "no job queue, entitlement enforcement or analytics"
-> (S3-003 JobQueue, B4 entitlements, Stage 7 analytics); "CI/CD: No committed workflow"
-> (`.github/workflows/ci.yml` exists). **For current status, use the live per-stage tables
-> in [`IMPLEMENTATION_BACKLOG.md`](./IMPLEMENTATION_BACKLOG.md).** Read this file as
-> historical context only.
->
-> **2026-08-08:** the public renderer named `sites.saroh.in` below is now `apps/saroh.app`,
-> served from `saroh.app`; merchant sites hang off `*.saroh.app`, not `*.saroh.in`.
-> `saroh.in` is the marketing site only.
+What each feature is and what the pages may say is in
+[`MARKETING_CLAIMS.md`](./MARKETING_CLAIMS.md). Why things are built the way
+they are is in [`DECISIONS.md`](./DECISIONS.md). What is risky is in
+[`RISKS_AND_TECH_DEBT.md`](./RISKS_AND_TECH_DEBT.md). What comes next is in
+[`PRODUCT_ROADMAP.md`](./PRODUCT_ROADMAP.md).
 
-## Architecture summary
+## Shape
 
-Saroh is a 21-workspace-project monorepo: 10 deployable applications, 7 product packages, and 3 tooling packages. Next.js frontends call a NestJS API. The API and `@saroh/auth` are the only runtime consumers of `@saroh/database`. PostgreSQL is accessed through Prisma 7 and `@prisma/adapter-pg`.
+- **pnpm + Turborepo monorepo:** 11 apps, 16 packages, 3 tooling presets.
+- **Frontends:** Next.js 16 (React 19) apps on Cloudflare Workers, through
+  OpenNext.
+- **API:** one NestJS app, shipped as a Docker image. It is the only service
+  that touches PostgreSQL (Prisma 7 with `@prisma/adapter-pg`). It also hosts
+  sign-in (Better Auth at `/api/auth`).
+- **Tenant root:** the Organization (ADR-001), not the Store. Every business
+  query is scoped to it.
+- **Row-level security:** FORCED on the business tables, and the app role
+  doesn't bypass it. With `RLS_ENFORCEMENT` on, each request sets the
+  tenant, so the database refuses another business's rows even if the code
+  forgets to. It is on in development and turns on in production with this
+  release ([`RLS_ROLLOUT_AND_OPS.md`](./RLS_ROLLOUT_AND_OPS.md)).
+- **Two editions from one codebase:** India (saroh.in) and Global
+  (saroh.tech), chosen per business (`@saroh/edition`). Global is Free-only
+  until its paid plans are on (DEC-211).
 
-The implemented product is currently a store-oriented content and commerce dashboard, not yet the broader digital-business platform. `Store` is the effective tenant root. A `Workspace` model exists, but `Store.workspaceId` is optional and the schema calls workspaces a future enterprise feature.
+## Apps
 
-## Application inventory
+| App                  | What it is                                                                                |
+| -------------------- | ----------------------------------------------------------------------------------------- |
+| `api.saroh.in`       | The API: every module, background jobs, webhooks, the public `/v1` API and the MCP server |
+| `app.saroh.in`       | The merchant workspace (React Query, server prefetch, Server Actions for saves; DEC-259)  |
+| `accounts.saroh.in`  | Sign-in, sign-up, profile, billing profiles, choosing a business                          |
+| `admin.saroh.in`     | The operator console: businesses, flags, plans and catalogue, billing, jobs, audit log    |
+| `saroh.app`          | Every merchant's own website, on a `saroh.app` address or the business's own domain       |
+| `saroh.in`           | India's marketing site: features, solutions, /for/ pages, free tools, changelog, pricing  |
+| `saroh.tech`         | Global's marketing site                                                                   |
+| `help.saroh.in`      | Help articles for merchants                                                               |
+| `docs.saroh.in`      | Developer docs, shown once `NEXT_PUBLIC_DOCS` is on                                       |
+| `templates.saroh.in` | Template showcase                                                                         |
+| `ui.saroh.in`        | Internal component showcase                                                               |
 
-| Application                             | Current role                                                  | Status                                                                                                            |
-| --------------------------------------- | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `accounts.saroh.in` (`auth`)            | Better Auth login, signup, verification and password reset UI | Implemented; auth server is now mounted by API, despite some comments/README text saying accounts issues sessions |
-| `api.saroh.in` (`@saroh/api`)           | NestJS auth and business API                                  | Implemented for stores, members, products, categories, inventory, customers, orders and blog content              |
-| `app.saroh.in` (`application`)          | Owner/staff dashboard                                         | Substantial vertical slices; uses server-side adapters to API, not Prisma                                         |
-| `admin.saroh.in` (`admin`)              | Allowlisted platform admin shell                              | Minimal/scaffold                                                                                                  |
-| `sites.saroh.in` (`sites`)              | Public custom-domain/site renderer                            | Placeholder: fetchers always return null/empty                                                                    |
-| `templates.saroh.in` (`ecom-templates`) | Template showcase                                             | Scaffold only                                                                                                     |
-| `ui.saroh.in` (`ui`)                    | UI/chart showcase                                             | Implemented as internal showcase                                                                                  |
-| `docs.saroh.in` (`docs`)                | Developer documentation                                       | Runs on Nextra; content is materially stale                                                                       |
-| `help.saroh.in` (`help`)                | End-user help                                                 | Small, partially populated                                                                                        |
-| `saroh.in` (`web`)                      | Marketing site and waitlist                                   | UI exists; waitlist logs email and returns success without persistence                                            |
+## Packages
 
-The repository has the 10 apps above, and `app.saroh.in` is the active dashboard. (An older `.github/copilot-instructions.md` listed 15+ apps, including absent `dashboard`, `chatbot` and `email` apps; it now points at `AGENTS.md` instead of describing the apps.)
+`api-contract` (the public API's contract), `auth` (Better Auth, with
+frontend-safe entries), `block-contract` and `site-blocks` (the blocks a
+website is built from), `charts`, `database` (Prisma schema, migrations,
+seeds), `edition`, `emails`, `error-tracking`, `integrations`, `marketing`
+(the marketing sites' shared kit), `object-storage` (R2 behind a port),
+`pricing-catalog`, `search-pages` (/for/ pages and free tools), `templates`
+(versioned site templates) and `ui`. Tooling: ESLint, Tailwind and
+TypeScript presets.
 
-## Shared-package inventory
+## On in production
 
-| Package            | Responsibility                                                           | Assessment                                                                            |
-| ------------------ | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------- |
-| `@saroh/auth`      | Better Auth factory, browser client, server session fetch and middleware | Correct shared boundary; some stale documentation                                     |
-| `@saroh/database`  | Prisma schema/client and migrations                                      | Correct infrastructure boundary; schema/migration and tenant model need stabilization |
-| `@saroh/ui`        | Radix/shadcn components                                                  | Large but coherent presentation package                                               |
-| `@saroh/charts`    | Recharts examples/components                                             | Presentation-only; several entry points are effectively empty                         |
-| `@saroh/emails`    | React Email templates                                                    | Templates exist; no provider abstraction, queue, delivery tests or business workflow  |
-| `@saroh/templates` | Intended site templates                                                  | Empty package with a deliberately failing test script                                 |
-| `@saroh/utils`     | Small generic utilities                                                  | Very shallow; duplicated utilities also remain in apps                                |
+These parts are on in production for every business that has them switched
+on:
 
-Tooling packages provide ESLint, Tailwind and TypeScript presets. Version catalogs exist but apps also pin divergent Next/React versions.
+- Dashboard (Home)
+- Products and stock
+- Orders
+- Customers and leads
+- Bookings: Calendar and List, courses, class packs and waitlists
+- Subscriptions and memberships
+- GST invoices and bills of supply
+- Insights
+- The website: blocks, posts, custom domains, preview links and reviewers
+- Team roles, including custom roles and location-scoped teams (DEC-074, DEC-282)
 
-## Data and request flow
+Merchants take payments through their own Razorpay or Cashfree account
+(Stripe for Global businesses). Sign-in is by email, Google, or phone, with a
+code by SMS. WhatsApp codes are off in production until Meta's sender is
+ready (DEC-213).
 
-1. A browser authenticates against Better Auth mounted at `api.saroh.in/api/auth`.
-2. In production Better Auth emits a cookie scoped to `.saroh.in`.
-3. Next middleware checks cookie presence and origin only; protected server components call `getServerSession`, which forwards the cookie to API for validation.
-4. Dashboard server components/actions call module-specific adapters in `apps/app.saroh.in/lib/*/service.ts`.
-5. Nest controllers derive `userId` from the validated session. Services check store ownership/membership and then query Prisma with `storeId`.
-6. Prisma uses the PostgreSQL URL loaded by `packages/database/prisma.config.js` and `@prisma/adapter-pg`.
+## Built, behind a switch
 
-There is no general job queue, event bus, provider registry, observability layer, entitlement enforcement or analytics event pipeline.
+Each of these waits for its own release (`runbooks/FEATURE_RELEASE.md`):
 
-## Authentication flow and migration status
+- AI apps (MCP)
+- Ask AI
+- Share and posts (Instagram, Facebook, Threads)
+- The API and webhooks
+- Google Calendar
+- The new Website area (`WEBSITE_AREA`)
+- The website library
+- Templates choice
+- Resized photos on merchant sites
+- Global paid plans (`SAROH_BILLING_GLOBAL`)
 
-Better Auth is the only authentication runtime found in application/package source. No NextAuth import or route remains. The migration is functionally farther along than README claims; remaining NextAuth references are documentation (`packages/auth/README.md`, developer docs and historical plans).
+## Operations
 
-Cross-subdomain behavior is configured only for production using `.saroh.in`. Trusted origins are explicit. Mutating API and middleware requests reject an untrusted `Origin`/`Referer` when present. Full session validation is server-side. Missing origin headers were accepted when this was written; since #50 (2026-09-26) the API refuses a write with neither `Origin` nor `Referer`, and the frontends' server-side calls send their own origin.
-
-## Tenant and authorization state
-
-The API consistently derives the actor from the session and generally filters nested resources by `storeId`. Store reads hide existence with 404 responses. Write roles are string constants (`ADMIN`, `MANAGER`, `EDITOR`) duplicated in code/schema comments; there is no central policy engine or enum-backed RBAC.
-
-Tenant ownership is split across `WorkspaceMember`, `StoreOwner`, and `StoreMembers`. Stores can have no workspace. Most business models carry `storeId`; child records such as variants/order items inherit ownership through parents, but the database cannot enforce that referenced `Customer`, `Product`, `Category`, and similar records belong to the same store. There is no PostgreSQL row-level security as a defense in depth.
-
-## Site rendering and templates
-
-The public renderer has route and component scaffolding, but `apps/sites.saroh.in/lib/fetchers.ts` deliberately returns no data. The schema has posts and custom domains but no first-class Site/Page/Section/TemplateVersion models. `@saroh/templates` is empty and the templates app is a showcase scaffold. Website creation and publishing are therefore not implemented end to end.
-
-## AI, chatbot, email and storage
-
-- No AI or chatbot application/module/package exists despite stale documentation.
-- Email templates and SMTP-based auth email helpers exist, but there is no communication domain, delivery ledger, retry/job abstraction, inbound webhook processing or WhatsApp integration.
-- S3/Spaces dependencies and environment names exist, but no shared storage provider package or verified upload lifecycle was found.
-
-## Deployment assumptions
-
-README states Vercel for frontends and a shared PostgreSQL/Neon database. No committed CI workflow, Dockerfile, deployment manifest or infrastructure-as-code exists. Builds require network access because the marketing app fetches Google Fonts at build time. Turborepo caches `.next` and `dist`, but its declared global environment list omits many build/runtime inputs.
-
-## Feature status
-
-Implemented: Better Auth core flows; session-gated dashboard; store CRUD; store membership/invitations; products/categories/variants/inventory; customers; orders/inventory transitions; blog posts/categories; platform admin allowlist shell.
-
-Partial: email, custom domains, storage, docs/help, dashboard overview, templates showcase.
-
-Placeholder: public site rendering, website/page builder, persisted waitlist, Organization/business-profile onboarding, Projects/Teams, forms/enquiries, contacts/leads/pipeline, bookings, payments, communications/WhatsApp, analytics, subscriptions/entitlements and marketplace. AI is intentionally deferred until the core platform operates.
-
-Deprecated/duplicate: stale NextAuth docs; `saroh.io` branding and remote names versus `saroh.in` product domains; copied app utility/UI files; backup Prisma schema; absent apps still documented; empty templates package.
-
-## Known build and test status
-
-| Check                            | Result                                                                                                                                                                               |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `pnpm install --frozen-lockfile` | Exit 0; lockfile valid and Prisma generated. Registry metadata lookup failed offline; Husky could not lock `.git/config` in sandbox                                                  |
-| Prisma generate                  | Pass                                                                                                                                                                                 |
-| Auth typecheck                   | Pass                                                                                                                                                                                 |
-| API typecheck                    | Pass                                                                                                                                                                                 |
-| Auth tests                       | Pass: 10/10                                                                                                                                                                          |
-| API tests                        | Guard suite passes 7 tests; 5 DB-backed suites fail (44 tests) because configured DB schema does not match current Prisma client; first run also required `--no-watchman` in sandbox |
-| Root lint                        | Fail: Next 16 no longer supports `next lint`; API lint task is a no-op                                                                                                               |
-| Root build                       | Fail: 6 tasks passed, then marketing build could not fetch Google Inter; Turbo cancelled remaining tasks                                                                             |
-| CI/CD                            | No committed workflow found                                                                                                                                                          |
+- **CI and deploys:**
+    - CI is `.github/workflows/ci.yml`: sharded unit, integration and browser
+      tests. CodeQL runs beside it.
+    - The API deploys from `main` to a Coolify host (`deploy-api.yml`): a
+      backup, then migrations, then the new image, then `/health/ready`.
+    - Frontends deploy to Workers on merge (`deploy-frontends.yml`).
+    - Marketing shots are retaken on every production release
+      (`marketing-shots.yml`).
+- **Local checks:** `pnpm prepush` runs what CI runs, and the push gate runs
+  the quick part of it. See [`LOCAL_DEV.md`](./LOCAL_DEV.md) and
+  `docs/patterns/devops-tooling-and-deploy.md`.
+- **Errors and uptime:** PostHog, `/health/ready` and the admin console's Jobs
+  and Health pages ([`ERROR_TRACKING_AND_UPTIME.md`](./ERROR_TRACKING_AND_UPTIME.md)).
+- **Security:** a static security review on every PR that touches the API,
+  auth, billing or public pages, and a running-app pentest before a release
+  (`.agents/skills/saroh-security-review/SKILL.md`). The 28 Nov 2026 pentest
+  found no critical or high issues. Its medium and low findings are fixed
+  in #1528.

@@ -91,7 +91,9 @@ Forty-five rows were added on 12 Oct 2026 for the Website page, the
 Salons page and the search titles (§16): thirty-five Backed, five Partly
 and five Not backed, the last five being what was asked for and left off
 the pages. Seven rows were added on 18 Oct 2026 for the
-changelog's second entry (CL11–CL17, §12), all Backed.
+changelog's second entry (CL11–CL17, §12), all Backed. Five rows
+were added on 29 Nov 2026 for the late-November release's entry
+(CL18–CL22, §12, Bookings on a calendar), all Backed.
 
 What is still Partly or Not backed: the online shop (D5: H12, H19, PR1,
 PR4, PR12, OR1, SO1, SO2, SO7, F7), the Insights data pipeline (IN13, IN14,
@@ -651,7 +653,7 @@ removed and the row says the decision is still open.
   knowing what to bake" and "Fill tomorrow's 7am class" are kept: they
   claim nothing about when Saroh opens.
 
-## 12. Resources: Changelog (`/changelog`, `/changelog/saroh-is-open`, `/changelog/products-tidied-up`)
+## 12. Resources: Changelog (`/changelog`, `/changelog/saroh-is-open`, `/changelog/products-tidied-up`, `/changelog/bookings-on-a-calendar`)
 
 The launch entry (plan U4, `apps/saroh.in/content/changelog.ts`) publishes
 on 17 Oct 2026 (`publishOn`). Its design copy repeated claims this ledger
@@ -691,6 +693,23 @@ online shop is off (`SITE_SHOP`).
 | CL15 | Bringing products in: status in any case, amounts with a rupee sign or commas, GST with %; a missing column said once; rows numbered as the spreadsheet; a sample file for products or customers    | 749df7fd9: API `imports/entities.ts` (`normalizeStatus`, `normalizeMoney`, `sample` for products and customers), `imports/import-plan.ts` (row numbers, issue groups); APP `components/stores/import/csv-import.tsx`         | Backed | As written. "Hidden" reads as Archived                                               |
 | CL16 | Locations for your whole team: every role sees the business's locations on New product and Import; a role that can't change products opens it read-only, never "not found"                          | 29dcd8996: APP `lib/stores/business-stores.ts`, `commerce/products/[productId]/edit/page.tsx`, `components/commerce/sell-pages/storefront-chooser.tsx`; `e2e/tests/products-roles.spec.ts`                                   | Backed | As written. "Location", never "storefront" (DEC-069)                                 |
 | CL17 | Home: Needs you lists an open order only when late or due today or tomorrow; Home says how many more are in progress, with a link                                                                   | DEC-163, f4b2052e9: API `home/home-open-orders.ts` (`soonCutoff`), `home/home.service.ts`; APP `lib/home/needs.ts` (`inProgressLabel`), `components/home/needs-you/needs-you.tsx`                                            | Backed | As written; links to `/features/dashboard`                                           |
+
+**Late Nov 2026 entry** (`/changelog/bookings-on-a-calendar`, `publishOn`
+2026-11-30, the planned release day: move it with the release). It names
+only what the development → main release turns on for every merchant:
+Bookings' Calendar and List (#1447, DEC-257), Bookings on a phone (#1482),
+photos prepared in the browser (#1445, DEC-246) and the React Query app
+(DEC-259). Left out because they stay behind switches: Google busy times
+and Who's connected (`GOOGLE_CALENDAR`), Social, the Website area, Ask AI
+and its images.
+
+| #    | Claim (entry)                                                                                                                                                                                                           | Backed by                                                                                                                                                                                                                          | Status | Wording                                                                                                                |
+| ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------- |
+| CL18 | Calendar or List: Bookings switches Calendar and List; Day, Week or Agenda; a week strip and Today; opens on the view left on, per device, or the one chosen                                                            | #1447 (DEC-257): APP `components/bookings/calendar/calendar-screen.tsx` ("Start Bookings on", per device), `calendar/header/options-sheet.tsx` (Agenda), `app/(shell)/bookings/page.tsx`; `e2e/tests/bookings-list-switch.spec.ts` | Backed | As written. Google busy times not named (switch off)                                                                   |
+| CL19 | On a phone: one header for Calendar and List that stays while scrolling; the Day timeline shows free times with Book; sheets open halfway and drag up                                                                   | #1482: `BookingsPhoneBar` (sticky), `calendar/day-by-person.tsx` (Free · … + Book), `HeaderOverlay` `half`; `e2e/tests/bookings-day.spec.ts`                                                                                       | Backed | As written                                                                                                             |
+| CL20 | Counts and money: counts take only bookings still on, cancelled fold under their day; a class is one row on the List; a Money column for roles that see money, amounts never sent to others; one word, Awaiting payment | #1447, #1482: APP `lib/services/session-counts.ts`, `all-bookings/class-row.tsx`; API amounts stripped by role (DEC-098, `bookings.service.ts` `detailFor`, refund lines too since #1528)                                          | Backed | "Owners, and anyone whose role sees money": not "owners and admins" alone, since a custom role can hold `payment:read` |
+| CL21 | Photos: made smaller in the browser before upload; location and camera details left behind                                                                                                                              | DEC-246, #1445: APP `lib/media/prepare-photo.ts` (re-draw drops metadata)                                                                                                                                                          | Backed | Only photos picked in the app; API/MCP uploads keep the original (DEC-246), so the entry says "a photo you add"        |
+| CL22 | Opens faster: screens draw at once and fill in; a list just looked at opens straight away on return                                                                                                                     | DEC-259: server prefetch and the React Query cache in the merchant app                                                                                                                                                             | Backed | No timing or percentage claimed                                                                                        |
 
 ### Coming next and Planned (`/changelog`, `/integrations`)
 
