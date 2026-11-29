@@ -53,6 +53,7 @@ import {
     syncStorefrontFulfilmentTypes,
     writeSite,
 } from "./helpers";
+import { seedNewcomer } from "./newcomer";
 import { seedPlanEndingBusiness } from "./plan-ending";
 import { seedPreviousAddress } from "./previous-address";
 import { seedPlanId } from "./pricing";
@@ -388,6 +389,8 @@ export async function seed(): Promise<void> {
             `[seed] the operator console as staff: ${STAFF_EMAIL} / ${passwordHint(seedPassword())}`,
         );
     }
+    // Kiran, in no business, for Help's setup shots. Local and CI only.
+    await seedNewcomer(prisma);
     // Three with no email of their own, Communications rolled out for them
     // alone, one on an enforced entry plan (#850; `email-setup-prompt.spec.ts`).
     await seedEmailPromptBusinesses(prisma, founderId, now);

@@ -183,7 +183,7 @@ export const CAPTURED: Record<
         src: "/shots/v2/g-home.webp",
         alt: "Home at Ironvale Fitness (demo gym): today's sessions and overdue invoices",
         width: 2316,
-        height: 938,
+        height: 806,
     },
     "g-bookings": {
         src: "/shots/v2/g-bookings.webp",
@@ -405,7 +405,7 @@ export const CAPTURED: Record<
         src: "/shots/v2/sh-button.webp",
         alt: "The Sourdough loaf's page at Thistlewick Bakery (demo bakery), live on the shop, with the Share button beside QR",
         width: 1608,
-        height: 1144,
+        height: 3032,
     },
     "sh-cards": {
         src: "/shots/v2/sh-cards.webp",
