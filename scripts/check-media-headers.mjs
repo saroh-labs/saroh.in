@@ -41,6 +41,18 @@ export function headerProblems(headers) {
     });
 }
 
+/**
+ * Did Cloudflare answer with a bot challenge instead of the file? Bot Fight
+ * Mode on a zone (on for saroh.tech, 29 Nov) challenges CI runners, and the
+ * Free plan can't skip it, so the real headers can't be read from CI.
+ */
+export function challenged(headers) {
+    const read = (name) =>
+        headers.get?.(name) ??
+        Object.entries(headers).find(([k]) => k.toLowerCase() === name)?.[1];
+    return read("cf-mitigated")?.trim() === "challenge";
+}
+
 async function main() {
     const hosts = process.argv.slice(2).length
         ? process.argv.slice(2)
@@ -49,9 +61,18 @@ async function main() {
     for (const host of hosts) {
         // Any path: the rule answers a bucket 404 with the same headers.
         const url = `https://${host}/__media-header-check`;
-        const problems = await fetch(url, { redirect: "manual" })
-            .then((res) => headerProblems(res.headers))
-            .catch((e) => [`fetch failed: ${e.message}`]);
+        const res = await fetch(url, { redirect: "manual" }).catch((e) => e);
+        if (!(res instanceof Error) && challenged(res.headers)) {
+            // Not a pass: a warning on the run, and the release checks it by hand.
+            console.log(
+                `::warning::${host}: Cloudflare challenged the check, so its headers weren't verified. Check by hand: node scripts/check-media-headers.mjs ${host}`,
+            );
+            continue;
+        }
+        const problems =
+            res instanceof Error
+                ? [`fetch failed: ${res.message}`]
+                : headerProblems(res.headers);
         console.log(
             problems.length
                 ? `FAIL ${host}: ${problems.join("; ")}`

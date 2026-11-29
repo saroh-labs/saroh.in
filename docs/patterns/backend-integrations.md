@@ -955,7 +955,11 @@ default-src 'none'; img-src 'self'; media-src 'self'; sandbox` and
   The values live in `MEDIA_HEADERS` (`scripts/check-media-headers.mjs`);
   change both together. The deploy-api workflow's `media-headers` job checks
   the target's domains live after each rollout (`pnpm check:media-headers`
-  checks all three by hand).
+  checks all three by hand). Bot Fight Mode is on for saroh.tech, and on
+  the Free plan nothing can let a CI runner past it, so a Cloudflare challenge
+  (`cf-mitigated: challenge`) is a warning on the run, not a failure. Run
+  `pnpm check:media-headers` from a laptop at each release for a domain the
+  run warned about.
 
 ## Razorpay recurring payments (D11 spike) — **Current**
 

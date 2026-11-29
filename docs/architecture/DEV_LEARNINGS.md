@@ -7656,3 +7656,10 @@ object doesn't prove the read carries the field.
 **Fix**: `API_URL: https://api.saroh.tech` in saroh.tech's `env.production.vars` (never api.saroh.in: the API picks the edition by host). `scripts/cf-env.test.mjs` checks that both marketing sites' production builds name their own edition's API.
 **Rule**: a deploy check that fails on a missing setting needs that setting in every environment it deploys to, with a test reading the production config, before it merges.
 **Category**: devops · `saroh.tech` · deploy
+## The media headers check failed on a Cloudflare challenge (29 Nov 2026)
+
+**Symptom**: the production API deploy's `media-headers` step failed on media.saroh.tech with a Content-Security-Policy carrying a nonce and challenges.cloudflare.com. The API and frontends had deployed fine, and the headers were right from a laptop.
+**Cause**: Bot Fight Mode is on for the saroh.tech zone, and it challenged the GitHub runner (`ruleId: bot_fight_mode` in the zone's security events). The check read the challenge page's headers. On the Free plan, a WAF skip rule can't get past Bot Fight Mode.
+**Fix**: `scripts/check-media-headers.mjs` tells a challenge (`cf-mitigated: challenge`) apart and writes a warning on the run instead of failing. Bot Fight Mode stays on (owner).
+**Rule**: a live check run from CI against a Cloudflare zone treats a challenge as "not checked", never as a pass or a wrong answer, and says how to check by hand (`backend-integrations.md` → Media storage). Test: `check-media-headers.test.mjs`.
+**Category**: deploy · CI
