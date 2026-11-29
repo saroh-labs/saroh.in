@@ -60,23 +60,32 @@ export const changelogHref = (slug: string) => `/changelog/${slug}`;
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
     /**
-     * The production release of late Nov 2026 (development → main after
-     * #1528): only what is on by default for every merchant (ledger
-     * CL18–CL22). Google busy times, Social, the Website area and Ask AI
-     * stay behind their switches and are not named. `publishOn` is the
-     * release day: move it if the release moves.
+     * The production release of late Nov 2026 (release PR #1530): only what
+     * is on by default for every merchant (ledger CL18–CL27). Google busy
+     * times, Social, the Website area and Ask AI stay behind their switches
+     * and are not named. `publishOn` is the release day: move it if the
+     * release moves.
      */
     {
-        slug: "bookings-on-a-calendar",
+        slug: "what-needs-you-first",
         publishOn: "2026-11-30",
         kind: "Improvements",
-        title: "Bookings, on a calendar",
+        title: "What needs you, first",
         summary:
-            "Bookings opens on a calendar by day, week or agenda, with a list one tap away. On a phone it's one screen with your free times on it, owners see the money beside each booking, and photos are made smaller before they upload.",
-        lead: "A round of work on Bookings, and on how quickly the workspace opens. There's nothing to switch on: it's all there already.",
+            "A menu grouped by what you're asking, Bookings on a calendar, free sessions, and lists that open on what needs you: who owes, which orders are late, what's short. Photos are made smaller before they upload, and screens open faster.",
+        lead: "A big round of work across the workspace: where things live, Bookings, and every list that holds money or people. There's nothing to switch on: it's all there already.",
         sections: [
             {
-                name: "Calendar or List",
+                name: "A menu grouped by what you're asking",
+                // DEC-262, #1513: Today · People · Money · What you offer ·
+                // Online · Insights · Setup (nav-items.tsx); Subscriptions is
+                // "Memberships" in the menu; "The menu has moved" card on
+                // Home once (moments/derive.ts). DEC-279, #1516: groups fold,
+                // remembered per person on each device. Ledger CL23.
+                body: "The menu is grouped by what you're asking: Today, People, Money, What you offer, Online, Insights and Setup. Daily work comes first and setup last, and nothing changed address. Fold any group you don't use, and each device remembers how you left it. Home tells you once where things went.",
+            },
+            {
+                name: "Bookings: Calendar or List",
                 // DEC-257, #1447: Calendar | List switch, Today, week strip,
                 // Day · Week · Agenda, "Start Bookings on" remembered per
                 // device (calendar-screen.tsx). Ledger CL18.
@@ -84,19 +93,54 @@ export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
                 link: { label: "See Bookings", href: "/features/bookings" },
             },
             {
-                name: "On a phone",
+                name: "Bookings on a phone",
                 // #1482: one sticky header, free stretches on the Day
                 // timeline with Book (day-by-person.tsx), half-height sheets
                 // that drag up. Ledger CL19.
                 body: "On a phone, Calendar and List share one header that stays put while you scroll. The day's timeline shows when someone is free, and Book right there starts a booking in that time. Pickers and filters open halfway up the screen, and drag up for more.",
             },
             {
-                name: "Counts and money",
-                // #1447, #1482, DEC-098: counts take only bookings still on,
-                // cancelled ones fold under the day; the Money column for
-                // roles that may see money; one word, "Awaiting payment";
-                // a class start is one row on the List. Ledger CL20.
-                body: "Counts take only the bookings still on, and cancelled ones fold away under their day. On the List a class is one row that opens to the people in it. Owners, and anyone whose role sees money, get a Money column. Everyone else never gets the amounts. A booking not yet paid says Awaiting payment, the same everywhere.",
+                name: "Who came, and who owes",
+                // #1447, #1482, #1515 (DEC-098, DEC-272 to DEC-274): counts
+                // take only bookings still on; a class is one row with "8
+                // came · 1 didn't · 3 to pay" (class-row.tsx); one money rule
+                // (booking-money.ts); the Money column for roles that read
+                // money or take payment; first or nth visit. Ledger CL20.
+                body: "Counts take only the bookings still on, and cancelled ones fold away under their day. On the List a class is one row that opens to its people, and a finished class says who came, who didn't and who still has to pay. A booking shows the same payment everywhere, and says whether it's someone's first visit. Owners, and anyone whose role sees money or takes payment, get a Money column. Everyone else never gets the amounts.",
+            },
+            {
+                name: "Free sessions",
+                // DEC-261, #1514: Free or Paid in the service editor; the
+                // booking page says Free, no pay step, the button says Book,
+                // FREE_BOOKED_TEXT (site-blocks booking-flow/model.ts).
+                // Ledger CL24.
+                body: "A service is Free or Paid. A free one shows Free where the price would be, books straight away with no pay step, and tells the customer there's nothing to pay.",
+            },
+            {
+                name: "Money owed",
+                // DEC-269 to DEC-271, #1517: Call card while money is owed
+                // (phone only for roles that see contacts); one days-late
+                // figure; "Not paid" until a charge is tried; Need you by
+                // most days late; Invoices opens on Overdue; Send new link and
+                // Record payment in the sheet. Ledger CL25.
+                body: "When a bill is owed, its sheet has a Call button with the payer's number. Late bills say how many days late in one way everywhere, and Memberships' Need you list puts the most overdue first. A renewal nobody has tried to charge says Not paid, and Payment failed only means a charge really failed. Invoices opens on Overdue when anything is, and you can send a new payment link or record a payment from the sheet.",
+            },
+            {
+                name: "Orders, stock and products",
+                // DEC-265 to DEC-268, #1518, #1525: Open sorted by when each
+                // turns late, rows name the products, "Late · 2 h" from the
+                // due time, search matches product names; Stock opens on
+                // Needs you; discount codes read-first; Products "Sold, 30
+                // days" (catalogue-columns.tsx). Ledger CL26.
+                body: "Orders opens on the open ones, soonest late first, and each row names what was ordered. Late counts from when the order was due, and search finds an order by the product on it. Stock opens on what's short, then out, then low. A discount code shows how often it was used and how much it gave off. Products shows what each one sold in the last 30 days.",
+            },
+            {
+                name: "Customers",
+                // DEC-275 to DEC-278, #1521: paid but unlinked people are rows
+                // tagged Not linked, with Link (rows.tsx); one Owes rule; the
+                // customer page leads with what they owe and Call; leads open
+                // on Open with follow-ups. Ledger CL27.
+                body: "Customers lists everyone who paid. Someone not yet matched to a contact is marked Not linked, with Link beside them. Each customer's page starts with what they owe, their open orders and when they last bought, with Call when there's a number. Leads open on the open ones, with who to follow up today.",
             },
             {
                 name: "Photos",
@@ -115,7 +159,7 @@ export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
         ],
         signoff: "Team Saroh",
         description:
-            "Bookings in Saroh now open on a calendar by day, week or agenda, with a list beside it, free times on a phone, a Money column for owners, and smaller photo uploads.",
+            "Saroh's menu is now grouped by what you're asking, Bookings open on a calendar, sessions can be free, and lists of orders, stock, bills and customers open on what needs you.",
     },
     /**
      * Released to production on 18 Oct 2026 (release PR #977): the products
