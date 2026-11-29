@@ -100,8 +100,9 @@ drawing (KTD-6); only another company's screen is drawn (`panel`). Add one entry
   `accounts:/signup` is the accounts app; sign-up and setup shots open no
   business;
 - `role`: `owner` (the demo owner) for most; `founder` (Asha, whose
-  Asha's Bakery has nothing turned on yet, and who opens /onboarding for
-  setup shots, as the setup browser specs do); and `visitor`, signed out;
+  Asha's Bakery has nothing turned on yet); `newcomer` (Kiran, in no
+  business, seeded on a throwaway database by `seed/newcomer.ts`, for Set up
+  Saroh as a first-time owner sees it); and `visitor`, signed out;
 - `viewport`: `HELP_DESK` (1024 wide) for a whole screen, or a `clip` around
   one section (`selector`, optional `until`, `pad`), so it reads at about its
   real size in the 680px column;

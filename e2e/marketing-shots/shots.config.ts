@@ -102,12 +102,14 @@ export type Business = keyof typeof BUSINESSES;
 /**
  * Who signs in. Most shots are taken as the demo owner. Help's "Create your
  * business" also needs Asha, the seed's founder, whose first business has
- * nothing turned on; its setup steps open /onboarding as her too, as the
- * setup browser specs do. A `visitor` is signed out.
+ * nothing turned on, and Kiran, a newcomer in no business, so Set up Saroh
+ * reads as it does the first time (`seed/newcomer.ts`). A `visitor` is
+ * signed out.
  */
 export const ROLES = {
     owner: "demo@saroh.dev",
     founder: "founder@saroh.dev",
+    newcomer: "new.owner@saroh.dev",
 } as const;
 
 export type Role = keyof typeof ROLES | "visitor";
@@ -589,7 +591,7 @@ const HELP_SHOTS_B: Shot[] = [
         business: "rye",
         role: "owner",
         route: "/billing/subscriptions/seed_sc_rc_sub_sana",
-        viewport: { width: 1280, height: 1000 },
+        viewport: { width: 1280, height: 1100 },
         clip: { selector: 'section[aria-labelledby="charges-title"]', pad: 12 },
         mark: 'section[aria-labelledby="charges-title"] a[href^="/billing/invoices/"] >> nth=0',
         alt: "Sana Qureshi's monthly plan at Rye & Co. (demo bakery): a paid invoice for each month",
@@ -634,7 +636,7 @@ const HELP_SHOTS_B: Shot[] = [
             { click: '[role="dialog"] h2' },
         ],
         clip: { selector: '[role="dialog"]' },
-        mark: '[role="dialog"] button:text-is("Add domain")',
+        mark: '[role="dialog"] button:has-text("Add domain")',
         alt: "Your own domain at Northwind Supply (demo store): a second domain typed in, ready for Add domain",
         caption: "Your own domain at Northwind Supply, a domain typed in",
     },
@@ -762,7 +764,7 @@ const HELP_SHOTS_B: Shot[] = [
             },
         ],
         clip: { selector: '[role="dialog"]' },
-        mark: '[role="dialog"] button:text-is("Save")',
+        mark: '[role="dialog"] button:has-text("Save")',
         alt: "The Google Search Console field at Northwind Supply (demo store), with Google's HTML tag pasted and the code found in it",
         caption: "Google's tag pasted in at Northwind Supply",
     },
@@ -864,7 +866,7 @@ const CREATE_BUSINESS_SHOTS: Shot[] = [
     },
     {
         key: "help-create-business-2",
-        role: "founder",
+        role: "newcomer",
         route: "/onboarding",
         viewport: { width: 1024, height: 760 },
         steps: [{ waitFor: 'text="What are you setting up?"' }],
@@ -876,7 +878,7 @@ const CREATE_BUSINESS_SHOTS: Shot[] = [
     },
     {
         key: "help-create-business-3",
-        role: "founder",
+        role: "newcomer",
         route: "/onboarding",
         viewport: { width: 1024, height: 1000 },
         steps: [...SETUP_FILLED, { click: "h1" }],
@@ -891,7 +893,7 @@ const CREATE_BUSINESS_SHOTS: Shot[] = [
     },
     {
         key: "help-create-business-4",
-        role: "founder",
+        role: "newcomer",
         route: "/onboarding",
         viewport: { width: 1024, height: 1400 },
         steps: [
@@ -918,7 +920,7 @@ const CREATE_BUSINESS_SHOTS: Shot[] = [
             { click: 'button:has-text("Sell things")' },
             { waitFor: '[role="dialog"]' },
         ],
-        mark: '[role="dialog"] button:text-is("Turn on")',
+        mark: '[role="dialog"] button:has-text("Turn on")',
         alt: "Home at Asha's Bakery (demo bakery), new and with nothing on yet: What will you do first?, with Turn on Sell open",
         caption:
             "What will you do first? at Asha's Bakery, with Turn on Sell open",
@@ -1186,7 +1188,7 @@ const SIZES_SHOTS: Shot[] = [
         business: "rye",
         role: "owner",
         route: RYE_OPTIONS,
-        viewport: { width: 1024, height: 900 },
+        viewport: { width: 1024, height: 980 },
         steps: [
             { waitFor: 'button[aria-label="Edit Size"]' },
             { click: 'button[aria-label="Edit Size"]' },
@@ -1319,7 +1321,7 @@ const STOCK_SHOTS: Shot[] = [
         business: "rye",
         role: "owner",
         route: RYE_STOCK,
-        viewport: { width: 1024, height: 700 },
+        viewport: { width: 1024, height: 780 },
         steps: [
             { click: 'button:has-text("Move stock")' },
             { click: "#mv-what" },
