@@ -598,6 +598,11 @@ model Organization {
   billingProfileId              String?
   billingProfile                BillingProfile?                @relation("OrganizationBillingProfile", fields: [billingProfileId], references: [id], onDelete: SetNull)
   sarohInvoices                 SarohInvoice[]
+  // Saroh billing on tokens (billing map U5).
+  sarohMandates                 SarohMandate[]
+  sarohBills                    SarohBill[]
+  sarohCharges                  SarohCharge[]
+  sarohBillAdjustments          SarohBillAdjustment[]
   // Saroh billing: add-ons owed on the next charge (pricing catalogue U16).
   subscriptionAddonCharges      SubscriptionAddonCharge[]
   // Public API and MCP (plan 2026-11-10-001, U3).
@@ -7127,6 +7132,7 @@ model Plan {
   pendingSubscriptions Subscription[]        @relation("SubscriptionPendingPlan")
   providerPlans        PricingProviderPlan[]
   checkouts            BillingCheckout[]
+  sarohBills           SarohBill[]
 
   @@unique([key, version, interval])
 }
@@ -7185,6 +7191,27 @@ model Subscription {
   // A renewal that wasn't paid (DEC-210): the plan stays until this date,
   // with a way to pay, then moves to Free. Null when nothing is due.
   paymentDueUntil DateTime?
+
+  // Saroh billing on tokens (billing map U5). How the business pays:
+  // SUBSCRIPTIONS (a provider subscription) | TOKENS (Saroh's own bills
+  // charged to a saved token); null until its first payment. Read only
+  // through `collectionOf` (billing/tokens/collection.ts).
+  collection           String?
+  // The PLAN stream's anchor day (1-31); null on the old path.
+  anchorDay            Int?
+  // The edition offer stamped on the first payment: written once, never
+  // cleared; it ends on `offerEndsAt` (an IST day, exclusive).
+  offerId              String?
+  offerEndsAt          DateTime? @db.Date
+  offerStampedAt       DateTime?
+  // A yearly plan's monthly add-on cycle: its anchor day (1-31), its
+  // renewal instant and its own payment-due clock, so an unpaid add-on bill
+  // lapses only the packs. Null when there is none.
+  addonAnchorDay       Int?
+  addonPeriodEnd       DateTime?
+  addonPaymentDueUntil DateTime?
+
+  sarohBills SarohBill[]
 
   @@unique([provider, providerSubscriptionId])
   @@unique([id, organizationId])
@@ -9271,6 +9298,7 @@ model PricingCoupon {
 
   redemptions PricingCouponRedemption[]
   checkouts   BillingCheckout[]
+  sarohBills  SarohBill[]
 }
 
 // PricingCouponRedemption — one business used one coupon. Written when the
@@ -9290,6 +9318,8 @@ model PricingCouponRedemption {
 
   // What it took off, as charged.
   discountPaise Int
+  // The coupon's stamped end (billing map U5): an IST day, exclusive.
+  endsAt        DateTime? @db.Date
 
   createdAt DateTime @default(now())
 
@@ -9311,8 +9341,11 @@ model SubscriptionAddon {
   subscriptionId String
   subscription   Subscription @relation(fields: [subscriptionId, organizationId], references: [id, organizationId], onDelete: Cascade)
 
-  addonId  String
-  quantity Int
+  addonId         String
+  quantity        Int
+  // A removal waiting for its stream's next cycle start (billing map U5);
+  // null when none is waiting.
+  pendingQuantity Int?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -9721,6 +9754,10 @@ model SarohInvoice {
   // that differs from `totalPaise` is raised as a billing action.
   providerAmountPaise Int?
 
+  // The Saroh bill it invoices (billing map U5); null on the old path.
+  billId String?    @unique
+  bill   SarohBill? @relation(fields: [billId], references: [id], onDelete: NoAction)
+
   createdAt DateTime @default(now())
 
   lines SarohInvoiceLine[]
@@ -9759,6 +9796,269 @@ model SarohInvoiceLine {
 
   @@unique([invoiceId, position])
   @@index([organizationId])
+}
+
+// A Saroh billing token (billing map U5): one row per autopay setup with
+// Saroh's own Razorpay account. `isCurrent` marks the one renewals charge.
+// Money is in minor units of `currency`. Every enum-like column has a CHECK
+// in its migration and an `as const` list in billing/tokens/values.ts.
+model SarohMandate {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  // The profile whose Razorpay customer owns the token (DEC-167); a switch
+  // of profile orphans it.
+  billingProfileId    String?
+  // RAZORPAY
+  provider            String
+  providerCustomerId  String?
+  // Null until the provider names the token.
+  providerTokenId     String?
+  // The setup order: how the provider's events find the row before the
+  // token is named.
+  setupOrderId        String?
+  // The bill the setup's first payment pays; null for the ₹1 check.
+  setupBillId         String?
+  // The ₹1 check's payment, refunded (DEC-064).
+  setupCheckPaymentId String?
+  // UPI | CARD
+  method              String
+  // The most one debit may take, GST included.
+  maxAmountPaise      Int
+  // INR
+  currency            String
+  // MONTHLY
+  frequency           String
+  // The first renewal instant.
+  startAt             DateTime
+  // PENDING | ACTIVE | PAUSED | CANCELLED | FAILED
+  status              String    @default("PENDING")
+  isCurrent           Boolean   @default(false)
+  activatedAt         DateTime?
+  pausedAt            DateTime?
+  failedAt            DateTime?
+  // Saroh stopped using it; the cancel job then calls the provider.
+  cancelRequestedAt   DateTime?
+  // Cancelled at the provider, and confirmed by a read or an event.
+  cancelledAt         DateTime?
+  cancelConfirmedAt   DateTime?
+  // REPLACED | CUSTOMER | STAFF | PLAN_ENDED | PROVIDER | PROFILE_SWITCHED |
+  // ABOVE_TOP_STEP | BUSINESS_CLOSED
+  cancelReason        String?
+  // The token's own expiry (a card's).
+  expiresAt           DateTime?
+  // A sanitised code, never the provider's raw text.
+  failureReason       String?
+  // A masked handle or the last four digits only.
+  displayHint         String?
+  // The last token event applied, so a late one changes nothing.
+  providerEventAt     DateTime?
+  // An unconfirmed setup is read once at this time and failed.
+  setupExpiresAt      DateTime
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  charges SarohCharge[]
+
+  @@unique([id, organizationId])
+  @@unique([organizationId], map: "SarohMandate_one_current", where: raw("\"isCurrent\""))
+  @@unique([organizationId], map: "SarohMandate_one_setup", where: raw("status = 'PENDING'"))
+  @@unique([provider, providerTokenId], map: "SarohMandate_provider_token")
+  @@unique([provider, setupOrderId], map: "SarohMandate_provider_setup")
+  @@index([organizationId])
+}
+
+// A frozen Saroh bill (billing map U5); on the token path it is also the
+// checkout. `bill` is the frozen PeriodBill, its totals copied to columns.
+// Money is in minor units of `currency`. Every enum-like column has a CHECK
+// in its migration and an `as const` list in billing/tokens/values.ts.
+model SarohBill {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  subscriptionId   String
+  subscription     Subscription @relation(fields: [subscriptionId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  // The catalogue version's Plan row the bill was frozen on.
+  planId           String
+  plan             Plan         @relation(fields: [planId], references: [id])
+  // The billing profile at freeze.
+  billingProfileId String?
+
+  // PLAN | ADDONS (a yearly plan's monthly add-on cycle)
+  stream           String
+  // FIRST | CHANGE | RENEWAL | REBILL
+  kind             String
+  // OPEN | PAID | VOID | EXPIRED | LAPSED
+  status           String   @default("OPEN")
+  // AUTOPAY | SETUP | ONE_TIME | PAY_LINK; may move AUTOPAY -> PAY_LINK,
+  // never back (the bill is frozen again instead).
+  collectBy        String
+  // FAILED | NOTICE_FAILED | AUTOPAY_OFF | ABOVE_TOKEN | ABOVE_TOP_STEP |
+  // GLOBAL | YEARLY | KILL_SWITCH | DISPUTE_LOST
+  payLinkReason    String?
+  edition          Edition
+  currency         String
+  // PricingCatalogVersion.version of `planId`, and PERIOD_BILL_VERSION.
+  catalogueVersion Int
+  engineVersion    Int
+  // month | year
+  cycle            String
+  // IST days: the start inclusive, the end exclusive (the next start).
+  cycleStart       DateTime @db.Date
+  cycleEnd         DateTime @db.Date
+  anchorDay        Int
+  // The frozen PeriodBill, parsed with one schema on every read.
+  bill             Json
+
+  subtotalPaise Int
+  discountPaise Int
+  creditPaise   Int
+  taxablePaise  Int
+  cgstPaise     Int
+  sgstPaise     Int
+  igstPaise     Int
+  taxPaise      Int
+  totalPaise    Int
+
+  // INTRA | INTER | EXPORT, and the rest of the frozen supply.
+  taxType       String
+  placeOfSupply String?
+  billToState   String?
+  billToGstin   String?
+
+  // The PAID bill this one credits: every CHANGE, and the year-end merge's
+  // PLAN RENEWAL (crediting an ADDONS bill).
+  creditedBillId String?
+  creditedBill   SarohBill?  @relation("SarohBillCredit", fields: [creditedBillId], references: [id], onDelete: NoAction)
+  creditedBy     SarohBill[] @relation("SarohBillCredit")
+  // The edition offer this FIRST bill holds until capture stamps it.
+  holdsOfferId   String?
+  // A typed coupon held for this bill.
+  couponId       String?
+  coupon         PricingCoupon? @relation(fields: [couponId], references: [id], onDelete: Restrict)
+
+  // A PAY_LINK renewal's "Pay by" (the renewal instant), when an unpaid one
+  // lapses to Free, and when an unpaid FIRST or CHANGE bill expires.
+  payBy       DateTime?
+  dueAt       DateTime?
+  expiresAt   DateTime?
+  // SHA-256 of the single-bill link token; the token is only in the email.
+  payLinkHash String?   @unique
+  paidAt      DateTime?
+  // Plain column: SarohInvoice.billId holds the relation.
+  invoiceId   String?   @unique
+  voidedAt    DateTime?
+  // CHANGE_OPENED | REFROZEN | PLAN_ENDED
+  voidReason  String?
+  lapsedAt    DateTime?
+  // Null for the renewal job.
+  createdByUserId String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  charges      SarohCharge[]
+  adjustments  SarohBillAdjustment[]
+  sarohInvoice SarohInvoice?
+
+  @@unique([id, organizationId])
+  @@unique([organizationId, stream, cycleStart], map: "SarohBill_one_live_renewal_per_cycle", where: raw("kind = 'RENEWAL' AND (status = 'OPEN' OR status = 'PAID')"))
+  @@unique([organizationId, stream], map: "SarohBill_one_open_renewal", where: raw("kind = 'RENEWAL' AND status = 'OPEN'"))
+  @@unique([organizationId], map: "SarohBill_one_open_checkout", where: raw("(kind = 'FIRST' OR kind = 'CHANGE') AND status = 'OPEN'"))
+  @@unique([creditedBillId], map: "SarohBill_credited_once", where: raw("status = 'OPEN' OR status = 'PAID'"))
+  @@index([organizationId])
+  @@index([status, dueAt])
+  @@index([status, payBy])
+  @@index([status, expiresAt])
+  @@index([subscriptionId, stream, cycleStart])
+  @@index([organizationId, status])
+}
+
+// One attempt to collect one Saroh bill (billing map U5). Its
+// `providerOrderId` is the webhook routing key. Money is in minor units of
+// `currency`.
+model SarohCharge {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  billId    String
+  bill      SarohBill     @relation(fields: [billId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  // Null for ONE_TIME and PAY_LINK.
+  mandateId String?
+  mandate   SarohMandate? @relation(fields: [mandateId], references: [id], onDelete: NoAction)
+
+  // SETUP | RENEWAL_DEBIT | ONE_TIME | PAY_LINK
+  kind               String
+  // `sb_<billId>_<attempt>` (billChargeKey); the provider's receipt.
+  key                String    @unique
+  attempt            Int
+  providerOrderId    String?   @unique
+  providerPaymentId  String?
+  // The bill's total at claim.
+  amountPaise        Int
+  currency           String
+  // What the provider reports, sanitised (upi, card, netbanking, ...).
+  method             String?
+  // PENDING | DELIVERED | FAILED | NOT_NEEDED
+  notificationStatus String?
+  // The earliest debit the provider accepts.
+  debitAfter         DateTime?
+  // CREATED | ORDERED | DEBITING | CAPTURED | FAILED | UNKNOWN | ABANDONED
+  status             String    @default("CREATED")
+  failureReason      String?
+  lastLookupAt       DateTime?
+  finalAt            DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([id, organizationId])
+  @@unique([billId], map: "SarohCharge_one_in_flight", where: raw("status = 'CREATED' OR status = 'ORDERED' OR status = 'DEBITING' OR status = 'UNKNOWN'"))
+  @@unique([billId, attempt], map: "SarohCharge_bill_attempt")
+  @@index([organizationId])
+  @@index([organizationId, status])
+  @@index([status, debitAfter])
+  @@index([status, lastLookupAt])
+}
+
+// An admin's one-time credit or charge on a business's next bill (billing
+// map U5, R11). A bill claims it (`billId`) when frozen; voiding the bill
+// gives it back. Money is in minor units of `currency`.
+model SarohBillAdjustment {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  // CREDIT | CHARGE; `amountPaise` is positive, the sign is the direction.
+  direction           String
+  amountPaise         Int
+  currency            String
+  reason              String
+  createdByUserId     String
+  // The AdminAuditEvent written in the same transaction.
+  auditEventId        String
+  // Not before this cycle start (an IST day): saved inside 7 days of
+  // renewal when it would push the bill above the token.
+  notBeforeCycleStart DateTime? @db.Date
+  billId              String?
+  bill                SarohBill? @relation(fields: [billId], references: [id], onDelete: SetNull)
+  // When that bill was paid.
+  consumedAt          DateTime?
+  // Withdrawn before it was consumed.
+  cancelledAt         DateTime?
+  cancelledByUserId   String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([id, organizationId])
+  @@index([organizationId])
+  @@index([organizationId, consumedAt])
+  @@index([billId])
 }
 
 // The count behind each Saroh invoice series (U17): one row per prefix and
