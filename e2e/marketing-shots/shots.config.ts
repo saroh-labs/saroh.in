@@ -102,14 +102,12 @@ export type Business = keyof typeof BUSINESSES;
 /**
  * Who signs in. Most shots are taken as the demo owner. Help's "Create your
  * business" also needs Asha, the seed's founder, whose first business has
- * nothing turned on, and a newcomer: an account with no business at all,
- * which the seed has none of. Make it by hand on the throwaway database
- * before the capture (`content/help/README.md`). A `visitor` is signed out.
+ * nothing turned on; its setup steps open /onboarding as her too, as the
+ * setup browser specs do. A `visitor` is signed out.
  */
 export const ROLES = {
     owner: "demo@saroh.dev",
     founder: "founder@saroh.dev",
-    newcomer: "new.owner@saroh.dev",
 } as const;
 
 export type Role = keyof typeof ROLES | "visitor";
@@ -856,19 +854,17 @@ const CREATE_BUSINESS_SHOTS: Shot[] = [
         route: "accounts:/signup",
         viewport: { width: 1024, height: 820 },
         steps: [
-            { fill: 'input[placeholder="Your name"]', value: "Kiran Desai" },
             { fill: 'input[type="email"]', value: "kiran@tulsiflorist.in" },
-            { fill: 'input[type="password"]', value: "a-long-password" },
             { click: "h1" },
         ],
         clip: { selector: "form", pad: 12 },
-        mark: 'button:has-text("Send the code")',
-        alt: "Make your account on Saroh: your name, email and password, and the Send the code button",
-        caption: "Make your account: name, email, password, then Send the code",
+        mark: 'button:has-text("Email me a code")',
+        alt: "Make your account on Saroh: your email, and the Email me a code button",
+        caption: "Make your account: your email, then Email me a code",
     },
     {
         key: "help-create-business-2",
-        role: "newcomer",
+        role: "founder",
         route: "/onboarding",
         viewport: { width: 1024, height: 760 },
         steps: [{ waitFor: 'text="What are you setting up?"' }],
@@ -880,7 +876,7 @@ const CREATE_BUSINESS_SHOTS: Shot[] = [
     },
     {
         key: "help-create-business-3",
-        role: "newcomer",
+        role: "founder",
         route: "/onboarding",
         viewport: { width: 1024, height: 1000 },
         steps: [...SETUP_FILLED, { click: "h1" }],
@@ -895,7 +891,7 @@ const CREATE_BUSINESS_SHOTS: Shot[] = [
     },
     {
         key: "help-create-business-4",
-        role: "newcomer",
+        role: "founder",
         route: "/onboarding",
         viewport: { width: 1024, height: 1400 },
         steps: [
@@ -1517,8 +1513,8 @@ const SHARE_SHOTS: Shot[] = [
         // Taken at 900 wide, so the page lays out in about the width a
         // step's half draws it at, and cropped from the breadcrumb through
         // the photos: Share and "On the online shop" read at near full size
-        // (owner, 14 Nov 2026).
-        viewport: { width: 900, height: 1300 },
+        // (owner, 14 Nov 2026). Tall enough for the clip's end (1586px, 29 Nov).
+        viewport: { width: 900, height: 1700 },
         clip: {
             selector: 'main nav[aria-label="Breadcrumb"]',
             until: 'main [role="tabpanel"] div.bg-card:has-text("Photos and videos")',
