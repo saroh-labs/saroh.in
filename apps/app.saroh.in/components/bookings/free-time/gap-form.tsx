@@ -1,10 +1,10 @@
 "use client";
 
 import { Refusal } from "@/components/shared/states/refusal";
+import { useBookingSave } from "@/lib/bookings/use-bookings";
 import { FormSheetBody } from "@saroh/ui/form-sheet";
 import { useOverlaySubmit, useToastsAboveFoot } from "@saroh/ui/overlay-form";
 import { Segmented } from "@saroh/ui/segmented";
-import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 import { showPlanRefusal } from "@/components/billing/plan-refusal";
@@ -90,7 +90,7 @@ export function GapForm({
     onHead: (head: GapHead) => void;
     onClose: () => void;
 }) {
-    const router = useRouter();
+    const { refresh, org } = useBookingSave();
     const narrow = useNarrow();
     const { staff, date, free } = target;
     const [mode, setMode] = useState<"book" | "block">("book");
@@ -117,6 +117,8 @@ export function GapForm({
     const chosen = offered.find((s) => s.id === serviceId) ?? null;
     const at = (chosen ? fitOf(chosen).at : null) ?? free[0];
     const extra = canHours ? extraHoursAt(staff, date, free[0]) : null;
+    // A free service (DEC-261): nothing to pay, so no way to pay is asked.
+    const chosenFree = chosen?.priceCents === 0;
     const amount =
         chosen && money
             ? formatMoney(chosen.payCents ?? chosen.priceCents, chosen.currency)
@@ -161,7 +163,7 @@ export function GapForm({
             ? PICK_A_SERVICE
             : step >= 2 && !bookerFor(pick)
               ? PICK_WHO
-              : step === 3
+              : step === 3 && !chosenFree
                 ? payProblem(pay, paidBy)
                 : null;
 
@@ -179,13 +181,17 @@ export function GapForm({
         const startAt = zonedInstant(date, at, timezone).toISOString();
         const res = await runAction(
             () =>
-                bookByHand(chosen.id, {
-                    startAt,
-                    idempotencyKey: attempt,
-                    staffId: staff.id,
-                    ...payInput(pay, paidBy),
-                    ...booker,
-                }),
+                bookByHand(
+                    chosen.id,
+                    {
+                        startAt,
+                        idempotencyKey: attempt,
+                        staffId: staff.id,
+                        ...(chosenFree ? {} : payInput(pay, paidBy)),
+                        ...booker,
+                    },
+                    ...org,
+                ),
             // Said here, where the choice is.
             { quiet: true, onUnreached: setRefusal },
         );
@@ -207,13 +213,16 @@ export function GapForm({
                 setRefusal(
                     `${formatClock(at)} was just booked by someone else. Close this to see the free times again.`,
                 );
-                router.refresh();
+                refresh();
                 return;
             }
             setRefusal(res.error);
             return;
         }
-        const link = pay === "LINK" ? await makePayLink(res.data.id) : null;
+        const link =
+            pay === "LINK" && !chosenFree
+                ? await makePayLink(res.data.id)
+                : null;
         setSaving(false);
         setBooked({
             bookingId: res.data.id,
@@ -229,11 +238,12 @@ export function GapForm({
             amount,
             link,
             business,
+            free: chosenFree,
         });
-        router.refresh();
+        refresh();
     }
 
-    const after = { onClose, refresh: () => router.refresh() };
+    const after = { onClose, refresh, org };
     function saveBlock() {
         if (saving) return;
         void blockGapTime(
@@ -339,21 +349,31 @@ export function GapForm({
                                         onService={() => go(1)}
                                         onCustomer={() => go(2)}
                                     />
-                                    <PayChoice
-                                        value={pay}
-                                        onChange={setPay}
-                                        paidBy={paidBy}
-                                        onPaidByChange={setPaidBy}
-                                        offerLink={linkShown(
-                                            people,
-                                            chosen.priceCents,
-                                        )}
-                                        canTakePayment={
-                                            people.canTakePayment !== false
-                                        }
-                                        amount={amount}
-                                        invalid={tried}
-                                    />
+                                    {chosenFree ? (
+                                        <p
+                                            data-ph-unmask=""
+                                            className="m-0 text-sm text-muted-foreground"
+                                        >
+                                            It&apos;s free, so there&apos;s
+                                            nothing to pay.
+                                        </p>
+                                    ) : (
+                                        <PayChoice
+                                            value={pay}
+                                            onChange={setPay}
+                                            paidBy={paidBy}
+                                            onPaidByChange={setPaidBy}
+                                            offerLink={linkShown(
+                                                people,
+                                                chosen.priceCents,
+                                            )}
+                                            canTakePayment={
+                                                people.canTakePayment !== false
+                                            }
+                                            amount={amount}
+                                            invalid={tried}
+                                        />
+                                    )}
                                 </>
                             ) : null}
                             <Refusal>{refusal}</Refusal>

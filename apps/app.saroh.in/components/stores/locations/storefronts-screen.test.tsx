@@ -147,7 +147,7 @@ describe("StorefrontsScreen as a location's own page", () => {
     it("is titled with the location's name; the crumb keeps the word", () => {
         const html = screen();
         expect(h1(html)).toBe("Hill Road");
-        expect(html).toMatch(/aria-label="Breadcrumb"[^]*Sell[^]*Location/);
+        expect(html).toMatch(/aria-label="Breadcrumb"[^]*Location/);
         // The line under it: a place customers visit, by its address.
         expect(text(html)).toContain("Customers visit · 12 Hill Road");
         expect(text(html)).toContain("New location");
@@ -426,7 +426,11 @@ describe("StorefrontsScreen as a location's own page", () => {
     });
 
     it("a location that couldn't be read keeps its name and offers Try again", () => {
-        const html = screen({ selected: null, chosenId: hill.id });
+        const html = screen({
+            selected: null,
+            chosenId: hill.id,
+            onRetry: () => undefined,
+        });
         expect(h1(html)).toBe("Hill Road");
         expect(text(html)).toContain("Couldn't load this location");
         expect(text(html)).toContain("Try again");
@@ -512,7 +516,7 @@ describe("the readiness card", () => {
             t.indexOf("Take payments online"),
         );
         expect(html).toMatch(
-            /href="\/settings\/providers"[^>]*>Connect a provider/,
+            /href="\/settings\/integrations"[^>]*>Connect a provider/,
         );
         expect(html).toMatch(
             /href="\/sites\/site_1\/settings#sells-from"[^>]*>Turn on your shop/,
@@ -580,7 +584,7 @@ describe("Payments", () => {
     it("says Not connected and links to connect one", () => {
         const html = screen({}, "payments");
         expect(text(html)).toContain("Online payments Not connected");
-        expect(html).toMatch(/href="\/settings\/providers"/);
+        expect(html).toMatch(/href="\/settings\/integrations"/);
     });
 
     it("currency: no Editable pill; Locked only once it locks", () => {

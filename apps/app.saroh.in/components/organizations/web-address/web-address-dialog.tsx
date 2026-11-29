@@ -15,7 +15,6 @@ import { Input } from "@saroh/ui/input";
 import { cn } from "@saroh/ui/lib/utils";
 import { showError, showSuccess } from "@saroh/ui/toast";
 import { Check } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
@@ -33,6 +32,9 @@ import {
     checkWebAddress,
     saveWebAddress,
 } from "@/lib/organizations/web-address-actions";
+import { afterSettingsSave } from "@/lib/query/invalidate";
+import { useOrgIdOrNull } from "@/lib/query/org";
+import { asOrg } from "@/lib/settings/use-settings";
 
 const schema = z.object({
     address: z.string().min(1, { error: "Enter a web address" }),
@@ -98,7 +100,7 @@ function ChangeForm({
     onChanged?: (view: WebAddressView) => void;
     onDone: () => void;
 }) {
-    const router = useRouter();
+    const orgId = useOrgIdOrNull() ?? undefined;
     const suffix = suffixOf(view);
     const form = useForm<Values>({
         resolver: zodResolver(schema),
@@ -132,7 +134,7 @@ function ChangeForm({
 
     async function onSubmit(values: Values) {
         if (values.address === view.address) return onDone();
-        const res = await saveWebAddress(values.address);
+        const res = await saveWebAddress(values.address, ...asOrg(orgId));
         if (!res.ok) {
             if (res.field === "address") {
                 form.setError("address", { message: res.error });
@@ -152,8 +154,10 @@ function ChangeForm({
             `It is now ${hostOf(res.data.platformOrigin)}.`,
         );
         onChanged?.(res.data);
+        // The action revalidates the layout (the pages the address is
+        // drawn on); Settings' reads and the shell read it again here.
         onDone();
-        router.refresh();
+        afterSettingsSave();
     }
 
     return (

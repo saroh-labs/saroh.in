@@ -1,5 +1,7 @@
 import { DEFAULT_PAGE_SIZE, readPageSize } from "@saroh/ui/lib/paging";
 
+import type { CatalogueSort } from "./list-sort";
+import { CATALOGUE_SORTS } from "./list-sort";
 import type { CatalogueView, ProductStatus } from "./service";
 
 /**
@@ -16,7 +18,11 @@ export interface ListQuery {
     view: CatalogueView;
     q: string;
     storefront: string | null;
-    status: ProductStatus | null;
+    /**
+     * One status, or "ALL"; null for the view the list opens on, live and
+     * draft (DEC-268): what is sold or about to be, archived a view away.
+     */
+    status: ProductStatus | "ALL" | null;
     /** A category's id, or "none" for Uncategorized. */
     category: string | null;
     /** Products choosing their variants by this option (Settings › Options). */
@@ -26,6 +32,8 @@ export interface ListQuery {
     page: number;
     /** Rows a page: 10, 25, 50 or 100. */
     size: number;
+    /** The order (owner, 15 Nov): newest first unless chosen. */
+    sort: CatalogueSort;
 }
 
 /** Rows a page before anyone chooses (the API's own default). */
@@ -41,7 +49,12 @@ const VIEWS: readonly CatalogueView[] = [
 ];
 /** The views that are tabs of the screen, written as `?tab=`. */
 const TAB_VIEWS: readonly CatalogueView[] = ["collections", "inventory"];
-const STATUSES: readonly ProductStatus[] = ["PUBLISHED", "DRAFT", "ARCHIVED"];
+const STATUSES: readonly (ProductStatus | "ALL")[] = [
+    "PUBLISHED",
+    "DRAFT",
+    "ARCHIVED",
+    "ALL",
+];
 
 function one(params: Params, key: string): string | undefined {
     const raw = params[key];
@@ -72,12 +85,14 @@ export function readListQuery(
                 : (VIEWS.find((v) => v === view) ?? "all"),
         q: one(params, "q") ?? "",
         storefront: one(params, "storefront") ?? null,
-        status: STATUSES.find((s) => s === status) ?? null,
+        status: STATUSES.find((s) => s === status?.toUpperCase()) ?? null,
         category: one(params, "category") ?? null,
         option: one(params, "option") ?? null,
         collection: one(params, "collection") ?? null,
         page: Number.isInteger(page) && page >= 1 ? page : 1,
         size: readPageSize(one(params, "size"), remembered),
+        sort:
+            CATALOGUE_SORTS.find((s) => s === one(params, "sort")) ?? "newest",
     };
 }
 
@@ -106,6 +121,7 @@ export function listHref(
     if (next.category) q.set("category", next.category);
     if (next.option) q.set("option", next.option);
     if (next.collection) q.set("collection", next.collection);
+    if (next.sort !== "newest") q.set("sort", next.sort);
     if (next.page > 1) q.set("page", String(next.page));
     if (next.size !== PRODUCTS_PAGE_SIZE) q.set("size", String(next.size));
     const s = q.toString();
@@ -135,12 +151,17 @@ export function catalogueFilter(query: ListQuery) {
         view: query.view === "all" ? undefined : query.view,
         q: query.q || undefined,
         storefront: query.storefront ?? undefined,
-        status: query.status ?? undefined,
+        // Live and draft unless a status is chosen (DEC-268).
+        status:
+            query.status === "ALL"
+                ? undefined
+                : (query.status ?? ("CURRENT" as const)),
         category: query.category ?? undefined,
         option: query.option ?? undefined,
         collection: query.collection ?? undefined,
         page: query.page > 1 ? query.page : undefined,
         size: query.size,
+        sort: query.sort === "newest" ? undefined : query.sort,
     };
 }
 
@@ -227,7 +248,8 @@ export function emptyCopy(
     return {
         kind: "first-run",
         title: "No products yet",
-        note: `Add your first product and it appears in ${storeName ?? "your location"} straight away.`,
+        // HPProductsEmptyDesk's words; the place, when there is one.
+        note: `Add what you sell, one at a time, or bring a list in from a spreadsheet. Stock, prices and photos can come later.${storeName ? ` It sells at ${storeName} straight away.` : ""}`,
         action: "add-product",
     };
 }

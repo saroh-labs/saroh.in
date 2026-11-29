@@ -395,8 +395,12 @@ e2e_stack() {
     # saroh.in's release switches on, as CI (plan 2026-11-13-002).
     export NEXT_PUBLIC_AI_APPS=on NEXT_PUBLIC_ASK_AI=on NEXT_PUBLIC_SOCIAL=on
     export NEXT_PUBLIC_DEVELOPERS=on NEXT_PUBLIC_DOCS=on
+    export NEXT_PUBLIC_WEBSITE_LIBRARY=on
     # Settings › API and AI apps on, as CI: the role specs list its tab.
     export NEXT_PUBLIC_API_AREA=on
+    # The redesigned Website area on, as CI (plan 2026-11-18-001). The
+    # api's switch is the only one: the app asks the api (DEC-240).
+    export WEBSITE_AREA=on
     # Share as a post and Create post on, as CI (DEC-217): app and API.
     export NEXT_PUBLIC_SHARE_POSTS=on SHARE_POSTS=on
     # Ask AI's screens on, as CI (DEC-220).
@@ -423,6 +427,8 @@ e2e_stack() {
     # Where the API's emails send someone to accounts: a staff invite's
     # link (admin plan U24) opens this stack's, never production's.
     export ACCOUNTS_URL=http://localhost:3000
+    # The only origin the API takes an /admin write from: this stack's console.
+    export ADMIN_URL=http://localhost:3006
     export SITE_RELAY_SECRET=saroh-dev-insecure-site-relay-secret-not-for-production
     export SITE_ACCOUNTS_CODE_SECRET=ci-placeholder-site-code-secret-at-least-32-chars # gitleaks:allow (CI placeholder)
     export SITE_CODES_EMAIL_FAKE=log
@@ -430,6 +436,10 @@ e2e_stack() {
     # saroh.app and the runner all read it, so the account specs run instead
     # of skipping themselves (review #25).
     export SITE_ACCOUNT_AREA=on
+    # Many workers share one seeded login: the per-person ceiling (04-F9) is off here.
+    export MEMBER_REQUESTS_PER_MINUTE=0
+    # Asha sets up a business in every setup spec: the set-ups-a-day ceiling (DEC-227) is off here.
+    export BUSINESS_CREATES_PER_DAY=0
     # The link preview tool's spec serves its pages on this machine, which
     # the API's SSRF guard refuses; this test-only list lets it reach them.
     # The API won't boot with it under NODE_ENV=production.
@@ -443,11 +453,25 @@ e2e_stack() {
     # calling Stripe; only the signed webhook settles. Test only, as above;
     # the stripe-checkout spec runs when the runner sees it too.
     export STRIPE_FAKE=1
+    # Email keys connect without asking Resend, as CI (test only).
+    export COMMS_KEYS_FAKE=1
     export PAYMENTS_ENC_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef # gitleaks:allow (test key, as in the API specs)
     # Ask AI on a script, as CI: nothing calls Anthropic. Test only, as above;
     # the text key is a throwaway for this stack's test conversations.
     export AI_PROVIDER_FAKE=1
     export AI_TEXT_ENC_KEY=fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210 # gitleaks:allow (test key, this stack only)
+    # Saroh Social on an in-memory Meta (the social spec), as CI: connecting
+    # comes straight back with a made-up account and posts are kept in
+    # memory. Test only. Its key is a throwaway that seals only this
+    # stack's test channels.
+    export SOCIAL_FAKE=1
+    # Connect's callback address, as CI; unset, Connect answers 503.
+    export API_PUBLIC_URL=http://localhost:3333
+    export SOCIAL_ENC_KEY=0011223344556677889900aabbccddeeff0011223344556677889900aabbccdd # gitleaks:allow (test key, this stack only)
+    # Google Calendar on an in-memory Google (the google-calendar spec), as
+    # CI: consent comes straight back and nothing calls Google. Test only.
+    export GOOGLE_CALENDAR_FAKE=1
+    export CALENDAR_ENC_KEY=2233445566778899aabbccddeeff00112233445566778899aabbccddeeff0011 # gitleaks:allow (test key, this stack only)
 
     # The run's database is a copy of a seeded template, "<name>-template",
     # when the template was seeded from the same migrations, schema and seed
@@ -966,6 +990,7 @@ bg_step merchant-site-tracking pnpm run check:merchant-site-tracking
 bg_step migration-ids pnpm run check:migration-ids
 bg_step decision-ids pnpm run check:decision-ids
 bg_step mktemp pnpm run check:mktemp
+bg_step website-area-switch pnpm run check:website-area-switch
 bg_step domains pnpm run check:domains
 bg_step openapi pnpm run check:openapi
 bg_step docs-links pnpm run check:docs-links
@@ -973,9 +998,14 @@ bg_step shared-data pnpm run check:shared-data
 bg_step edition-branches pnpm run check:edition-branches
 bg_step date-inputs pnpm run check:date-inputs
 bg_step native-selects pnpm run check:native-selects
+bg_step overlays pnpm run check:overlays
+bg_step choices pnpm run check:choices
 bg_step history-state pnpm run check:history-state
 bg_step e2e-signed-in-request pnpm run check:e2e-signed-in-request
 bg_step client-calls pnpm run check:client-calls
+bg_step query-keys pnpm run check:query-keys
+bg_step rq-routes pnpm run check:rq-routes
+bg_step rq-refresh pnpm run check:rq-refresh
 bg_step db-teardown pnpm run check:db-teardown
 bg_step icon-button-tips pnpm run check:icon-button-tips
 bg_step tag-strip pnpm run check:tag-strip

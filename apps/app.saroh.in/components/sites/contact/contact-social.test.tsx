@@ -21,6 +21,18 @@ import type { SiteDetail } from "@/lib/sites/service";
 import type { SiteAddress } from "@/lib/sites/share-links";
 
 const refresh = vi.fn();
+vi.mock("@/components/sites/settings/settings-saved", () => ({
+    // The Settings tab's container provides it: the tab's business, and
+    // the site's reads again after a landed save (here, a spy).
+    useSettingsSaved: () => ({
+        orgId: "org_1",
+        saved: () => {
+            refresh();
+            return Promise.resolve();
+        },
+    }),
+    SettingsSavedProvider: ({ children }: { children: unknown }) => children,
+}));
 vi.mock("next/navigation", () => ({
     useRouter: () => ({ refresh }),
     useSearchParams: () => new URLSearchParams(window.location.search),
@@ -537,10 +549,15 @@ describe("the address on the website", () => {
         );
         await press(item("Save"));
 
-        expect(updateStore).toHaveBeenCalledWith("st_indira", {
-            address: "14 Hill Road\nBengaluru",
-            mapUrl: "maps.app.goo.gl/AbC123xyZ",
-        });
+        expect(updateStore).toHaveBeenCalledWith(
+            "st_indira",
+            {
+                address: "14 Hill Road\nBengaluru",
+                mapUrl: "maps.app.goo.gl/AbC123xyZ",
+            },
+            // The tab's business, as the Settings tab sends it.
+            "org_1",
+        );
         expect(save).not.toHaveBeenCalled();
         expect(showSuccess).toHaveBeenCalledWith(
             "Location address saved. Your website shows it now.",

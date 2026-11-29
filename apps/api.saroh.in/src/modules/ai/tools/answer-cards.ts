@@ -1,7 +1,9 @@
 import type {
     AskAiInfoCard,
     AskAiProductsCard,
+    AskAiSlotsCard,
     AskAiTableCard,
+    findFreeSlotsTool,
     findLapsedCustomersTool,
     getClassFillTool,
     getProductTool,
@@ -60,13 +62,20 @@ export const PRODUCT_CARD_TOOLS = new Set([
 
 /**
  * `url` when it is on Saroh's own media host (`base`, the storage's public
- * address), else null: a tenant's pasted or library URL never reaches a
- * card. No base configured: none.
+ * address, or one of the buckets' when several), else null: a tenant's
+ * pasted or library URL never reaches a card. No base configured: none.
  */
 export function ownMediaUrl(
     url: string | null | undefined,
-    base: string | undefined,
+    base: string | readonly string[] | undefined,
 ): string | null {
+    if (typeof base === "object") {
+        for (const one of base) {
+            const own = ownMediaUrl(url, one);
+            if (own) return own;
+        }
+        return null;
+    }
     if (!url || !base) return null;
     try {
         const u = new URL(url);
@@ -115,6 +124,50 @@ function day(iso: string | null): string {
     if (!iso) return "";
     const at = DateTime.fromISO(iso, { setZone: true });
     return at.isValid ? at.toFormat("d LLL") : iso;
+}
+
+/** "12:00 pm", "4:15 pm": the business's clock. */
+const clock = (at: DateTime) => at.toFormat("h:mm a").toLowerCase();
+
+/**
+ * Free starts as one row a day (AF 3): the day, its first and last free
+ * start ("12:00 to 4:15 pm"), and the first, which Book here books. In
+ * the service's own zone.
+ */
+export function slotsCard(
+    d: Out<typeof findFreeSlotsTool>,
+): AskAiSlotsCard | null {
+    const days = new Map<string, DateTime[]>();
+    for (const slot of d.slots) {
+        const at = DateTime.fromISO(slot.starts_at, { zone: d.timezone });
+        if (!at.isValid) continue;
+        const key = at.toISODate() ?? "";
+        days.set(key, [...(days.get(key) ?? []), at]);
+    }
+    if (!days.size) return null;
+    const rows = [...days.values()].map((starts) => {
+        const first = starts[0];
+        const last = starts[starts.length - 1];
+        const sameHalf = first.toFormat("a") === last.toFormat("a");
+        return {
+            label: first.toFormat("ccc d LLL"),
+            range:
+                starts.length === 1
+                    ? clock(first)
+                    : `${sameHalf ? first.toFormat("h:mm") : clock(first)} to ${clock(last)}`,
+            startsAt: first.toISO() ?? "",
+        };
+    });
+    const { shown, more } = capped(rows);
+    return {
+        title: `${d.service_name} is free`,
+        serviceId: d.service_id,
+        serviceName: d.service_name,
+        days: shown,
+        ...withMore(more),
+        // find_free_slots stops at a page; say so, so the card never looks whole.
+        ...(d.more ? { later: true } : {}),
+    };
 }
 
 const capped = <T>(rows: readonly T[], total = rows.length) => ({
@@ -180,13 +233,17 @@ export function answerCard(
     tool: string,
     data: unknown,
     facts: ReadonlyMap<string, ProductFacts>,
-    mediaBase: string | undefined,
+    mediaBase: string | readonly string[] | undefined,
     /** What the tool was called with: a list's link carries its filters. */
     input?: unknown,
 ): AskAiInfoCard | null {
     const fact = (id: string) => facts.get(id);
     const image = (id: string) => ownMediaUrl(fact(id)?.image, mediaBase);
     switch (tool) {
+        case "find_free_slots": {
+            const card = slotsCard(data as Out<typeof findFreeSlotsTool>);
+            return card ? { kind: "slots", data: card } : null;
+        }
         case "get_whats_selling": {
             const d = data as Out<typeof getWhatsSellingTool>;
             return products(

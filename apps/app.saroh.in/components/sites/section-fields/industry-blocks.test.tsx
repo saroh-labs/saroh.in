@@ -19,8 +19,16 @@ import type { Section } from "@/lib/sites/service";
 import { emptySection } from "@/components/sites/blocks/empty-section";
 import { HeroFields } from "@/components/sites/content-sections/hero";
 import { PersonFields } from "@/components/sites/content-sections/person";
-import { TimetableFields } from "@/components/sites/selling-sections/timetable";
+import {
+    placesFromChoice,
+    TimetableFields,
+} from "@/components/sites/selling-sections/timetable";
 
+// Our team's People list and picker read the team on the server.
+vi.mock("@/lib/staff/team-picker-read", () => ({
+    readTeamForPicker: () => Promise.resolve({ team: [], canChoose: false }),
+}));
+vi.mock("@/lib/staff/actions", () => ({ setTeamPage: vi.fn() }));
 vi.mock("@/components/shared/fields/media-picker", () => ({
     MediaPicker: ({
         label,
@@ -183,6 +191,43 @@ describe("the Person inspector", () => {
     });
 });
 
+describe("the Our team inspector (23 Nov 2026)", () => {
+    it("is the People list and nothing else: no photo, About them, heading or Everyone else", async () => {
+        await act(async () => {
+            root.render(
+                <Harness
+                    start={{
+                        ...(emptySection("person") as Person),
+                        content: {
+                            variant: "team",
+                            staffId: "st_1",
+                            name: "Asha Rao",
+                            // Old per-page copies are ignored, not shown.
+                            bio: "old words",
+                            title: "Who is coaching",
+                            people: [{ name: "Typed Person", bio: "old" }],
+                        },
+                    }}
+                />,
+            );
+            await Promise.resolve();
+        });
+        expect(host.querySelector("[data-team-people]")).not.toBeNull();
+        for (const gone of [
+            "Photo",
+            "Upload a photo…",
+            "About them",
+            "Heading over the team",
+            "Everyone else",
+            "Add a person",
+        ]) {
+            expect(host.textContent).not.toContain(gone);
+        }
+        expect(host.querySelector("textarea")).toBeNull();
+        expect(host.textContent).toContain("Others see this list read-only.");
+    });
+});
+
 describe("the Timetable inspector", () => {
     it("shows every class until some are ticked, and only active services are offered", () => {
         const start = emptySection("timetable") as Timetable;
@@ -216,5 +261,23 @@ describe("a hero shipped as a brief (KTD-5)", () => {
         expect(host.textContent).toContain(
             "Photo wanted: Loaves on the counter at dawn",
         );
+    });
+});
+
+describe("a Timetable's places left from (KD8)", () => {
+    it("stores 1 to 10, and Automatic or anything else as absent", () => {
+        expect(placesFromChoice("1")).toBe(1);
+        expect(placesFromChoice("10")).toBe(10);
+        expect(placesFromChoice("auto")).toBeUndefined();
+        expect(placesFromChoice("0")).toBeUndefined();
+        expect(placesFromChoice("11")).toBeUndefined();
+    });
+
+    it("shows Automatic while nothing is set", () => {
+        act(() => {
+            root.render(<Harness start={emptySection("timetable")} />);
+        });
+        expect(host.textContent).toContain("Say places left from");
+        expect(host.textContent).toContain("Automatic");
     });
 });

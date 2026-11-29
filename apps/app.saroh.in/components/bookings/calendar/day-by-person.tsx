@@ -1,7 +1,12 @@
 "use client";
 
 import { formatClock, formatClockRange } from "@/lib/format/datetime";
-import { Avatar, AvatarFallback, avatarInitials } from "@saroh/ui/avatar";
+import {
+    Avatar,
+    AvatarFallback,
+    AvatarImage,
+    avatarInitials,
+} from "@saroh/ui/avatar";
 import { cn } from "@saroh/ui/lib/utils";
 import type { CSSProperties, MouseEvent, ReactNode } from "react";
 
@@ -11,15 +16,18 @@ import {
     everyoneBlocks,
 } from "@/lib/services/day-view";
 import type { Block, Column, Span } from "@/lib/services/diary";
-import { UNASSIGNED } from "@/lib/services/diary";
+import { isLive, UNASSIGNED } from "@/lib/services/diary";
 import {
     closedSpans,
     drawnLanes,
+    everyoneFree,
     firstSight,
+    hoursAcross,
     offSpans,
 } from "@/lib/services/diary-view";
 
 import { FreeGap } from "@/components/bookings/free-time/free-gap";
+import { BusyBands } from "./busy-bands";
 import { DayBlock } from "./day-block";
 import { lanePlace } from "./diary-block";
 import { at, CLOSED_HATCH, OFF_HATCH, tall } from "./geometry";
@@ -136,8 +144,7 @@ const CLOSED_LABEL_MINUTES = 30;
 
 /**
  * Closed time in a person's column (U4): hatched, with a pill that says
- * what a press does, "Closed · click to open" on the desk and "Closed · tap
- * to open" on a phone, and it opens these hours. For someone who can't
+ * what a press does, "Closed · Open these hours", and it opens these hours. For someone who can't
  * change hours (Calendar only), and for the services' own hours, it is
  * hatched and says "Closed" only.
  */
@@ -209,12 +216,7 @@ function ClosedTime({
                         "group-hover:border-foreground group-hover:text-foreground",
                     )}
                 >
-                    <span data-ph-unmask="" className="max-[759px]:hidden">
-                        Closed · click to open
-                    </span>
-                    <span data-ph-unmask="" className="min-[760px]:hidden">
-                        Closed · tap to open
-                    </span>
+                    <span data-ph-unmask="">Closed · Open these hours</span>
                 </span>
             ) : null}
         </button>
@@ -229,8 +231,7 @@ function ClosedTime({
  *
  * Bookings are the solid colour. Free time long enough for something the
  * person takes is a green "Free · … + Book" that opens the free-time sheet;
- * closed time is hatched and says "Closed · click to open" (a phone: "tap
- * to open"), opening those hours; time off is hatched the other way and
+ * closed time is hatched and says "Closed · Open these hours", opening those hours; time off is hatched the other way and
  * says so. A 2px line marks now on today, and the day opens there, else at
  * the first booking or opening hour. On a phone a minute is drawn twice as
  * tall, so every block and free time is a thumb's height.
@@ -249,6 +250,7 @@ export function DayByPerson({
     onBlock,
     onFree,
     onClosed,
+    busy,
 }: {
     columns: Column[];
     span: Span;
@@ -266,6 +268,14 @@ export function DayByPerson({
     onBlock: (block: Block) => void;
     onFree: (column: Column, free: Span) => void;
     onClosed: (column: Column, minute: number) => void;
+    /**
+     * Google busy times to draw: each column's by its key, and everyone's
+     * together for a phone's one list. Left out, none are drawn.
+     */
+    busy?: {
+        byColumn: ReadonlyMap<string, readonly Span[]>;
+        all: readonly Span[];
+    };
 }) {
     const [from, to] = span;
     const height = tall(from, to);
@@ -318,6 +328,10 @@ export function DayByPerson({
                         from={from}
                     />
                 ) : null}
+                <BusyBands
+                    spans={busy?.byColumn.get(c.key) ?? []}
+                    from={from}
+                />
                 {bookable
                     ? c.day?.free.map((f) => (
                           <FreeGap
@@ -379,6 +393,19 @@ export function DayByPerson({
 
     const all = everyoneBlocks(columns);
     const lanes = drawnLanes(all.map((e) => e.block));
+    // Everyone's day as one column (BKVCalendarBPhone): closed while nobody
+    // works, off while somebody is off and nobody works, and free wherever
+    // someone takes bookings, each stretch booked with whoever is free.
+    const across = hoursAcross(columns);
+    const freeTimes = canBook
+        ? everyoneFree(
+              columns,
+              (c) => c.key !== UNASSIGNED,
+              all
+                  .filter((e) => isLive(e.block))
+                  .map((e): Span => [e.block.start, e.block.end]),
+          )
+        : [];
     return (
         <>
             {desk}
@@ -401,6 +428,34 @@ export function DayByPerson({
                         style={{ height }}
                     >
                         <HourLines span={span} />
+                        {across
+                            ? closedSpans(across, span).map((c) => (
+                                  <ClosedTime
+                                      key={`c${c[0]}`}
+                                      span={c}
+                                      from={from}
+                                      name="everyone"
+                                      dayText={dayText}
+                                  />
+                              ))
+                            : null}
+                        {across ? (
+                            <Hatches
+                                closed={[]}
+                                off={offSpans(across, span)}
+                                from={from}
+                            />
+                        ) : null}
+                        <BusyBands spans={busy?.all ?? []} from={from} />
+                        {freeTimes.map(({ column, free }) => (
+                            <FreeGap
+                                key={`f${column.key}${free[0]}`}
+                                column={column}
+                                free={free}
+                                from={from}
+                                onBook={onFree}
+                            />
+                        ))}
                         {all.map(({ block: b, who }) => (
                             <DayBlock
                                 key={b.key}
@@ -434,6 +489,7 @@ function ColumnHead({ column: c }: { column: Column }) {
             className="flex min-w-0 items-center gap-2.5 border-b border-l border-b-border border-l-border/60 px-3 py-2.5 max-[759px]:hidden"
         >
             <Avatar size="row" aria-hidden>
+                {c.photo ? <AvatarImage src={c.photo} alt="" /> : null}
                 <AvatarFallback>{avatarInitials(c.name)}</AvatarFallback>
             </Avatar>
             <div className="min-w-0 flex-1">

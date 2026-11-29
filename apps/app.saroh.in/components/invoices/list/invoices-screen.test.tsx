@@ -17,6 +17,7 @@ import type { InvoiceSummary } from "@/lib/invoices/summary";
 
 import { InvoicesScreen } from "./invoices-screen";
 
+// The router never moves the list: the address changes in place (DEC-259).
 const replace = vi.fn();
 let search = "";
 vi.mock("next/navigation", () => ({
@@ -179,12 +180,16 @@ const ALL: ListQuery = {
 };
 
 const s = stage();
+let moved: ReturnType<typeof vi.fn<History["replaceState"]>>;
 beforeEach(() => {
     search = "";
+    moved = vi.fn<History["replaceState"]>();
+    vi.spyOn(window.history, "replaceState").mockImplementation(moved);
     s.mount();
 });
 afterEach(() => {
     s.unmount();
+    vi.restoreAllMocks();
     vi.clearAllMocks();
 });
 
@@ -208,7 +213,12 @@ const rows = () =>
     ).map((r) => r.dataset.invoiceRow);
 const figure = (key: string) =>
     document.querySelector<HTMLButtonElement>(`[data-figure="${key}"]`);
-const lastAddress = () => replace.mock.calls.at(-1)?.[0] as string | undefined;
+const lastAddress = () => {
+    // In place, never through the router (no server render of the list).
+    expect(replace).not.toHaveBeenCalled();
+    const to = moved.mock.calls.at(-1)?.[2];
+    return to === undefined || to === null ? undefined : String(to);
+};
 
 describe("InvoicesScreen: the strip's figures are filters", () => {
     it("shows every invoice, with the money said once: no overdue banner", () => {
@@ -248,7 +258,8 @@ describe("InvoicesScreen: the strip's figures are filters", () => {
         expect(figure("overdue")?.getAttribute("aria-pressed")).toBe("true");
         act(() => figure("overdue")?.click());
         expect(rows()).toEqual(["0105", "0106", "0101", "d1"]);
-        expect(lastAddress()).toBe("/billing/invoices");
+        // Every invoice, said, so the Overdue default gives way (DEC-271).
+        expect(lastAddress()).toBe("/billing/invoices?tab=all");
     });
 });
 
@@ -275,7 +286,8 @@ describe("InvoicesScreen: search", () => {
         expect(s.text()).toContain("No invoices match “zzz”");
         expect(s.text()).not.toContain("No invoices yet");
         s.press("Clear search");
-        expect(lastAddress()).toBe("/billing/invoices");
+        // Every invoice, said, so the Overdue default gives way (DEC-271).
+        expect(lastAddress()).toBe("/billing/invoices?tab=all");
     });
 });
 
@@ -302,7 +314,8 @@ describe("InvoicesScreen: states", () => {
         show({ invoices: [PAID, DRAFT], query: { ...ALL, owed: true } });
         expect(s.text()).toContain("No invoices owed to you");
         s.press("Show all invoices");
-        expect(lastAddress()).toBe("/billing/invoices");
+        // Every invoice, said, so the Overdue default gives way (DEC-271).
+        expect(lastAddress()).toBe("/billing/invoices?tab=all");
     });
 
     it("a role without money sees counts in the strip, no amounts", () => {
@@ -331,11 +344,13 @@ describe("InvoicesScreen: states", () => {
 });
 
 describe("InvoicesScreen: the breadcrumb", () => {
-    const crumbs = () => document.querySelector("nav")?.textContent ?? "";
+    const crumbs = () =>
+        document.querySelector('nav[aria-label="Breadcrumb"]')?.textContent ??
+        "";
 
-    it("sits under Payments while Payments is on", () => {
+    it("draws none while Payments is on: it would only say Invoices again", () => {
         show({ invoices: [DUE], summary: SUMMARY });
-        expect(crumbs()).toContain("Payments");
+        expect(crumbs()).toBe("");
     });
 
     it("names no Payments while it is off (DEC-070)", () => {
@@ -541,6 +556,7 @@ describe("InvoicesScreen: the issued date (Orders' ?date=)", () => {
             document.querySelectorAll<HTMLButtonElement>("button"),
         ).find((b) => b.textContent.trim() === "Clear filters");
         act(() => clear?.click());
-        expect(lastAddress()).toBe("/billing/invoices");
+        // Every invoice, said, so the Overdue default gives way (DEC-271).
+        expect(lastAddress()).toBe("/billing/invoices?tab=all");
     });
 });

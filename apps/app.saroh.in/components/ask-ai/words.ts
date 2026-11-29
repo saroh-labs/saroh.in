@@ -27,13 +27,15 @@ export const STOPPED_BEFORE = "Stopped. This didn't use a question.";
 export const STOPPED_AFTER = "Stopped. This used a question.";
 export const CUT_OFF = "This answer was cut off. This didn't use a question.";
 export const COULDNT_ANSWER = "I couldn't answer that just now.";
+/** No end came back: whether it was answered (and counted) isn't known here. */
+export const LOST =
+    "The connection dropped. If it was answered, the answer is in your conversations.";
 export const UNAVAILABLE = "Ask AI isn't available right now.";
 export const DAILY_LIMIT =
     "You've reached today's Ask AI limit. It resets tomorrow.";
 export const REPORTED = "Thanks. Saroh will look at it.";
 /** Where the AI provider sits, said only where it's news: India's data leaves India. */
 export const PROVIDER_WHERE = HINGLISH ? ", outside India" : "";
-export const PRIVACY_LINE = `Your question and the business details needed to answer it go to Anthropic, our AI provider${PROVIDER_WHERE}. Ask AI only sees what you can see.`;
 export const HISTORY_LINE =
     "Only you see these. Each is kept for 90 days, then deleted.";
 
@@ -80,6 +82,8 @@ const NOUN: Record<AskAiDraftKind, string> = {
     order: "order",
     customer: "customer",
     blog_post: "blog post",
+    section: "section",
+    image: "photo",
 };
 
 /** Moving a booking is a move; other edits are changes (boards 5 and 14). */
@@ -103,6 +107,71 @@ export function draftWords(card: AskAiDraftCard) {
             // Open in editor (owner, 14 Nov): unsaved, or once saved.
             editor: "Open in editor",
             handedOff: "Opened in the editor",
+            done: "Added",
+        };
+    }
+    // A section's words (owner, 21 Nov): Now and New, Apply to the draft.
+    if (card.kind === "section") {
+        return {
+            noun,
+            tag: "New words",
+            confirm: "Apply",
+            state:
+                card.status === "refused" ? "Not applied" : "Not applied yet",
+            cancelled: "Not applied",
+            open: "Open in the editor",
+            editor: null,
+            handedOff: null,
+            done: "Saved · goes live when you publish",
+        };
+    }
+    // A photo placed (owner, 22 Nov): Now and New with thumbnails, Apply.
+    if (card.kind === "image") {
+        return {
+            noun,
+            tag: "New photo",
+            confirm: "Apply",
+            state:
+                card.status === "refused" ? "Not applied" : "Not applied yet",
+            cancelled: "Not applied",
+            open: "Open it",
+            editor: null,
+            handedOff: null,
+            done: card.targetId?.startsWith("product:")
+                ? "Saved · shows in your shop"
+                : "Saved · goes live when you publish",
+        };
+    }
+    // Several orders to one step (AF 8): "Change 3 orders", "Mark 3 ready".
+    if (card.tool === "update_orders_status") {
+        const n = card.targetId?.split(",").length ?? 0;
+        const step = card.fields.find((f) => f.field === "stage");
+        const to = typeof step?.new === "string" ? step.new : "moved on";
+        return {
+            noun: "orders",
+            tag: `Change ${n} orders`,
+            confirm: `Mark ${n} ${to.replace(/_/g, " ")}`,
+            state:
+                card.status === "refused" ? "Not changed" : "Not changed yet",
+            cancelled: "Not changed",
+            open: "Open orders",
+            editor: null,
+            handedOff: null,
+            done: "Done",
+        };
+    }
+    // A booking from a free time (AF 4): "Book it", then "Booked".
+    if (card.tool === "create_booking") {
+        return {
+            noun,
+            tag: "New booking",
+            confirm: "Book it",
+            state: card.status === "refused" ? "Not booked" : "Not booked yet",
+            cancelled: "Not booked",
+            open: "Open booking",
+            editor: null,
+            handedOff: null,
+            done: "Booked",
         };
     }
     const create = card.action === "create";
@@ -128,6 +197,7 @@ export function draftWords(card: AskAiDraftCard) {
         open: `Open ${noun}`,
         editor: null,
         handedOff: null,
+        done: create ? "Added" : "Done",
     };
 }
 
@@ -146,10 +216,22 @@ export function recordHref(kind: AskAiDraftKind, id: string): string {
             return `/commerce/orders/${at}`;
         case "customer":
             return `/contacts/${at}`;
+        case "section": {
+            // `<siteId>:<pageId>:<sectionKey>`: the page in the site editor.
+            const [site = "", page = ""] = id.split(":");
+            return `/sites/${encodeURIComponent(site)}?page=${encodeURIComponent(page)}`;
+        }
         case "blog_post": {
             // `<siteId>:<postId>`: the post editor sits under its website.
             const [site = "", post = ""] = id.split(":");
             return `/sites/${encodeURIComponent(site)}/posts/${encodeURIComponent(post)}`;
+        }
+        case "image": {
+            // `section:<site>:<page>:<key>`, `product:<id>` or `post:<site>:<post>`.
+            const [place = "", a = "", b = ""] = id.split(":");
+            if (place === "product") return recordHref("product", a);
+            if (place === "post") return recordHref("blog_post", `${a}:${b}`);
+            return recordHref("section", `${a}:${b}`);
         }
     }
 }
@@ -190,4 +272,42 @@ export function valueText(value: unknown, field?: string): string {
             .join(" ");
     }
     return "";
+}
+
+/**
+ * Now and New word by word (owner, 21 Nov): each side's words, marked
+ * where they differ from the other side's. A plain longest common run of
+ * words; a section's words are a few dozen at most.
+ */
+export function wordDiff(
+    now: string,
+    next: string,
+): {
+    now: { word: string; changed: boolean }[];
+    next: { word: string; changed: boolean }[];
+} {
+    const a = now.split(/\s+/).filter(Boolean);
+    const b = next.split(/\s+/).filter(Boolean);
+    const lcs = a.map(() => b.map(() => 0));
+    for (let i = a.length - 1; i >= 0; i--) {
+        for (let j = b.length - 1; j >= 0; j--) {
+            lcs[i][j] =
+                a[i] === b[j]
+                    ? 1 + (lcs[i + 1]?.[j + 1] ?? 0)
+                    : Math.max(lcs[i + 1]?.[j] ?? 0, lcs[i]?.[j + 1] ?? 0);
+        }
+    }
+    const keepA = new Set<number>();
+    const keepB = new Set<number>();
+    for (let i = 0, j = 0; i < a.length && j < b.length;) {
+        if (a[i] === b[j]) {
+            keepA.add(i++);
+            keepB.add(j++);
+        } else if ((lcs[i + 1]?.[j] ?? 0) >= (lcs[i]?.[j + 1] ?? 0)) i++;
+        else j++;
+    }
+    return {
+        now: a.map((word, i) => ({ word, changed: !keepA.has(i) })),
+        next: b.map((word, j) => ({ word, changed: !keepB.has(j) })),
+    };
 }

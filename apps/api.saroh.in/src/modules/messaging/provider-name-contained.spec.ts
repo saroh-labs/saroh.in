@@ -16,7 +16,12 @@ const ALLOWED_DIR = "apps/api.saroh.in/src/modules/messaging/";
 /** Files outside it that may name the provider, and why. */
 const ALLOWED: Record<string, string> = {
     "apps/api.saroh.in/src/env.ts": "the provider's environment names",
+    // The admin switch between the two senders says what "off" sends through.
+    "apps/api.saroh.in/src/modules/feature-flags/flags.ts":
+        "the WhatsApp sender switch's admin wording",
     "apps/api.saroh.in/.env.example": "the provider's environment names",
+    "apps/api.saroh.in/src/common/env.spec.ts":
+        "checks the provider's base URL is refused in production",
     // The webhook's public path is set in MSG91's dashboard; these list every route.
     "apps/api.saroh.in/src/common/guards/test-host-routes.spec.ts":
         "lists the public webhook path",
@@ -34,6 +39,9 @@ const ALLOWED: Record<string, string> = {
         "checks the widget's host is not allowed there",
     "apps/saroh.tech/lib/content.test.ts":
         "checks Global's legal pages don't name it",
+    // The law needs every service that receives personal data named (review 20 Nov).
+    "apps/saroh.in/content/privacy.ts":
+        "India's privacy page lists it as a sub-processor",
 };
 
 function files(): string[] {

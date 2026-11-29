@@ -103,9 +103,7 @@ test.describe("the Day calendar (U4)", () => {
             .filter({ visible: true })
             .first();
         await expect(closed).toBeVisible();
-        await expect(closed).toContainText(
-            onPhone() ? "Closed · tap to open" : "Closed · click to open",
-        );
+        await expect(closed).toContainText("Closed · Open these hours");
         await closed.press("Enter");
         // Open closed time (U10): whose, which day, how long from here.
         const sheet = page.getByRole("dialog", {
@@ -141,7 +139,7 @@ test.describe("the Day calendar (U4)", () => {
                 .locator("[data-column-head]")
                 .filter({ hasText: person.name });
             await expect(head).toBeVisible();
-            await expect(head).toContainText(/booked|Nothing booked|class/);
+            await expect(head).toContainText(/session|Nothing booked/);
         }
     });
 });

@@ -52,22 +52,19 @@ const SECURITY_HEADERS = [
         value: "max-age=31536000; includeSubDomains",
     },
     { key: "X-Frame-Options", value: "SAMEORIGIN" },
-    { key: "Content-Security-Policy", value: "frame-ancestors 'self'" },
     { key: "X-Content-Type-Options", value: "nosniff" },
 ];
 
-// The page policies (pentest, 29 Oct 2026): a report-only CSP naming what
-// this app's pages load, and the browser features they never use switched
-// off (@saroh/auth/security-headers). A rule of their own: a policy governs
-// a page, not the files and redirects SECURITY_HEADERS also reaches.
+// The page policies (pentest, 29 Oct 2026): the browser features this app's
+// pages never use switched off, and the Referrer-Policy
+// (@saroh/auth/security-headers). The Content-Security-Policy is the
+// middleware's (`withPrivateApp`), with a fresh script nonce per request: a
+// next.config header of that name would replace it on Workers, so none is
+// sent here (`enforced`). A rule of their own: a policy governs a page, not
+// the files and redirects SECURITY_HEADERS also reaches.
 const PAGE_POLICIES = pageSecurityHeaders({
-    origins: [
-        process.env.NEXT_PUBLIC_API_URL,
-        process.env.NEXT_PUBLIC_BETTER_AUTH_URL,
-    ],
-    uses: ["razorpay", "uploads", "unsplash"],
-    posthogHost: process.env.NEXT_PUBLIC_POSTHOG_HOST,
-    dev: process.env.NODE_ENV === "development",
+    ...require("./csp-sources.cjs"),
+    enforced: true,
 });
 
 /** @type {import('next').NextConfig} */
@@ -122,6 +119,17 @@ const nextConfig = {
     // experimental in Next 16.3; see docs/architecture/DEV_LEARNINGS.md.
     experimental: {
         authInterrupts: true,
+        /*
+         * A page opened again within 30 s is drawn from the router's own copy
+         * instead of asking the server again. Next 16 keeps none by default.
+         * Safe because every way the copy could go stale clears it: a Server
+         * Action that calls revalidatePath/updateTag/refresh() or sets a
+         * cookie (the business switch), `router.refresh()`, another tab's
+         * switch (it refreshes), and sign-out (a full page load). A write
+         * that does none of these would show its old page for up to 30 s.
+         * Experimental: re-check on every Next upgrade.
+         */
+        staleTimes: { dynamic: 30 },
     },
     /*
      * Sell's Storefronts became Locations (DEC-069, L9). The screens moved to
@@ -140,6 +148,20 @@ const nextConfig = {
             {
                 source: "/commerce/storefronts/:path*",
                 destination: "/commerce/locations/:path*",
+                permanent: true,
+            },
+            // Settings › Integrations became Integrations, and Google
+            // Calendar moved under it (20 Nov 2026). Google's callback
+            // still returns to /settings/google-calendar (the API's
+            // RETURN_PATH): `?calendar=<outcome>` is carried across.
+            {
+                source: "/settings/providers/:path*",
+                destination: "/settings/integrations/:path*",
+                permanent: true,
+            },
+            {
+                source: "/settings/google-calendar",
+                destination: "/settings/integrations/google-calendar",
                 permanent: true,
             },
         ];

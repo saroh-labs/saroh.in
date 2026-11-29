@@ -20,6 +20,7 @@ import type { LocalDate } from "@/lib/services/diary";
 import { addDays, weekStartOf } from "@/lib/services/diary";
 
 import { BookingsViewSwitch } from "@/components/bookings/all-bookings/bookings-view-switch";
+import { useScreenLink } from "@/components/shared/page/screen-pending";
 import { HeaderOverlay } from "./header-overlay";
 import { usePhone } from "./use-phone";
 
@@ -28,12 +29,17 @@ const STEP_SMALL =
 /** The eyebrow over each part: the `.label` utility. */
 const LABEL = "label";
 const HELP = "mt-1.5 text-[12.5px] leading-normal text-muted-foreground";
-const VIEW_NAME = { day: "Day", week: "Week", list: "List" } as const;
+const VIEW_NAME = {
+    day: "Day",
+    week: "Week",
+    list: "Agenda",
+    register: "List",
+} as const;
 
 /**
  * "Go to a day" (U2; BKMBookingsDayMonthSheet, BKDCalendarDay's date
  * popover): this week with each day's count, the month with dots for busy
- * days and "Closed" on days nobody works, Show as Day / Week / List, and
+ * days and "Closed" on days nobody works, Show as Day / Week / Agenda, and
  * Go to today. Picking a day goes to it in the view shown; nothing here
  * changes a booking.
  *
@@ -71,6 +77,7 @@ export function DateSheet({
     onGo: (href: string) => void;
 }) {
     const phone = usePhone();
+    const screenLink = useScreenLink();
     const word = layout === "week" ? "week" : "day";
     return (
         <HeaderOverlay
@@ -80,6 +87,7 @@ export function DateSheet({
             title="Go to a day"
             subtitle={title}
             width={372}
+            half
             footer={
                 <Button
                     variant="outline"
@@ -99,10 +107,10 @@ export function DateSheet({
                 onPick={(d) => onGo(hrefFor(layout, d))}
             />
             <p className={HELP}>
-                Numbers and dots show how many bookings a day has.{" "}
+                Numbers and dots show how many sessions a day has.
                 {phone
-                    ? `Swipe the calendar left or right to go a ${word} back or on.`
-                    : `The arrows beside the date go a ${word} back or on.`}
+                    ? null
+                    : ` The arrows beside the date go a ${word} back or on.`}
             </p>
             <div data-ph-unmask="" className={cn(LABEL, "mt-3.5")}>
                 Show as
@@ -118,7 +126,7 @@ export function DateSheet({
                 <BookingsViewSwitch
                     current={layout}
                     hrefFor={(l) => hrefFor(l, date)}
-                    withAll={false}
+                    link={screenLink}
                     className="w-full [&>*]:flex-1"
                 />
             </div>
@@ -179,8 +187,10 @@ function DateSheetBody({
                     <ChevronRight aria-hidden className="size-4" />
                 </button>
             </div>
+            {/* Days that go somewhere when pressed, as the month's below:
+                not a choice the arrows would move (each move would leave). */}
             <div
-                role="radiogroup"
+                role="group"
                 aria-label="Pick a day"
                 className="mt-0.5 grid grid-cols-7 gap-0.5"
             >
@@ -188,8 +198,7 @@ function DateSheetBody({
                     <button
                         key={c.date}
                         type="button"
-                        role="radio"
-                        aria-checked={isPicked(c)}
+                        aria-current={isPicked(c) ? "date" : undefined}
                         aria-label={c.label}
                         onClick={() => onPick(c.date)}
                         className="flex cursor-pointer flex-col items-center justify-center gap-0.5 rounded-[10px] py-1.5 text-foreground transition-colors duration-fast hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-[759px]:h-[60px] max-[759px]:rounded-[12px] max-[759px]:py-0"

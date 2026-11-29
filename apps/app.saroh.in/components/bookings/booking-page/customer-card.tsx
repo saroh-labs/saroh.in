@@ -2,17 +2,17 @@
 
 import { Avatar, AvatarFallback, avatarInitials } from "@saroh/ui/avatar";
 import { Button } from "@saroh/ui/button";
+import { IntentLink } from "@saroh/ui/intent-link";
 import { cn } from "@saroh/ui/lib/utils";
 import { Notice } from "@saroh/ui/notice";
 import { ArrowRight, Mail, Phone, User } from "lucide-react";
-import Link from "next/link";
 import type { CSSProperties } from "react";
 
 import { personHref } from "@/lib/contacts/person-href";
 import { firstName } from "@/lib/names";
 import { phoneLabel } from "@/lib/organizations/business-phone";
 import type { PeekPerson } from "@/lib/services/peek";
-import { attentionText } from "@/lib/services/peek";
+import { attentionText, visitText } from "@/lib/services/peek";
 
 import { CARD, CardTitle, Row } from "./cards";
 
@@ -28,6 +28,7 @@ export function CustomerCard({
     email,
     person,
     note,
+    zone,
     className,
     style,
 }: {
@@ -40,12 +41,23 @@ export function CustomerCard({
     person: PeekPerson | null;
     /** The booker's note (E7), for whoever may see it. */
     note: string | null;
+    /** The business's zone, for "4th visit · last 12 Sep" (DEC-274). */
+    zone?: string;
     className?: string;
     style?: CSSProperties;
 }) {
     const attention = attentionText(person?.attention ?? null);
     const first = firstName(who);
     const call = phone?.replace(/\s+/g, "") ?? null;
+    const visit = zone ? visitText(person?.visits, zone) : null;
+    const visitLine = visit ? (
+        <span
+            data-visit-line=""
+            className="block text-[12.5px] font-normal text-muted-foreground min-[760px]:text-[13px]"
+        >
+            {visit}
+        </span>
+    ) : null;
     return (
         <section
             aria-labelledby="customer-title"
@@ -67,15 +79,19 @@ export function CustomerCard({
                     >
                         {who}
                     </p>
+                    <span className="hidden min-[760px]:block">
+                        {visitLine}
+                    </span>
                 </div>
             </div>
             <div className="flex min-h-12 items-center gap-3 border-b border-border/70 text-[14px] min-[760px]:hidden">
                 <span className="flex w-[22px] shrink-0 text-muted-foreground">
                     <User aria-hidden className="size-[18px]" />
                 </span>
-                <b data-ph-mask="" className="min-w-0 flex-1">
-                    {who}
-                </b>
+                <span className="min-w-0 flex-1">
+                    <b data-ph-mask="">{who}</b>
+                    {visitLine}
+                </span>
             </div>
             {attention ? (
                 // Read by whoever is about to see them (DEC-040): a
@@ -133,7 +149,7 @@ export function CustomerCard({
             ) : null}
             {contactId ? (
                 <>
-                    <Link
+                    <IntentLink
                         href={personHref(contactId)}
                         data-ph-mask=""
                         className="flex min-h-12 items-center gap-3 text-[14px] font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring min-[760px]:hidden"
@@ -142,15 +158,18 @@ export function CustomerCard({
                             <ArrowRight aria-hidden className="size-[18px]" />
                         </span>
                         <span className="flex-1">Open {first}&apos;s page</span>
-                    </Link>
+                    </IntentLink>
                     <Button
                         asChild
                         variant="outline"
                         className="mt-2.5 hidden w-full min-[760px]:inline-flex"
                     >
-                        <Link href={personHref(contactId)} data-ph-mask="">
+                        <IntentLink
+                            href={personHref(contactId)}
+                            data-ph-mask=""
+                        >
                             Open {first}&apos;s page
-                        </Link>
+                        </IntentLink>
                     </Button>
                 </>
             ) : null}

@@ -3,7 +3,7 @@
 import { Button } from "@saroh/ui/button";
 import { EmptyState, FailedState } from "@saroh/ui/data-state";
 import { showError, showSuccess } from "@saroh/ui/toast";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 
 import { NameDialog } from "@/components/shared/forms/name-dialog";
@@ -35,12 +35,26 @@ import { CategoryRow } from "./category-row";
 export function PostCategoriesSheet({
     siteId,
     categories,
+    trigger = <Button variant="outline">Categories</Button>,
+    save,
+    onRetry,
 }: {
     siteId: string;
     /** `null`: the list could not be read, which is not "none yet". */
     categories: PostCategory[] | null;
+    /** The button that opens it; the post editor's left panel has its own. */
+    trigger?: React.ReactElement;
+    /**
+     * What a landed write does: on a React Query screen (the Website area)
+     * each write takes the tab's business last and the list is read again;
+     * the post editor and the area-off header draw their page again.
+     */
+    save: { orgId?: string; saved: () => Promise<void> };
+    /** Read the list again, after it couldn't be read. */
+    onRetry: () => void;
 }) {
-    const router = useRouter();
+    const orgId = save.orgId;
+    const after = () => void save.saved();
     const arriving = useSearchParams().get(CATEGORIES_PARAM) === "1";
     const [open, setOpen] = useState(arriving);
     const [wasArriving, setWasArriving] = useState(arriving);
@@ -59,44 +73,46 @@ export function PostCategoriesSheet({
     }
 
     async function onAdd(name: string) {
-        const res = await createPostCategory(siteId, { name });
+        const res = await createPostCategory(siteId, { name }, orgId);
         // A refusal keeps the dialog open with what was typed.
         if (!res.ok) {
             showError(res.error);
             return false;
         }
         showSuccess("Category added.");
-        router.refresh();
+        after();
         return true;
     }
 
     async function onRename(c: PostCategory, next: string) {
         // The slug is kept: renaming changes what people read, not the
         // address links already point at.
-        const res = await updatePostCategory(siteId, c.id, {
-            name: next,
-            slug: c.slug,
-        });
+        const res = await updatePostCategory(
+            siteId,
+            c.id,
+            { name: next, slug: c.slug },
+            orgId,
+        );
         if (!res.ok) {
             showError(res.error);
             return false;
         }
         showSuccess("Category saved.");
-        router.refresh();
+        after();
         return true;
     }
 
     async function onDelete(c: PostCategory): Promise<ConfirmResult> {
-        const res = await deletePostCategory(siteId, c.id);
+        const res = await deletePostCategory(siteId, c.id, orgId);
         if (!res.ok) return { ok: false, error: res.error };
         showSuccess("Category deleted.");
-        router.refresh();
+        after();
     }
 
     return (
         <FormSheet
             open={open}
-            trigger={<Button variant="outline">Categories</Button>}
+            trigger={trigger}
             title="Post categories"
             description="Group this site's posts. A post with no category shows as Uncategorized."
             doneOnly
@@ -128,7 +144,7 @@ export function PostCategoriesSheet({
                 <FailedState
                     size="panel"
                     title={couldntLoad("categories")}
-                    onRetry={() => router.refresh()}
+                    onRetry={onRetry}
                 />
             ) : categories.length === 0 ? (
                 <EmptyState

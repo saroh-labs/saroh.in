@@ -2,7 +2,6 @@
 
 import { Notice } from "@saroh/ui/notice";
 
-import { useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { showPlanRefusal } from "@/components/billing/plan-refusal";
@@ -12,7 +11,7 @@ import {
     useCustomerFinder,
 } from "@/components/bookings/sheets/customer-step";
 import { TimePicker } from "@/components/bookings/sheets/time-picker";
-import { runAction } from "@/lib/api/run-action";
+import { useBookingSave } from "@/lib/bookings/use-bookings";
 import { classesLeft, packOffer, usablePacks } from "@/lib/class-packs/balance";
 import type { CustomerPick } from "@/lib/customers/picker";
 import { pickName } from "@/lib/customers/picker";
@@ -26,6 +25,7 @@ import {
     payInput,
     payProblem,
 } from "@/lib/services/booking-pay";
+import { BOOKING_WORDS } from "@/lib/services/booking-words";
 import type { LocalDate } from "@/lib/services/diary";
 import { localDateOf } from "@/lib/services/diary";
 import type { Step } from "@/lib/services/new-booking";
@@ -97,7 +97,7 @@ export function NewBookingFlow({
     onAgain: () => void;
     onDone: () => void;
 }) {
-    const router = useRouter();
+    const { save: bookingSave, saved } = useBookingSave();
     const [now] = useState(() => setup.now ?? Date.now());
     const zone = setup.timezone;
     const today = localDateOf(new Date(now), zone);
@@ -130,6 +130,8 @@ export function NewBookingFlow({
         name: string;
     } | null>(null);
     const [taken, setTaken] = useState<string | null>(null);
+    // Where = Google Meet (DEC-233): a Meet of this booking's own.
+    const [meet, setMeet] = useState(false);
     const [reload, setReload] = useState(0);
     const [visitChoice, setVisitChoice] = useState<
         "tomorrow" | "week" | "pick" | null
@@ -191,7 +193,9 @@ export function NewBookingFlow({
     );
     const usable = startAt ? usablePacks(heldPacks, startAt) : [];
     const pack = usable.find((p) => p.id === packId) ?? usable.at(0);
-    const paying = usePack && pack !== undefined;
+    // A free service (DEC-261): nothing to pay, and no pack spent on it.
+    const free = service?.priceCents === 0;
+    const paying = !free && usePack && pack !== undefined;
 
     // Money, as far as the viewer sees it.
     const price = (s: {
@@ -238,7 +242,7 @@ export function NewBookingFlow({
     };
     const problem = stepProblem(step, draft);
     const missing = bookProblem(draft);
-    const payGap = paying ? null : payProblem(payNow, paidBy);
+    const payGap = paying || free ? null : payProblem(payNow, paidBy);
 
     const whoName = who ? pickName(who) : "";
     const first = firstName(whoName);
@@ -248,6 +252,8 @@ export function NewBookingFlow({
         isClass: isClass(service),
         only,
     });
+
+    const offerMeet = setup.meet === true && !isClass(service);
 
     async function book() {
         setTried(true);
@@ -262,16 +268,23 @@ export function NewBookingFlow({
         setRefusal(null);
         setPackRefusal(null);
         const staffId = isClass(service) ? undefined : (atPerson?.id ?? withId);
-        const res = await runAction(
-            () =>
-                bookByHand(service.id, {
-                    startAt,
-                    idempotencyKey: attempt,
-                    ...(staffId ? { staffId } : {}),
-                    ...(paying ? { packPurchaseId: pack.id } : {}),
-                    ...(paying ? {} : payInput(payNow, paidBy)),
-                    ...booker,
-                }),
+        const res = await bookingSave(
+            (...org) =>
+                bookByHand(
+                    service.id,
+                    {
+                        startAt,
+                        idempotencyKey: attempt,
+                        ...(staffId ? { staffId } : {}),
+                        ...(paying ? { packPurchaseId: pack.id } : {}),
+                        ...(paying || free ? {} : payInput(payNow, paidBy)),
+                        ...(meet && offerMeet
+                            ? { meetingLink: "GOOGLE_MEET" as const }
+                            : {}),
+                        ...booker,
+                    },
+                    ...org,
+                ),
             { quiet: true, onUnreached: setRefusal },
         );
         if (!res) {
@@ -308,7 +321,7 @@ export function NewBookingFlow({
             setRefusal(res.error);
             return;
         }
-        const linkAsked = !paying && payNow === "LINK";
+        const linkAsked = !paying && !free && payNow === "LINK";
         const link = linkAsked ? await makePayLink(res.data.id) : null;
         setSaving(false);
         const person = isClass(service)
@@ -330,13 +343,15 @@ export function NewBookingFlow({
                 zone,
                 now,
                 amount,
-                pay: paying
-                    ? { kind: "pack", left: classesLeft(pack) - 1 }
-                    : { kind: payNow, paidBy, link },
+                pay: free
+                    ? { kind: "free" }
+                    : paying
+                      ? { kind: "pack", left: classesLeft(pack) - 1 }
+                      : { kind: payNow, paidBy, link },
                 business: setup.business ?? null,
             }),
         );
-        router.refresh();
+        saved();
     }
 
     async function next() {
@@ -381,13 +396,15 @@ export function NewBookingFlow({
         crumbs.push({ label: firstName(withName), onPress: () => jump(3) });
 
     const whenValue = startAt ? whenWords(startAt, zone) : "Not picked yet";
-    const payValue = paying
-        ? "Class pack"
-        : payNow === "LINK"
-          ? "Send a payment link"
-          : payNow === "PAID"
-            ? "Paid now"
-            : "Pays at the visit";
+    const payValue = free
+        ? BOOKING_WORDS.free
+        : paying
+          ? "Class pack"
+          : payNow === "LINK"
+            ? "Send a payment link"
+            : payNow === "PAID"
+              ? "Paid now"
+              : "Pays at the visit";
     const rail: RailStep[] = (
         [
             [1, who ? whoName : "Not picked yet"],
@@ -545,6 +562,7 @@ export function NewBookingFlow({
 
                     {step === 5 && service ? (
                         <CheckStep
+                            free={free}
                             rows={[
                                 {
                                     key: "Who",
@@ -586,6 +604,18 @@ export function NewBookingFlow({
                                     onChange: () => jump(4),
                                 },
                             ]}
+                            where={
+                                offerMeet
+                                    ? {
+                                          meet,
+                                          onChange: setMeet,
+                                          serviceLabel: service.online
+                                              ? "Its own link"
+                                              : "In person",
+                                          note: `A Google Meet link is made on ${withName.startsWith("Anyone") ? "their" : `${firstName(withName)}'s`} Google Calendar, and Google emails ${first || "the customer"} the invite.`,
+                                      }
+                                    : null
+                            }
                             attention={finder.attention}
                             pay={{
                                 value: payNow,
@@ -619,7 +649,7 @@ export function NewBookingFlow({
                             }
                             packRefusal={packRefusal}
                             packsFailed={
-                                packsFailed
+                                packsFailed && !free
                                     ? {
                                           first,
                                           onRetry: () =>

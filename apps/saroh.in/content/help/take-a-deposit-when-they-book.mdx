@@ -9,13 +9,13 @@
 #         ("Price", "Price (₹)"); .../service-editor/deposit-field.tsx ("At
 #         booking, they pay": "Nothing, they pay at the visit", "25%
 #         deposit", "50% deposit", "The full price")
-#   NOTE  apps/app.saroh.in/lib/services/service-editor.ts depositNote ("No
+#   NOTE  apps/app.saroh.in/lib/services/editor.ts depositNote ("No
 #         card needed to book. No-shows cost you the time."; "They pay … when
 #         booking, and the rest (…) at the visit. Refunded if they cancel in
 #         time."; "A deposit is part of the price. Set a price first, or take
 #         nothing at booking.")
 #   SAVE  .../service-editor/edit-service.tsx, service-rows.tsx,
-#         lib/services/service-panels.ts (since U16, a saved service reads
+#         lib/services/panels.ts (since U16, a saved service reads
 #         first: cards "What it is", "Time and place" and "Money", each with
 #         "Edit" opening its own panel with one "Save"; Money holds "Price"
 #         and "At booking, they pay")
@@ -35,13 +35,13 @@
 #   DESK  apps/app.saroh.in/lib/services/booking-money.ts paidLine ("Deposit …
 #         paid · … due at the visit"); components/bookings/booking-page/take-payment.tsx
 #         ("Take …", "What's left after the deposit … paid online.")
-#   PROV  nav-items.tsx (Settings › Providers)
+#   PROV  nav-items.tsx (Settings › Integrations)
 #   WARN  apps/app.saroh.in/lib/services/online-booking.ts ("Paid at the
 #         desk for now: no payment provider is connected, so nothing is
 #         taken when people book."; "Paid at the desk: your booking rules
 #         take payment at the desk only, …"; under Online only "People can't
 #         book this online: it takes payment when they book, and …"; "Connect
-#         one in Settings › Providers", "Change it in Booking rules"), shown
+#         one in Settings › Integrations", "Change it in Booking rules"), shown
 #         under At booking, they pay (deposit-field.tsx); only the Online
 #         only case is marked "Can't be booked online: …" on the Services
 #         row (services-screen.tsx); DEC-088, DEC-089, #821
@@ -70,7 +70,7 @@ order: 20
 intro: "A deposit holds the time: the customer pays part of the price, or all of it, when they book on your site, and the rest at the visit. You set it on each service. This takes about two minutes."
 description: "Ask for a deposit, or the full price, when customers book a service on your site, and see what they see when they pay."
 readMinutes: 3
-updated: "2026-11-15"
+updated: "2026-11-26"
 publishOn: "2026-10-17"
 steps:
     # NAV.
@@ -81,7 +81,7 @@ steps:
       marker: Root canal treatment
     # PRICE, NOTE.
     - title: Choose what they pay at booking
-      body: "On the service, find the Money card and press Edit, or press its At booking, they pay row. At booking, they pay has four choices: Nothing, they pay at the visit, a 25% deposit, a 50% deposit, or The full price. Under them, Saroh says what that means for this service: what they pay when booking, the rest at the visit, and that it's refunded if they cancel in time. A deposit is part of the price, so the service needs a price first. If it can't be taken online — no payment provider connected, Payments off, or your booking rules taking payment at the desk only — Saroh says right under it that it's paid at the desk instead, with a link to what fixes it. If your booking rules take payment online only, it says people can't book it online."
+      body: "On the service, find the Money card and press Edit, or press its At booking, they pay row. At booking, they pay has four choices: Nothing, they pay at the visit, a 25% deposit, a 50% deposit, or The full price. Under them, Saroh says what that means for this service: what they pay when booking, the rest at the visit, and that it's refunded if they cancel in time. A deposit is part of the price, so it's asked only of a Paid service: a service set to Free takes nothing at booking, and your booking page shows it as Free. If it can't be taken online — no payment provider connected, Payments off, or your booking rules taking payment at the desk only — Saroh says right under it that it's paid at the desk instead, with a link to what fixes it. If your booking rules take payment online only, it says people can't book it online."
       shot: help-take-deposit-2
       caption: "The root canal's price at Kavi Dental (demo clinic), with a 50% deposit at booking, and the note that it's paid at the desk for now, as no payment provider is connected."
       tip: "In time means before the free cancellation time in your booking rules, under Bookings › Hours and time off. A late cancel keeps the deposit."
@@ -100,7 +100,7 @@ steps:
       marker: Pay the deposit now
     # PAY, PROV.
     - title: Connect a payment provider
-      body: "A deposit is paid online, through your own Razorpay or Cashfree account, connected under Settings › Providers, with How people pay when they book, in your booking rules under Bookings › Hours and time off, set to Online or Both. With Payments off, no provider connected, or At the desk chosen, the deposit isn't taken: the booking page books the time to pay at the desk, and the customer pays when they come. If your booking rules take payment online only, it can't do that: the booking page tells the customer to get in touch with you to book, and Bookings › Services marks the service Can't be booked online, with the way to fix it."
+      body: "A deposit is paid online, through your own Razorpay or Cashfree account, connected under Settings › Integrations, with How people pay when they book, in your booking rules under Bookings › Hours and time off, set to Online or Both. With Payments off, no provider connected, or At the desk chosen, the deposit isn't taken: the booking page books the time to pay at the desk, and the customer pays when they come. If your booking rules take payment online only, it can't do that: the booking page tells the customer to get in touch with you to book, and Bookings › Services marks the service Can't be booked online, with the way to fix it."
       shot: help-take-deposit-5
       caption: "The booking page of Kavi Dental (demo clinic), with no payment provider connected: the root canal is paid at the desk."
       marker: Pay at the desk

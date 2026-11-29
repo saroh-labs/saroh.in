@@ -1,18 +1,14 @@
 import { notFound } from "next/navigation";
-import { cache } from "react";
 
-import { InvoiceDetail } from "@/components/invoices/details/invoice-detail";
+import { InvoiceDetailContainer } from "@/components/invoices/details/invoice-detail-container";
 import { PaymentsLocked } from "@/components/invoices/locked/payments-locked";
-import { PageContainer } from "@/components/shared/page/page-container";
 import { mayRead, paymentsLockedCopy } from "@/lib/invoices/access";
-import { readInvoiceDetails } from "@/lib/invoices/details";
-import { getInvoice } from "@/lib/invoices/service";
+import { readInvoiceOnce } from "@/lib/invoices/access-server";
 import { resolveActiveOrganization } from "@/lib/organizations/service";
 import { recordTitle } from "@/lib/page-title";
 import { requireSession } from "@/lib/session";
 
-// One read for the tab's title and the page.
-const readInvoice = cache((invoiceId: string) => getInvoice(invoiceId));
+import Loading from "./loading";
 
 /**
  * "Invoice INV-0042" in the tab (a credit note says so): its number, never
@@ -25,7 +21,7 @@ export async function generateMetadata({
 }) {
     const { invoiceId } = await params;
     return recordTitle(
-        () => readInvoice(invoiceId),
+        () => readInvoiceOnce(invoiceId),
         (invoice) =>
             invoice.number
                 ? `${invoice.kind === "CREDIT_NOTE" ? "Credit note" : "Invoice"} ${invoice.number}`
@@ -41,6 +37,12 @@ export async function generateMetadata({
  * receipt as the customer gets it, the money card with the state's one main
  * button, Share and More, what happened, and what it is connected to.
  * Print leaves only the paper.
+ *
+ * On React Query (DEC-259), loaded in the browser: the gate is decided
+ * here, with the invoice the tab's title reads anyway (missing, or another
+ * business's, is this page's 404); its details (`/api/invoices/[invoiceId]`,
+ * the same read as the side sheet's) are `InvoiceDetailContainer`'s query,
+ * read from the browser behind the route's loader.
  */
 export default async function InvoicePage({
     params,
@@ -59,12 +61,13 @@ export default async function InvoicePage({
             <PaymentsLocked {...paymentsLockedCopy(organization, "invoices")} />
         );
     }
-    const details = await readInvoiceDetails(invoiceId, readInvoice);
-    if (!details) notFound();
+    if (!organization) notFound();
+    // Missing, or another business's: the same read as the tab's title
+    // (`readInvoiceOnce`), so it costs nothing more. A read that failed
+    // otherwise is the page failing (`error.tsx`), as before.
+    if (!(await readInvoiceOnce(invoiceId))) notFound();
 
     return (
-        <PageContainer width="full">
-            <InvoiceDetail details={details} />
-        </PageContainer>
+        <InvoiceDetailContainer ask={{ invoiceId }} skeleton={<Loading />} />
     );
 }

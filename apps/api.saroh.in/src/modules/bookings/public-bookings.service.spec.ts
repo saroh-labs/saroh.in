@@ -45,6 +45,9 @@ jest.mock("@saroh/database", () => {
         invoice: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
         bookingEvent: { create: jest.fn().mockResolvedValue({ id: "ev_1" }) },
         job: { create: jest.fn() },
+        // Google Calendar (#1047): nobody here is connected.
+        googleCalendarEvent: { count: jest.fn().mockResolvedValue(0) },
+        googleCalendarConnection: { count: jest.fn().mockResolvedValue(0) },
         site: { findUnique: jest.fn() },
         organizationModule: { findFirst: jest.fn() },
         courseSession: { findMany: jest.fn().mockResolvedValue([]) },
@@ -67,6 +70,7 @@ jest.mock("@saroh/database", () => {
         staffHours: { findMany: jest.fn().mockResolvedValue([]) },
         staffExtraHours: { findMany: jest.fn().mockResolvedValue([]) },
         staffTimeOff: { findMany: jest.fn().mockResolvedValue([]) },
+        googleCalendarBusy: { findMany: jest.fn().mockResolvedValue([]) },
         businessClosure: { findMany: jest.fn().mockResolvedValue([]) },
         // No hours saved: opening hours cut nothing (DEC-087, DEC-096).
         store: {
@@ -727,17 +731,16 @@ describe("PublicBookingsService.publicServices — the website's services list (
 
     it("returns services in the merchant's order and drops unknown ids", async () => {
         serviceFindMany.mockResolvedValue([row("b"), row("a")]);
-        const result = await new PublicBookingsService().publicServices([
-            "a",
-            "gone",
-            "b",
-        ]);
+        const result = await new PublicBookingsService().publicServices(
+            "site_1",
+            ["a", "gone", "b"],
+        );
         expect(result.map((s) => s.id)).toEqual(["a", "b"]);
     });
 
     it("asks only for active, undeleted services whose Appointments is not disabled", async () => {
         serviceFindMany.mockResolvedValue([]);
-        await new PublicBookingsService().publicServices(["a"]);
+        await new PublicBookingsService().publicServices("site_1", ["a"]);
         const { where, select } = serviceFindMany.mock.calls[0][0];
         expect(where).toMatchObject({
             id: { in: ["a"] },
@@ -752,6 +755,8 @@ describe("PublicBookingsService.publicServices — the website's services list (
                         status: { not: "ENABLED" },
                     },
                 },
+                // Only the asking site's own business (07 B-L2).
+                sites: { some: { id: "site_1", deletedAt: null } },
             },
         });
         // No site, capacity or buffers are read. The business, the rate and
@@ -771,9 +776,9 @@ describe("PublicBookingsService.publicServices — the website's services list (
     });
 
     it("does not query for an empty list", async () => {
-        expect(await new PublicBookingsService().publicServices([])).toEqual(
-            [],
-        );
+        expect(
+            await new PublicBookingsService().publicServices("site_1", []),
+        ).toEqual([]);
         expect(serviceFindMany).not.toHaveBeenCalled();
     });
 });

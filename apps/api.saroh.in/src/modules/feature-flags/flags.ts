@@ -141,6 +141,16 @@ export const FlagKey = {
     PHONE_REQUIRED_FOR_ACCOUNTS: "PHONE_REQUIRED_FOR_ACCOUNTS",
 
     /**
+     * Which sender Saroh's WhatsApp messages go through (owner, 24 Nov).
+     * Platform-wide: read with no organization. On, Meta's Cloud API
+     * (DEC-213); off or unset, MSG91. Asked on every send, so it switches
+     * at once. Matters only where `MESSAGING_PROVIDER=meta`; otherwise
+     * everything is MSG91 already. SMS and the OTP widget stay on MSG91.
+     * One reader: `messaging/providers/messaging-provider.factory.ts`.
+     */
+    WHATSAPP_VIA_META: "WHATSAPP_VIA_META",
+
+    /**
      * Taking payment through a business's own Stripe account (DEC-208).
      * Off for everyone until a Stripe test-mode run has paid, refunded and
      * cancelled through the checkout window. Off, Stripe can't be connected,
@@ -197,6 +207,27 @@ export const FlagKey = {
      * provider round and at Confirm (plan 2026-11-13-001, U3–U5).
      */
     ASK_AI: "ASK_AI",
+
+    /**
+     * Saroh Social (plan saroh-social 2026-11-18-001): connecting
+     * Instagram, a Facebook Page and Threads, and posts Saroh publishes to
+     * them. Off for everyone until the owner opens it, a business's
+     * override first (Saroh's own). Not a registry module: free Share
+     * stays under Website on every plan, and the plan gate is the
+     * catalogue's `social` row. Off, every Social route answers 404 and
+     * scheduled posts wait; nothing already posted is touched. Readers:
+     * `social/access/social-access.ts`.
+     */
+    MODULE_SOCIAL: "MODULE_SOCIAL",
+    /**
+     * Google Calendar sync and Meet links (#1047, #1048): off for everyone
+     * until the owner opens it, a business's override first. Off, connecting
+     * is refused, `calendar.sync` and `calendar.busy` do nothing, and slots
+     * ignore Google. Readers: `calendar-sync/calendar-connect.service.ts`,
+     * `calendar-sync/calendar-sync.handler.ts`,
+     * `calendar-sync/calendar-busy.handler.ts`.
+     */
+    GOOGLE_CALENDAR: "GOOGLE_CALENDAR",
 } as const;
 
 export type FlagKey = (typeof FlagKey)[keyof typeof FlagKey];
@@ -372,6 +403,16 @@ export const FLAG_METADATA: Record<FlagKey, FlagMetadata> = {
         removeWhen:
             "It has been on everywhere for a release and the phone is simply part of sign-up, with the step's one reader asking no flag.",
     },
+    WHATSAPP_VIA_META: {
+        shownAs: "WhatsApp through Meta",
+        group: "safety",
+        purpose:
+            "Picks the sender for Saroh's WhatsApp messages, sign-in codes included. Platform-wide: set the global default, not a business. On, they go straight through Meta's Cloud API; off, through MSG91. Takes effect on the next message, no redeploy. Only on an API where Meta is set up (MESSAGING_PROVIDER=meta); elsewhere everything is MSG91 whatever this says. SMS always goes through MSG91.",
+        owner: "Platform owner",
+        reviewBy: "2027-03-31",
+        removeWhen:
+            "Meta has sent every WhatsApp message for a release with no switch back, and MSG91's WhatsApp path is removed.",
+    },
     WEB_ADDRESS_CHANGE: {
         shownAs: "Change web address",
         group: "feature",
@@ -437,5 +478,25 @@ export const FLAG_METADATA: Record<FlagKey, FlagMetadata> = {
         reviewBy: "2027-06-30",
         removeWhen:
             "Ask AI has been on for every paying business on every instance for a release with no need to switch it off, and the AI module no longer asks it (the Saroh-wide halt stays).",
+    },
+    MODULE_SOCIAL: {
+        shownAs: "Saroh Social",
+        group: "module",
+        purpose:
+            "Makes the Saroh Social module available: a business with it on its plan connects Instagram, a Facebook Page and Threads and Saroh posts for it. Turn it on for Saroh's own business first, once Meta's keys are set on the instance; off, Social's routes answer not found and scheduled posts wait until it is on again.",
+        owner: "Owner",
+        reviewBy: "2027-06-30",
+        removeWhen:
+            "Saroh Social has been on for every business on every instance for a release with no need to switch it off.",
+    },
+    GOOGLE_CALENDAR: {
+        shownAs: "Google Calendar",
+        group: "feature",
+        purpose:
+            "Lets a person who takes bookings connect their own Google Calendar: bookings copied to it with the customer invited, busy times there blocking their slots, and Google Meet links for online sessions (#1047, #1048). Turn it on for Saroh's own test business first, once the Google client and CALENDAR_ENC_KEY are set; off, connecting is refused, nothing is sent to or read from Google, and slots ignore it. Connections already made stay, and work again when it is back on.",
+        owner: "Owner",
+        reviewBy: "2027-06-30",
+        removeWhen:
+            "Google Calendar has been on for every business on every instance for a release with no need to switch it off, and the calendar-sync module no longer asks it.",
     },
 };

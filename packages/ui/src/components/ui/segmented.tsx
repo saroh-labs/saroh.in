@@ -1,14 +1,18 @@
 "use client";
 
-import Link from "next/link";
+import { IntentLink } from "./intent-link";
+
 import * as React from "react";
 import { cn } from "../../lib/utils";
+import { LinkPending } from "./link-pending";
 
 export interface SegmentedOption<V extends string = string> {
     value: V;
     label: React.ReactNode;
     /** Link mode: choosing this option is an address. */
     href?: string;
+    /** Link mode: the link's `onNavigate`, to change the address in place. */
+    onNavigate?: (e: { preventDefault: () => void }) => void;
     /** A 16px glyph before the label. Decorative: the label names the option. */
     icon?: React.ReactNode;
     /** A tally after the label ("Open 4"). */
@@ -140,17 +144,19 @@ export function Segmented<V extends string = string>({
                 {options.map((o) => {
                     const on = o.value === value;
                     return (
-                        <Link
+                        <IntentLink
                             key={o.value}
                             href={o.href ?? "#"}
+                            onNavigate={o.onNavigate}
                             scroll={false}
                             aria-current={on ? "page" : undefined}
                             data-state={on ? "on" : "off"}
                             aria-label={o.name}
-                            className={cls(on, o.className)}
+                            className={cls(on, cn("relative", o.className))}
                         >
                             {inner(o)}
-                        </Link>
+                            <LinkPending />
+                        </IntentLink>
                     );
                 })}
             </nav>

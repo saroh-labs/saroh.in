@@ -2,10 +2,10 @@
 
 import { Button } from "@saroh/ui/button";
 import { Input } from "@saroh/ui/input";
+import { IntentLink } from "@saroh/ui/intent-link";
 import { Label } from "@saroh/ui/label";
 import { OptionSelect } from "@saroh/ui/option-select";
 import { Textarea } from "@saroh/ui/textarea";
-import Link from "next/link";
 import { useId } from "react";
 import type { UseFormReturn } from "react-hook-form";
 import { Controller, useWatch } from "react-hook-form";
@@ -33,6 +33,7 @@ export function CustomerBlock({
     contacts,
     canAdd,
     onContactAdded,
+    onContactPicked,
     registered,
     businessState,
     buyerOpen,
@@ -45,6 +46,8 @@ export function CustomerBlock({
     /** A new invoice may add someone; a draft keeps who it's for. */
     canAdd: boolean;
     onContactAdded: (c: AddedContact) => void;
+    /** Someone picked or read who isn't among `contacts`: the form names them. */
+    onContactPicked?: (c: ContactOption) => void;
     registered: boolean;
     /** The business's GST state code, for the place of supply. */
     businessState: string | null;
@@ -98,6 +101,7 @@ export function CustomerBlock({
                         contacts={contacts}
                         value={field.value}
                         onValueChange={field.onChange}
+                        onContact={onContactPicked}
                         disabled={disabled}
                         aria-label="Who it's for"
                         aria-describedby={supply ? ids.supply : undefined}
@@ -263,7 +267,7 @@ export function NoContactsYet({
             <div className="mt-4 flex flex-wrap gap-2">
                 <NewContact onAdded={onAdded} solid />
                 <Button variant="ghost" asChild>
-                    <Link href="/contacts">Go to Contacts</Link>
+                    <IntentLink href="/contacts">Go to Contacts</IntentLink>
                 </Button>
             </div>
         </div>

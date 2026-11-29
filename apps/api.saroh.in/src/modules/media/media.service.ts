@@ -1,19 +1,32 @@
 import {
     BadRequestException,
     ConflictException,
+    ForbiddenException,
+    HttpException,
+    HttpStatus,
     Inject,
     Injectable,
     Logger,
     NotFoundException,
 } from "@nestjs/common";
+import {
+    ASK_AI_IMAGE_MAX_BYTES,
+    ASK_AI_IMAGE_PURPOSE,
+    ASK_AI_IMAGE_TYPES,
+    ASK_AI_SENT_PURPOSE,
+} from "@saroh/api-contract";
+import { variantKey } from "@saroh/block-contract";
+import type { MediaBucket, Prisma } from "@saroh/database";
 import { prisma } from "@saroh/database";
 import type { ObjectStorage } from "@saroh/object-storage";
 import {
+    IMAGE_END_BYTES,
     IMAGE_SNIFF_BYTES,
     ISO_BMFF_SNIFF_BYTES,
     isVideoContentType,
 } from "@saroh/object-storage";
 
+import { prismaErrorCode } from "../../common/prisma-errors";
 import type { OrganizationContext } from "../../common/types/organization-context";
 import { BYTES_PER_GB } from "../billing/metering";
 import { planMeter } from "../billing/metering.service";
@@ -22,13 +35,36 @@ import {
     logDeletionProviderCall,
 } from "../organizations/deletion-provider-log";
 import { authorize } from "../organizations/organization-policy";
+import type { WindowLimiter } from "../rate-limits/shared-window";
+import { SharedRateLimiter } from "../rate-limits/shared-window";
+import type { MediaStorages } from "./object-storage.provider";
 import { OBJECT_STORAGE } from "./object-storage.provider";
 import type { CreateUploadInput } from "./upload-checks";
 import {
+    ASK_AI_NOT_IMAGE_MESSAGE,
+    ASK_AI_TOO_BIG_MESSAGE,
     assertUploadType,
+    BAD_SIZES_MESSAGE,
     NOTHING_UPLOADED_MESSAGE,
     storedBytesProblem,
+    storedEndProblem,
+    uploadSizesProblem,
 } from "./upload-checks";
+import type { StoredVariant } from "./variants";
+import { mediaFileKeys, storedVariants, variantWidths } from "./variants";
+
+/** A transparent 1 x 1 PNG: what development's in-memory storage stands in with. */
+const STAND_IN_PNG = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+    "base64",
+);
+
+/** How long a chat image's signed link lives: a screen's worth, then it is asked for again. */
+const ASK_AI_UPLOADS_PER_HOUR = 60;
+/** Pictures picked for Ask AI and not yet sent, per person; they are swept after a day. */
+const ASK_AI_UNSENT_PER_PERSON = 30;
+
+const ASK_AI_VIEW_LINK_SECONDS = 15 * 60;
 
 /** A deleted business's stored files, on its deletion trail (#921). */
 const deletionLog = new Logger("OrganizationDeletion");
@@ -41,6 +77,14 @@ export interface CreateUploadResult {
     headers: Record<string, string>;
     key: string;
     expiresAt: string;
+    /** One signed PUT per smaller copy, in the order asked (DEC-246). */
+    variants: {
+        width: number;
+        uploadUrl: string;
+        method: "PUT";
+        headers: Record<string, string>;
+        key: string;
+    }[];
 }
 
 /**
@@ -53,10 +97,29 @@ export interface CreateUploadResult {
  * {@link ObjectStorage} port; this service owns only the metadata index and the
  * PENDING → READY lifecycle.
  */
+/**
+ * The sweep removed the upload first (never confirmed in time, N12): its
+ * row is gone, so a confirm answers "nothing uploaded", as for a failed
+ * one, not a 500. Anything else is rethrown unless `onlyGone`.
+ */
+function goneAsNothing(error: unknown, onlyGone = false): void {
+    if (prismaErrorCode(error) === "P2025") {
+        throw new BadRequestException(NOTHING_UPLOADED_MESSAGE);
+    }
+    if (!onlyGone) throw error;
+}
+
 @Injectable()
 export class MediaService {
+    /** One person's Ask AI upload links an hour (M1): the library's gate is not on them. */
+    askAiUploadLimiter: WindowLimiter = new SharedRateLimiter(
+        "ask-ai-image-uploads",
+        ASK_AI_UPLOADS_PER_HOUR,
+        60 * 60 * 1000,
+    );
+
     constructor(
-        @Inject(OBJECT_STORAGE) private readonly storage: ObjectStorage,
+        @Inject(OBJECT_STORAGE) private readonly storages: MediaStorages,
     ) {}
 
     /**
@@ -72,29 +135,93 @@ export class MediaService {
         ctx: OrganizationContext,
         input: CreateUploadInput,
     ): Promise<CreateUploadResult> {
-        authorize(ctx, "media:write");
+        // An Ask AI image is the asker's own, for the conversation: Ask AI's
+        // action, not the library's.
+        authorize(
+            ctx,
+            input.purpose === ASK_AI_IMAGE_PURPOSE ? "ai:use" : "media:write",
+        );
         assertUploadType(input);
+        const sizesProblem = uploadSizesProblem(input);
+        if (sizesProblem) throw new BadRequestException(sizesProblem);
+        if (input.purpose === ASK_AI_IMAGE_PURPOSE) {
+            await this.admitAskAiUpload(ctx);
+        }
 
-        const signed = await this.storage.createSignedUploadUrl({
+        // The business's edition's bucket; the row remembers which (owner,
+        // 22 Nov 2026).
+        const { bucket, storage } = await this.storages.forOrganization(
+            ctx.organizationId,
+        );
+        const signed = await storage.createSignedUploadUrl({
             organizationId: ctx.organizationId,
             contentType: input.contentType,
             contentLength: input.contentLength,
             filename: input.filename,
             purpose: input.purpose,
         });
+        // The smaller copies sit beside the photo, at keys the server
+        // makes from its key; the client never names one (DEC-246).
+        const copies = await Promise.all(
+            (input.variants ?? []).map(async (v) => {
+                const key = variantKey(signed.key, v.width) ?? "";
+                const put = await storage.createSignedUploadUrl({
+                    organizationId: ctx.organizationId,
+                    // The same type as the photo (WebP, or JPEG).
+                    contentType: input.contentType,
+                    contentLength: v.contentLength,
+                    filename: input.filename,
+                    purpose: input.purpose,
+                    key,
+                });
+                return { width: v.width, key, bytes: v.contentLength, put };
+            }),
+        );
+        const variants: StoredVariant[] = copies.map(
+            ({ width, key, bytes }) => ({ width, key, bytes }),
+        );
+        // Every file counts against the plan's storage, not only the photo.
+        const allBytes = variants.reduce(
+            (n, v) => n + v.bytes,
+            input.contentLength,
+        );
 
-        const media = await prisma.media.create({
-            data: {
-                organizationId: ctx.organizationId,
-                key: signed.key,
-                contentType: input.contentType,
-                sizeBytes: input.contentLength,
-                filename: input.filename,
-                purpose: input.purpose ?? null,
-                status: "PENDING",
-                uploadedByUserId: ctx.userId,
-            },
-        });
+        // The plan's storage, checked before a byte is sent (owner, 20 Nov
+        // 2026): a hard cell refuses an upload that would pass it, at the
+        // size it says; a soft one counts and tells. The PENDING row holds
+        // that space from now, so uploads started side by side are counted
+        // against each other (M-5); one never confirmed is swept
+        // (`pending-upload-sweep.job.ts`). The URL is only signed above,
+        // never handed out when this refuses.
+        const media = await planMeter.withRoom(
+            ctx.organizationId,
+            "storage",
+            (db) =>
+                db.media.create({
+                    data: {
+                        organizationId: ctx.organizationId,
+                        key: signed.key,
+                        bucket,
+                        contentType: input.contentType,
+                        sizeBytes: input.contentLength,
+                        filename: input.filename,
+                        purpose: input.purpose ?? null,
+                        status: "PENDING",
+                        uploadedByUserId: ctx.userId,
+                        width: input.width ?? null,
+                        height: input.height ?? null,
+                        placeholder: input.placeholder ?? null,
+                        ...(variants.length > 0
+                            ? {
+                                  variants:
+                                      variants as unknown as Prisma.InputJsonValue,
+                                  variantBytes: allBytes - input.contentLength,
+                              }
+                            : {}),
+                    },
+                }),
+            { adding: allBytes / BYTES_PER_GB },
+        );
 
         return {
             mediaId: media.id,
@@ -103,7 +230,38 @@ export class MediaService {
             headers: signed.headers,
             key: signed.key,
             expiresAt: signed.expiresAt,
+            variants: copies.map((c) => ({
+                width: c.width,
+                uploadUrl: c.put.url,
+                method: c.put.method,
+                headers: c.put.headers,
+                key: c.key,
+            })),
         };
+    }
+
+    /** `ai:use` mints no more than a person's share: an hourly rate and a cap of unsent pictures (M1). */
+    private async admitAskAiUpload(ctx: OrganizationContext): Promise<void> {
+        const key = `${ctx.organizationId}:${ctx.userId}`;
+        if (!(await this.askAiUploadLimiter.take(key))) {
+            throw new HttpException(
+                "Too many pictures just now. Try again in a little while.",
+                HttpStatus.TOO_MANY_REQUESTS,
+            );
+        }
+        const unsent = await prisma.media.count({
+            where: {
+                organizationId: ctx.organizationId,
+                uploadedByUserId: ctx.userId,
+                purpose: ASK_AI_IMAGE_PURPOSE,
+            },
+        });
+        if (unsent >= ASK_AI_UNSENT_PER_PERSON) {
+            throw new HttpException(
+                "Send a question with your pictures, or wait a day, before adding more.",
+                HttpStatus.TOO_MANY_REQUESTS,
+            );
+        }
     }
 
     /**
@@ -124,9 +282,11 @@ export class MediaService {
         /** Where the object is served from, or null when nothing can serve it. */
         url: string | null;
     }> {
-        authorize(ctx, "media:write");
-
         const media = await this.requireOwned(ctx, mediaId);
+        authorize(
+            ctx,
+            media.purpose === ASK_AI_IMAGE_PURPOSE ? "ai:use" : "media:write",
+        );
         if (media.status === "FAILED") {
             throw new BadRequestException(NOTHING_UPLOADED_MESSAGE);
         }
@@ -138,50 +298,55 @@ export class MediaService {
          * its object deleted, so nothing can put it on a product, a page or
          * the logo.
          */
-        const start = await this.storage.readObjectStart(
-            media.key,
-            isVideoContentType(media.contentType)
-                ? ISO_BMFF_SNIFF_BYTES
-                : IMAGE_SNIFF_BYTES,
-        );
-        const problem = storedBytesProblem(
-            media,
-            start,
-            this.storage.seesUploads,
-        );
-        if (problem) {
-            await prisma.media.update({
-                where: { id: media.id },
-                data: { status: "FAILED" },
-            });
-            await this.storage.deleteObject(media.key);
-            throw new BadRequestException(problem);
+        const files = await this.checkStoredFiles(media);
+        if (files.problem) {
+            await prisma.media
+                .update({
+                    where: { id: media.id },
+                    data: { status: "FAILED" },
+                })
+                .catch(goneAsNothing);
+            await this.deleteFiles(media);
+            throw new BadRequestException(files.problem);
         }
 
-        const head = await this.storage.headObject(media.key);
+        const head = files.head;
         // Reconcile the authoritative size from storage when available; the
         // memory adapter reports the size we recorded, R2 the real object size.
         // Falls back to the recorded size when the head misses (dev/memory).
         const sizeBytes = head?.contentLength ?? media.sizeBytes;
 
-        // The plan's storage (`storageGb`) is soft: counted, and the
-        // business told when it passes its space, never refused. Checked on
-        // the write's transaction while this file is still PENDING, so the
-        // count is what was there before it.
-        const updated = await planMeter.withRoom(
-            ctx.organizationId,
-            "storage",
-            (db) =>
-                db.media.update({
-                    where: { id: media.id },
-                    data: { status: "READY", sizeBytes },
-                }),
-            {
-                soft: true,
-                // Confirming again adds nothing it hadn't already counted.
-                adding: media.status === "READY" ? 0 : sizeBytes / BYTES_PER_GB,
-            },
-        );
+        // The plan's storage again, with the real size: the PENDING row
+        // already holds the size the upload said, so only bytes past it are
+        // added (none on a second confirm). Hard or soft as the catalogue's
+        // cell says. A refusal fails the upload and deletes its object, so
+        // it holds no space it was refused.
+        const extra =
+            media.status === "READY"
+                ? 0
+                : Math.max(0, sizeBytes - media.sizeBytes) / BYTES_PER_GB;
+        const updated = await planMeter
+            .withRoom(
+                ctx.organizationId,
+                "storage",
+                (db) =>
+                    db.media.update({
+                        where: { id: media.id },
+                        data: { status: "READY", sizeBytes },
+                    }),
+                { adding: extra },
+            )
+            .catch(async (error: unknown) => {
+                goneAsNothing(error, true);
+                if (error instanceof ForbiddenException) {
+                    await prisma.media.update({
+                        where: { id: media.id },
+                        data: { status: "FAILED" },
+                    });
+                    await this.deleteFiles(media);
+                }
+                throw error;
+            });
 
         return {
             id: updated.id,
@@ -193,7 +358,7 @@ export class MediaService {
              * left them holding a key with no way to turn it into an <img src>
              * — an upload that completed and could not be used.
              */
-            url: this.publicUrlFor(updated.key),
+            url: await this.viewUrlFor(updated),
         };
     }
 
@@ -201,10 +366,32 @@ export class MediaService {
     async list(ctx: OrganizationContext) {
         authorize(ctx, "media:read");
         const rows = await prisma.media.findMany({
-            where: { organizationId: ctx.organizationId },
+            // Ask AI's images stay with their conversation until one is applied.
+            where: {
+                organizationId: ctx.organizationId,
+                OR: [
+                    { purpose: null },
+                    {
+                        purpose: {
+                            notIn: [ASK_AI_IMAGE_PURPOSE, ASK_AI_SENT_PURPOSE],
+                        },
+                    },
+                ],
+            },
             orderBy: { createdAt: "desc" },
         });
-        return rows.map((row) => ({ ...row, url: this.publicUrlFor(row.key) }));
+        // The copies' widths, not their keys: a copy's address is its
+        // photo's, with the width beside it (`variantSrc`).
+        return rows.map(({ variants, bucket, ...row }) => ({
+            ...row,
+            url: this.publicUrlFor({ key: row.key, bucket }),
+            widths: variantWidths(variants),
+        }));
+    }
+
+    /** A library object's public address, or null when storage can't serve it. */
+    urlOf(media: { key: string; bucket: MediaBucket }): string | null {
+        return this.publicUrlFor(media);
     }
 
     /**
@@ -217,9 +404,41 @@ export class MediaService {
      * up to serve images"); an exception here would have surfaced as a 500 on
      * an upload that succeeded.
      */
-    private publicUrlFor(key: string): string | null {
+    private publicUrlFor(media: {
+        key: string;
+        bucket: MediaBucket;
+    }): string | null {
         try {
-            return this.storage.getPublicUrl(key);
+            return this.storages.of(media.bucket).getPublicUrl(media.key);
+        } catch {
+            return null;
+        }
+    }
+
+    /**
+     * Where a person's browser reads an object. A chat image (Ask AI's, before
+     * it is applied) is private: a short-lived signed link from its own
+     * edition's bucket, never the public media host (M2). Everything else is
+     * served from the public address.
+     */
+    private async viewUrlFor(media: {
+        key: string;
+        bucket: MediaBucket;
+        purpose: string | null;
+    }): Promise<string | null> {
+        if (
+            media.purpose !== ASK_AI_IMAGE_PURPOSE &&
+            media.purpose !== ASK_AI_SENT_PURPOSE
+        ) {
+            return this.publicUrlFor(media);
+        }
+        try {
+            const signed = await this.storages
+                .of(media.bucket)
+                .createSignedDownloadUrl(media.key, {
+                    expiresInSeconds: ASK_AI_VIEW_LINK_SECONDS,
+                });
+            return signed.url;
         } catch {
             return null;
         }
@@ -308,7 +527,7 @@ export class MediaService {
             );
         }
 
-        await this.storage.deleteObject(media.key);
+        await this.deleteFiles(media);
         await prisma.media.delete({ where: { id: media.id } });
 
         return { id: media.id, deleted: true };
@@ -357,14 +576,14 @@ export class MediaService {
                         ? { id: { notIn: failedIds } }
                         : {}),
                 },
-                select: { id: true, key: true },
+                select: { id: true, key: true, variants: true, bucket: true },
                 orderBy: { id: "asc" },
                 take: 100,
             });
             if (batch.length === 0) break;
             for (const media of batch) {
                 try {
-                    await this.storage.deleteObject(media.key);
+                    await this.deleteFiles(media);
                     logDeletionProviderCall(deletionLog, {
                         organizationId,
                         provider: "storage",
@@ -412,6 +631,11 @@ export class MediaService {
         url: string | null;
         contentType: string;
         sizeBytes: number;
+        /** Its size, blur and copies' widths, when made at upload (DEC-246). */
+        width: number | null;
+        height: number | null;
+        placeholder: string | null;
+        widths: number[];
     }> {
         const media = await prisma.media.findUnique({
             where: { id: mediaId },
@@ -419,9 +643,14 @@ export class MediaService {
                 id: true,
                 organizationId: true,
                 key: true,
+                bucket: true,
                 status: true,
                 contentType: true,
                 sizeBytes: true,
+                width: true,
+                height: true,
+                placeholder: true,
+                variants: true,
             },
         });
         if (
@@ -432,10 +661,213 @@ export class MediaService {
         }
         return {
             id: media.id,
-            url: this.publicUrlFor(media.key),
+            url: this.publicUrlFor(media),
             contentType: media.contentType,
             sizeBytes: media.sizeBytes,
+            width: media.width,
+            height: media.height,
+            placeholder: media.placeholder,
+            widths: variantWidths(media.variants),
         };
+    }
+
+    /**
+     * Images for one Ask AI message (owner, 22 Nov): the business's own, READY,
+     * an image Anthropic reads, at most 5 MB; each by its id, in the order given.
+     * Another business's id is "not found", as everywhere in media.
+     */
+    async askAiImages(
+        organizationId: string,
+        ids: readonly string[],
+    ): Promise<
+        {
+            id: string;
+            filename: string;
+            contentType: string;
+            sizeBytes: number;
+        }[]
+    > {
+        const rows = await prisma.media.findMany({
+            where: { id: { in: [...ids] }, organizationId, status: "READY" },
+            select: {
+                id: true,
+                filename: true,
+                contentType: true,
+                sizeBytes: true,
+            },
+        });
+        const byId = new Map(rows.map((r) => [r.id, r]));
+        return ids.map((id) => {
+            const r = byId.get(id);
+            if (!r) throw new NotFoundException("That image isn't here");
+            if (
+                !(ASK_AI_IMAGE_TYPES as readonly string[]).includes(
+                    r.contentType,
+                )
+            ) {
+                throw new BadRequestException(ASK_AI_NOT_IMAGE_MESSAGE);
+            }
+            if (r.sizeBytes > ASK_AI_IMAGE_MAX_BYTES) {
+                throw new BadRequestException(ASK_AI_TOO_BIG_MESSAGE);
+            }
+            return {
+                id: r.id,
+                filename: r.filename,
+                contentType: r.contentType,
+                sizeBytes: r.sizeBytes,
+            };
+        });
+    }
+
+    /** Links for images already sent: signed and short-lived while private, public once applied; only those still there. */
+    async askAiImageViews(
+        organizationId: string,
+        ids: readonly string[],
+    ): Promise<
+        Map<string, { mediaId: string; url: string; filename: string }>
+    > {
+        if (!ids.length) return new Map();
+        const rows = await prisma.media.findMany({
+            where: { id: { in: [...ids] }, organizationId, status: "READY" },
+            select: {
+                id: true,
+                key: true,
+                bucket: true,
+                purpose: true,
+                filename: true,
+            },
+        });
+        const views = await Promise.all(
+            rows.map(async (r) => ({ r, url: await this.viewUrlFor(r) })),
+        );
+        return new Map(
+            views.flatMap(({ r, url }) =>
+                url
+                    ? [[r.id, { mediaId: r.id, url, filename: r.filename }]]
+                    : [],
+            ),
+        );
+    }
+
+    /**
+     * A READY image's whole bytes (at most 5 MB) for the provider; null when
+     * gone. Local development's in-memory storage never sees the browser's
+     * PUT (#873), so there Ask AI is given a one-pixel stand-in instead of a
+     * failed turn; R2 (`seesUploads`) is always read for real.
+     */
+    async readAskAiImage(
+        organizationId: string,
+        id: string,
+    ): Promise<{ bytes: Uint8Array; contentType: string } | null> {
+        const media = await prisma.media.findUnique({
+            where: { id },
+            select: {
+                organizationId: true,
+                key: true,
+                bucket: true,
+                status: true,
+                contentType: true,
+            },
+        });
+        if (
+            media?.organizationId !== organizationId ||
+            media.status !== "READY"
+        ) {
+            return null;
+        }
+        const storage = this.storages.of(media.bucket);
+        const bytes = await storage.readObjectStart(
+            media.key,
+            ASK_AI_IMAGE_MAX_BYTES,
+        );
+        if (bytes) return { bytes, contentType: media.contentType };
+        return storage.seesUploads
+            ? null
+            : { bytes: STAND_IN_PNG, contentType: "image/png" };
+    }
+
+    /**
+     * A question carries these images: from now on they are kept for their
+     * conversation's days, not swept as never used. Only a fresh Ask AI
+     * upload changes; a photo from Your photos is left as it is.
+     */
+    async markAskAiImagesSent(
+        organizationId: string,
+        ids: readonly string[],
+    ): Promise<void> {
+        await prisma.media.updateMany({
+            where: {
+                id: { in: [...ids] },
+                organizationId,
+                purpose: ASK_AI_IMAGE_PURPOSE,
+            },
+            data: { purpose: ASK_AI_SENT_PURPOSE },
+        });
+    }
+
+    /**
+     * Ask AI images never sent with a question (picked, then left) go after
+     * `before`, files and rows; one a question carried is the conversation's
+     * (`deleteAskAiImages`). A business on legal hold keeps them. Returns how many went.
+     */
+    async deleteUnsentAskAiImagesBefore(
+        before: Date,
+        heldOrganizationIds: readonly string[],
+        take = 200,
+    ): Promise<number> {
+        return this.deleteWhere(
+            {
+                purpose: ASK_AI_IMAGE_PURPOSE,
+                createdAt: { lt: before },
+                ...(heldOrganizationIds.length
+                    ? { organizationId: { notIn: [...heldOrganizationIds] } }
+                    : {}),
+            },
+            take,
+        );
+    }
+
+    /** The images a deleted conversation carried, if never applied: files and rows. */
+    async deleteAskAiImages(ids: readonly string[]): Promise<number> {
+        if (!ids.length) return 0;
+        return this.deleteWhere(
+            { id: { in: [...ids] }, purpose: ASK_AI_SENT_PURPOSE },
+            ids.length,
+        );
+    }
+
+    private async deleteWhere(
+        where: Prisma.MediaWhereInput,
+        take: number,
+    ): Promise<number> {
+        const rows = await prisma.media.findMany({
+            where,
+            take,
+            select: { id: true, key: true, bucket: true, variants: true },
+        });
+        for (const row of rows) await this.deleteFiles(row);
+        const gone = await prisma.media.deleteMany({
+            where: { id: { in: rows.map((r) => r.id) }, ...where },
+        });
+        return gone.count;
+    }
+
+    /**
+     * An Ask AI image that was applied now belongs to the library: Your photos
+     * lists it from here on. Idempotent; any other purpose is left as it is.
+     */
+    async adoptAskAiImage(
+        organizationId: string,
+        mediaId: string,
+    ): Promise<void> {
+        await prisma.media.updateMany({
+            where: {
+                id: mediaId,
+                organizationId,
+                purpose: { in: [ASK_AI_IMAGE_PURPOSE, ASK_AI_SENT_PURPOSE] },
+            },
+            data: { purpose: "site-image" },
+        });
     }
 
     /**
@@ -455,6 +887,7 @@ export class MediaService {
             select: {
                 organizationId: true,
                 key: true,
+                bucket: true,
                 status: true,
                 contentType: true,
             },
@@ -465,8 +898,112 @@ export class MediaService {
         ) {
             return null;
         }
-        const bytes = await this.storage.readObjectStart(media.key, length);
+        const bytes = await this.storages
+            .of(media.bucket)
+            .readObjectStart(media.key, length);
         return bytes ? { bytes, contentType: media.contentType } : null;
+    }
+
+    /**
+     * Every file of an upload is the file it said, whole (#517, #873,
+     * DEC-246): the photo, and each smaller copy the browser made. First
+     * bytes: the format its type says (`storedBytesProblem`). Last bytes:
+     * it ends where that format ends, nothing appended
+     * (`storedEndProblem`). A copy is the photo's type, and smaller.
+     * Two ranged reads and a head per file; nothing is decoded.
+     */
+    private async checkStoredFiles(media: {
+        key: string;
+        bucket: MediaBucket;
+        contentType: string;
+        purpose: string | null;
+        sizeBytes: number;
+        variants: unknown;
+    }): Promise<{
+        problem: string | null;
+        head: Awaited<ReturnType<ObjectStorage["headObject"]>>;
+    }> {
+        const storage = this.storages.of(media.bucket);
+        const seesUploads = storage.seesUploads;
+        const check = async (file: {
+            key: string;
+            contentType: string;
+            purpose: string | null;
+        }) => {
+            const [start, end, head] = await Promise.all([
+                storage.readObjectStart(
+                    file.key,
+                    isVideoContentType(file.contentType)
+                        ? ISO_BMFF_SNIFF_BYTES
+                        : IMAGE_SNIFF_BYTES,
+                ),
+                isVideoContentType(file.contentType)
+                    ? Promise.resolve(null)
+                    : storage.readObjectEnd(file.key, IMAGE_END_BYTES),
+                storage.headObject(file.key),
+            ]);
+            const problem =
+                storedBytesProblem(file, start, seesUploads) ??
+                storedEndProblem(
+                    file,
+                    start,
+                    end,
+                    head?.contentLength,
+                    seesUploads,
+                );
+            return { problem, head };
+        };
+        const own = await check(media);
+        if (own.problem) return own;
+        const ownSize = own.head?.contentLength ?? media.sizeBytes;
+        for (const v of storedVariants(media.variants)) {
+            const copy = await check({
+                key: v.key,
+                contentType: media.contentType,
+                purpose: media.purpose,
+            });
+            if (copy.problem) return { problem: copy.problem, head: own.head };
+            if ((copy.head?.contentLength ?? v.bytes) >= ownSize) {
+                return { problem: BAD_SIZES_MESSAGE, head: own.head };
+            }
+        }
+        return own;
+    }
+
+    /** Delete every file of an upload: the photo and its copies. Idempotent. */
+    private async deleteFiles(media: {
+        key: string;
+        bucket: MediaBucket;
+        variants: unknown;
+    }): Promise<void> {
+        const storage = this.storages.of(media.bucket);
+        for (const key of mediaFileKeys(media)) {
+            await storage.deleteObject(key);
+        }
+    }
+
+    /**
+     * Put an upload's bytes from the server, for an image the API fetched
+     * itself (MCP `upload_image`): into the bucket its row was signed for.
+     * Then {@link completeUpload} checks them as any other. Refuses a row
+     * that is no longer PENDING.
+     */
+    async storeUploadBytes(
+        ctx: OrganizationContext,
+        mediaId: string,
+        body: Uint8Array,
+    ): Promise<void> {
+        authorize(ctx, "media:write");
+        const media = await this.requireOwned(ctx, mediaId);
+        // Only an upload still waiting for its bytes: a confirmed file is
+        // never replaced after its checks (F4).
+        if (media.status !== "PENDING") {
+            throw new ConflictException("This upload is already finished.");
+        }
+        await this.storages.of(media.bucket).putObject(media.key, body, {
+            contentType: media.contentType,
+            contentLength: media.sizeBytes,
+        });
     }
 
     /**

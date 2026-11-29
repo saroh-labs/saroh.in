@@ -1,7 +1,8 @@
+import { IntentLink } from "@saroh/ui/intent-link";
 import { ArrowRight } from "lucide-react";
-import Link from "next/link";
 
 import { NewBookingDialog } from "@/components/bookings/new-booking/new-booking-dialog";
+import { useBookingSave } from "@/lib/bookings/use-bookings";
 import type { TreatmentView } from "@/lib/services/booking-calendar";
 import {
     orderHref,
@@ -35,6 +36,7 @@ export function TreatmentVisits({
     who: string;
     canReadOrder: boolean;
 }) {
+    const { refresh } = useBookingSave();
     const next = visitToBook(treatment, who);
     const done = visitsDoneText(treatment);
     return (
@@ -46,13 +48,13 @@ export function TreatmentVisits({
                     </h2>
                     <p className="mt-1 text-sm text-muted-foreground">
                         {canReadOrder ? (
-                            <Link
+                            <IntentLink
                                 href={orderHref(treatment)}
                                 className="inline-flex items-center gap-1 rounded-sm font-medium text-foreground underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                             >
                                 {orderLabel(treatment)}
                                 <ArrowRight aria-hidden className="size-3.5" />
-                            </Link>
+                            </IntentLink>
                         ) : (
                             orderLabel(treatment)
                         )}
@@ -73,6 +75,8 @@ export function TreatmentVisits({
                         ]}
                         people={{ canSearch: false, payLink: false }}
                         visit={next}
+                        // The booking page, the list and the diary read again.
+                        onBooked={refresh}
                     />
                 ) : null}
             </div>

@@ -92,6 +92,81 @@ describe("sanitizeRichHtml", () => {
     });
 });
 
+describe("post embeds (U15b)", () => {
+    const card = '<div data-embed="service" data-id="svc_1-a"></div>';
+
+    it("keeps a service or product card exactly as the editor writes it", () => {
+        expect(sanitizeRichHtml(card)).toBe(card);
+        const product = '<div data-embed="product" data-id="prod1"></div>';
+        expect(sanitizeRichHtml(product)).toBe(product);
+    });
+
+    it("strips every other attribute from a card, and keeps its order", () => {
+        expect(
+            sanitizeRichHtml(
+                '<div data-id="svc1" onclick="x()" style="position:fixed" data-price="1" data-embed="service"></div>',
+            ),
+        ).toBe('<div data-embed="service" data-id="svc1"></div>');
+    });
+
+    it("strips a card of an unknown kind or with a bad id", () => {
+        for (const bad of [
+            '<div data-embed="iframe" data-id="svc1"></div>',
+            '<div data-embed="service" data-id="a b"></div>',
+            '<div data-embed="service" data-id="&quot;&gt;&lt;script&gt;"></div>',
+            '<div data-embed="service"></div>',
+            '<div data-id="svc1"></div>',
+            '<span data-embed="service" data-id="svc1"></span>',
+        ]) {
+            expect(sanitizeRichHtml(bad)).not.toMatch(/data-embed|data-id/);
+        }
+    });
+
+    it("is idempotent on a card", () => {
+        const once = sanitizeRichHtml(`<p>Before</p>${card}<p>After</p>`);
+        expect(sanitizeRichHtml(once)).toBe(once);
+    });
+
+    it("leaves a post sanitized before cards existed unchanged", () => {
+        const old =
+            '<h2>Before you come</h2><p>Bring <strong>two</strong> photos.</p><div style="text-align:center">Centred</div><ul><li><p>A clean face</p></li></ul><blockquote><p>Calm</p></blockquote><p><a target="_blank" rel="noopener noreferrer" href="https://northwind.test">Read</a></p>';
+        expect(sanitizeRichHtml(old)).toBe(old);
+    });
+});
+
+describe("a post's own blocks (W2)", () => {
+    it("keeps each block exactly as the editor writes it, and is idempotent", () => {
+        for (const html of [
+            '<div data-embed="book" data-id="svc1"></div>',
+            '<div data-embed="offer" data-id="disc_1"></div>',
+            '<div data-box="note"><p>Bring photos.</p></div>',
+            '<div data-gallery="photos"><img src="https://cdn.test/a.jpg" alt="A" /><img src="https://cdn.test/b.jpg" alt="B" /></div>',
+            '<div data-contents="headings"></div>',
+            '<p data-button="link"><a href="/book">Book a trial</a></p>',
+        ]) {
+            expect(sanitizeRichHtml(html)).toBe(html);
+            expect(sanitizeRichHtml(sanitizeRichHtml(html))).toBe(html);
+        }
+    });
+
+    it("drops any other value, and a button's script link", () => {
+        expect(
+            sanitizeRichHtml('<div data-box="x" onclick="y()">Hi</div>'),
+        ).toBe("<div>Hi</div>");
+        expect(sanitizeRichHtml('<div data-gallery="evil">a</div>')).toBe(
+            '<div data-gallery="photos">a</div>',
+        );
+        expect(
+            sanitizeRichHtml(
+                '<p data-button="1"><a href="javascript:alert(1)">Go</a></p>',
+            ),
+        ).toBe('<p data-button="link"><a>Go</a></p>');
+        expect(sanitizeRichHtml('<span data-button="link">x</span>')).toBe(
+            "<span>x</span>",
+        );
+    });
+});
+
 describe("sanitizeSectionContent", () => {
     it("cleans only the contract's flagged fields, and never mutates the input", () => {
         const input = {

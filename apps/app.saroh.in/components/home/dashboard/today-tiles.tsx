@@ -1,7 +1,7 @@
 import { AbsentValue } from "@saroh/ui/absent-value";
+import { IntentLink } from "@saroh/ui/intent-link";
 import { cn } from "@saroh/ui/lib/utils";
 import { CalendarClock, CircleCheck, Package } from "lucide-react";
-import Link from "next/link";
 
 import { MoneyIcon } from "@/components/shared/money-icon";
 import type { TileView } from "@/lib/home/tiles";
@@ -58,7 +58,7 @@ function TileIcon({ tile }: { tile: TileView }) {
 
 function Tile({ tile }: { tile: TileView }) {
     return (
-        <Link
+        <IntentLink
             href={tile.href}
             data-tile={tile.key}
             className="flex h-full min-h-[104px] flex-col gap-1 rounded-xl border border-border bg-card px-4 py-3.5 text-foreground transition-colors duration-fast hover:border-border-strong hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 active:bg-muted"
@@ -73,9 +73,16 @@ function Tile({ tile }: { tile: TileView }) {
             <span className="font-display text-[26px] font-semibold tabular-nums leading-[1.15] tracking-[-0.03em]">
                 {tile.value ?? <AbsentValue says={tile.absent ?? "None"} />}
             </span>
-            <span className="text-pretty text-[12.5px] leading-[1.4] text-neutral-700 dark:text-muted-foreground">
+            <span
+                className={cn(
+                    "text-pretty text-[12.5px] leading-[1.4]",
+                    tile.tone === "bad"
+                        ? "font-medium text-destructive-subtle-foreground"
+                        : "text-neutral-700 dark:text-muted-foreground",
+                )}
+            >
                 {tile.sub}
             </span>
-        </Link>
+        </IntentLink>
     );
 }

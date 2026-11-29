@@ -11,6 +11,7 @@ import { readPending } from "../../common/drafts/draft-record";
 import { toMoneyString } from "../../common/money";
 import { prismaErrorCode } from "../../common/prisma-errors";
 import type { OrganizationContext } from "../../common/types/organization-context";
+import { assertPlanIncludesModule } from "../billing/module-plan";
 import {
     CANT_USE_PACKS,
     requireBookingPower,
@@ -63,6 +64,7 @@ import {
     timesSold,
 } from "./pack-draft-view";
 import {
+    assertPackServices,
     createPackDraft,
     deletePackDraft,
     discardPackChanges,
@@ -333,6 +335,7 @@ export class ClassPacksService {
         dto: PackInputDto,
     ): Promise<PackView> {
         requireBookingPower(ctx, "pack:write");
+        await assertPlanIncludesModule(ctx.organizationId, "CLASS_PACKS");
         const kind = dto.kind ?? DEFAULT_PACK_KIND;
         const units = kind === "ONE_TO_ONE" ? "sessions" : "classes";
         if (!dto.name) fieldError("Give the pack a name", "name");
@@ -348,7 +351,8 @@ export class ClassPacksService {
         if (!dto.serviceIds?.length) {
             fieldError(`Choose the ${units} it pays for`, "serviceIds");
         }
-        const serviceIds = await this.assertServices(
+        const serviceIds = await assertPackServices(
+            prisma,
             ctx.organizationId,
             dto.serviceIds,
         );
@@ -422,7 +426,12 @@ export class ClassPacksService {
             );
         }
         const serviceIds = dto.serviceIds
-            ? await this.assertServices(ctx.organizationId, dto.serviceIds)
+            ? await assertPackServices(
+                  prisma,
+                  ctx.organizationId,
+                  dto.serviceIds,
+                  id,
+              )
             : undefined;
         if (serviceIds?.length === 0) {
             fieldError("Choose the classes it pays for", "serviceIds");
@@ -520,6 +529,9 @@ export class ClassPacksService {
         status: "ACTIVE" | "ARCHIVED",
     ): Promise<PackView> {
         requireBookingPower(ctx, "pack:write");
+        // Bringing one back puts it on sale again; archiving is always open.
+        if (status === "ACTIVE")
+            await assertPlanIncludesModule(ctx.organizationId, "CLASS_PACKS");
         await this.readPack(ctx.organizationId, id);
         await prisma.$transaction(async (tx) => {
             const was = await this.lockOutOfDraft(
@@ -562,6 +574,7 @@ export class ClassPacksService {
         dto: PackInputDto,
     ): Promise<PackEditorView> {
         requireBookingPower(ctx, "pack:write");
+        await assertPlanIncludesModule(ctx.organizationId, "CLASS_PACKS");
         const id = await createPackDraft(ctx, dto);
         return readPackEditor(ctx.organizationId, id);
     }
@@ -584,6 +597,7 @@ export class ClassPacksService {
         revision: number,
     ): Promise<PackEditorView> {
         requireBookingPower(ctx, "pack:write");
+        await assertPlanIncludesModule(ctx.organizationId, "CLASS_PACKS");
         await publishPack(ctx, id, revision);
         return readPackEditor(ctx.organizationId, id);
     }
@@ -623,6 +637,7 @@ export class ClassPacksService {
         dto: SellPackDto,
     ): Promise<PurchaseView> {
         requireBookingPower(ctx, "pack:sell");
+        await assertPlanIncludesModule(ctx.organizationId, "CLASS_PACKS");
         const organizationId = ctx.organizationId;
         // Switched off: no new sales, whatever enforcement says (E12).
         await assertClassPacksOn(prisma, organizationId);
@@ -1006,24 +1021,6 @@ export class ClassPacksService {
             });
         }
         return row.status;
-    }
-
-    /** Every service id from the client belongs to this business, or it is a 404. */
-    private async assertServices(
-        organizationId: string,
-        ids: string[],
-    ): Promise<string[]> {
-        const unique = [...new Set(ids)];
-        const found = await prisma.service.count({
-            where: { id: { in: unique }, organizationId, deletedAt: null },
-        });
-        if (found !== unique.length) {
-            throw new NotFoundException({
-                message: "One of those services was not found",
-                details: { field: "serviceIds" },
-            });
-        }
-        return unique;
     }
 
     private async readPack(

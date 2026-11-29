@@ -71,10 +71,15 @@ function firstControl(body: Element | null | undefined): HTMLElement | null {
     for (const el of Array.from(
         body?.querySelectorAll<HTMLElement>(CONTROLS) ?? [],
     )) {
+        // A radio group's chosen option is its keyboard stop, even while the
+        // group's roving tabindex marks every option -1 (Publish's When, 22 Nov 2026).
+        const chosenRadio =
+            el.getAttribute("role") === "radio" &&
+            el.getAttribute("aria-checked") === "true";
         if (
             el.matches(":disabled") ||
             el.getAttribute("type") === "hidden" ||
-            el.getAttribute("tabindex") === "-1" ||
+            (el.getAttribute("tabindex") === "-1" && !chosenRadio) ||
             el.getAttribute("aria-hidden") === "true"
         ) {
             continue;
@@ -337,7 +342,9 @@ export function OverlayBody({
         <div
             data-overlay-body
             className={cn(
-                "-mx-1 grid min-h-0 flex-1 content-start gap-2 overflow-y-auto px-1 pb-1 pt-1",
+                // Relative, so an sr-only input in it (a photo field's
+                // file input) is clipped here and never scrolls the page.
+                "relative -mx-1 grid min-h-0 flex-1 content-start gap-2 overflow-y-auto px-1 pb-1 pt-1",
                 className,
             )}
         >

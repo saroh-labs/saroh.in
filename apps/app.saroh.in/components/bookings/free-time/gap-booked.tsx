@@ -3,10 +3,10 @@
 import { Button } from "@saroh/ui/button";
 import { useCopy } from "@saroh/ui/copy-button";
 import { FormSheetBody } from "@saroh/ui/form-sheet";
+import { IntentLink } from "@saroh/ui/intent-link";
 import { useToastsAboveFoot } from "@saroh/ui/overlay-form";
 import { showError } from "@saroh/ui/toast";
 import { Check, Copy, MessageCircle, MessageSquareText } from "lucide-react";
-import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
 import type { PayLinkResult } from "@/components/bookings/booking-page/pay-link-panel";
@@ -41,10 +41,17 @@ export interface GapBookedInfo {
     /** The payment link, when one was asked for. */
     link: PayLinkResult | null;
     business: string | null;
+    /** A free service (DEC-261): nothing to pay. */
+    free?: boolean;
 }
 
-/** "Pays at the visit", "Paid by UPI", "Awaiting payment". */
-export function payWords(pay: PayChoice, paidBy: PaidBy | null): string {
+/** "Pays at the visit", "Paid by UPI", "Awaiting payment", "Free". */
+export function payWords(
+    pay: PayChoice,
+    paidBy: PaidBy | null,
+    free = false,
+): string {
+    if (free) return BOOKING_WORDS.free;
     if (pay === "PAID") {
         const how = methodLabel(paidBy);
         return how ? `Paid by ${how}` : "Paid";
@@ -71,12 +78,13 @@ export function GapBooked({
     const [url, setUrl] = useState<string | null>(
         booked.link?.ok ? booked.link.url : null,
     );
-    const message: MessagePay =
-        booked.pay === "LINK"
-            ? { kind: "link", amount: booked.amount, url }
-            : booked.pay === "PAID"
-              ? { kind: "paid", amount: booked.amount }
-              : { kind: "visit", amount: booked.amount };
+    const message: MessagePay = booked.free
+        ? { kind: "free" }
+        : booked.pay === "LINK"
+          ? { kind: "link", amount: booked.amount, url }
+          : booked.pay === "PAID"
+            ? { kind: "paid", amount: booked.amount }
+            : { kind: "visit", amount: booked.amount };
     const text = bookingMessage({
         customer: booked.customer,
         service: booked.service,
@@ -117,7 +125,8 @@ export function GapBooked({
                         className="text-[14px] leading-[1.5] text-muted-foreground"
                     >
                         {booked.service} with {firstName(booked.staffName)},{" "}
-                        {booked.when}. {payWords(booked.pay, booked.paidBy)}.
+                        {booked.when}.{" "}
+                        {payWords(booked.pay, booked.paidBy, booked.free)}.
                     </p>
                     {booked.link ? (
                         <PayLinkPanel
@@ -192,11 +201,11 @@ export function GapBooked({
                     size="lg"
                     className="flex-1 min-[760px]:flex-none"
                 >
-                    <Link
+                    <IntentLink
                         href={`/bookings/${encodeURIComponent(booked.bookingId)}`}
                     >
                         View booking
-                    </Link>
+                    </IntentLink>
                 </Button>
                 <Button
                     type="button"

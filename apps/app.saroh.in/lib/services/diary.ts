@@ -8,6 +8,7 @@ import type {
 } from "./booking-calendar";
 import { BOOKING_WORDS } from "./booking-words";
 import { paidAtDeskText } from "./desk-pay";
+import { payText } from "./money-answer";
 
 /**
  * The bookings calendar's geometry (U15): local days in the business's zone,
@@ -432,6 +433,8 @@ export interface Column {
     key: string;
     name: string;
     title: string | null;
+    /** Their profile photo's address; none draws their initials. */
+    photo?: string | null;
     /** Their hours, time off and free gaps; null when hours are unknown. */
     day: PersonDay | null;
     blocks: Block[];
@@ -495,6 +498,7 @@ export function dayColumns(
             key: person.id,
             name: person.name,
             title: person.title,
+            photo: person.photo?.url ?? null,
             day: personDay(
                 person,
                 date,
@@ -537,7 +541,7 @@ export function dayColumns(
         columns.push({
             key: UNASSIGNED,
             name: "Unassigned",
-            title: "Booked before staff",
+            title: "Booked before you added people",
             day: null,
             blocks: unassigned,
         });
@@ -557,9 +561,12 @@ export function whoFor(b: DiaryBooking): string {
     return b.bookerEmail ?? "Someone";
 }
 
-/** How a place was paid, in words. */
+/** How a place was paid, in words: the one money answer (DEC-272). */
 export function paidText(b: DiaryBooking): string {
     if (b.paidAtDesk) return paidAtDeskText(b.paidAtDesk.method);
+    const said = payText(b.pay, b.packName);
+    if (said) return said;
+    if (b.free) return BOOKING_WORDS.free;
     switch (b.paidWith) {
         case "MEMBERSHIP":
             return "Membership";
@@ -591,15 +598,22 @@ export function blockLine(block: Block, withTeacher = true): string {
             : places;
     }
     const b = block.booking;
+    // The one answer (DEC-272): "pays at the visit" only before the visit;
+    // money owed after it is the block's pill (Awaiting payment).
+    const atVisit = b.pay
+        ? b.pay.word === "PAYS_AT_VISIT"
+        : b.paidWith === "DESK";
     const pay = b.paidAtDesk
         ? " · paid at the desk"
-        : b.paidWith === "DESK" && block.state === "booked"
+        : atVisit && block.state === "booked"
           ? " · pays at the visit"
           : b.paidWith === "PACK"
             ? " · pack"
             : b.paidWith === "MEMBERSHIP"
               ? " · membership"
-              : "";
+              : b.free
+                ? " · free"
+                : "";
     return `${b.service.name}${pay}`;
 }
 

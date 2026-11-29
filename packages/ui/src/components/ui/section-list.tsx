@@ -1,9 +1,11 @@
 "use client";
 
-import Link from "next/link";
+import { IntentLink } from "./intent-link";
+
 import type { ComponentType, ReactNode } from "react";
 import { useRef } from "react";
 import { cn } from "../../lib/utils";
+import { LinkPending } from "./link-pending";
 import { useEdgeFade } from "./scroll-x";
 
 export interface SectionItem<V extends string = string> {
@@ -18,6 +20,8 @@ export interface SectionItem<V extends string = string> {
     note?: string;
     /** Button mode: the panel this section shows. */
     controls?: string;
+    /** Link mode: the link's client navigation, as `next/link` takes it. */
+    onNavigate?: (e: { preventDefault: () => void }) => void;
 }
 
 /**
@@ -113,15 +117,17 @@ export function SectionList<V extends string = string>({
             </>
         );
         return links ? (
-            <Link
+            <IntentLink
                 key={item.value}
                 id={`${idPrefix}-${item.value}`}
                 href={item.href ?? "#"}
+                onNavigate={item.onNavigate}
                 aria-current={on ? "page" : undefined}
-                className={cls}
+                className={cn(cls, "relative")}
             >
                 {body}
-            </Link>
+                <LinkPending />
+            </IntentLink>
         ) : (
             <button
                 key={item.value}

@@ -32,6 +32,10 @@ import { giveBillingDetails } from "../../../test/business-details";
 import { fakeCatalog } from "../../../test/fixtures/pricing-catalog";
 import type { OrganizationContext } from "../../common/types/organization-context";
 import { AuditService } from "../audit/audit.service";
+import {
+    AUTOMATIC_COUPON_HOLD_MS,
+    automaticOffers,
+} from "../pricing/coupons.service";
 import { AddonsSyncHandler, BILLING_ADDONS_SYNC_TYPE } from "./addon-charges";
 import { AddonsService } from "./addons.service";
 import { BILLING_EMAIL_TYPE } from "./billing-email.job";
@@ -97,6 +101,7 @@ beforeEach(async () => {
 
 async function wipe() {
     await prisma.job.deleteMany({});
+    await prisma.billingAction.deleteMany({});
     await prisma.subscriptionAddonCharge.deleteMany({});
     await prisma.subscriptionAddon.deleteMany({});
     await prisma.pricingCouponRedemption.deleteMany({});
@@ -166,7 +171,12 @@ let evt = 0;
 async function deliver(
     providerSubscriptionId: string,
     phase: BillingEventPhase,
-    over: { currentPeriodEnd?: Date | null; now?: Date } = {},
+    over: {
+        currentPeriodEnd?: Date | null;
+        now?: Date;
+        providerPaymentId?: string;
+        paymentAmountPaise?: number;
+    } = {},
 ) {
     evt += 1;
     const status = (
@@ -189,6 +199,12 @@ async function deliver(
             status,
             phase,
             eventAt: new Date(Date.now() + evt).toISOString(),
+            ...(over.providerPaymentId
+                ? {
+                      providerPaymentId: over.providerPaymentId,
+                      paymentAmountPaise: over.paymentAmountPaise,
+                  }
+                : {}),
             ...(over.currentPeriodEnd !== undefined
                 ? {
                       currentPeriodEnd:
@@ -216,6 +232,7 @@ async function coupon(
         maxRedemptions: number;
         expiresAt: Date | null;
         razorpayOfferId: string | null;
+        percentOff: number | null;
     }> = {},
 ) {
     return prisma.pricingCoupon.create({
@@ -1081,5 +1098,615 @@ describe("add-ons", () => {
         expect(
             (await prisma.subscriptionAddonCharge.findFirstOrThrow()).status,
         ).toBe("DROPPED");
+    });
+});
+
+describe("add-ons are always paid for (review 19 Nov 2026, H-1 and M-1; 21 Nov P2)", () => {
+    /** An order paid at the provider, as Razorpay's `order.paid` reads. */
+    async function orderPaid(order: string, amount: number) {
+        evt += 1;
+        const raw = Buffer.from(
+            JSON.stringify({
+                providerEventId: `evt_${evt}_${tag}`,
+                type: "order.paid",
+                providerSubscriptionId: order,
+                status: "ACTIVE",
+                phase: "charged",
+                eventAt: new Date(Date.now() + evt).toISOString(),
+                providerPaymentId: `pay_${evt}_${tag}`,
+                paymentAmountPaise: amount,
+            }),
+        );
+        const signature = createHmac("sha256", SECRET)
+            .update(raw)
+            .digest("hex");
+        return webhooks.handle("razorpay", raw, {
+            "x-fake-signature": signature,
+        });
+    }
+
+    it("H-1: on a yearly plan, more is the rest of the year on an order of its own, held once paid; the renewal's order carries it", async () => {
+        await install(
+            OFFERS((c) => {
+                c.plans[1]!.trial = undefined;
+            }),
+        );
+        const ctx = await business();
+        const r = await checkout.changePlan(ctx, { plan: "b", cycle: "year" });
+        if (r.kind === "TO_FREE") throw new Error("expected a checkout");
+        const yearOrder = fake.orders.created.at(-1)!;
+        await orderPaid(`fake_order_${r.checkout.id}`, yearOrder.amountPaise);
+        expect(await sub(ctx.organizationId)).toMatchObject({
+            status: "ACTIVE",
+            billingCycle: "year",
+        });
+
+        const buying = new AddonsService(undefined, checkout);
+        const view = await buying.set(ctx, "things-pack", 2);
+        // Nothing held, and nothing left waiting on a charge that never comes.
+        expect(view.addons.find((a) => a.id === "things-pack")?.quantity).toBe(
+            0,
+        );
+        expect(
+            await prisma.subscriptionAddonCharge.count({
+                where: { status: "QUEUED" },
+            }),
+        ).toBe(0);
+        const order = fake.orders.created.at(-1)!;
+        expect(order.amountPaise).toBeGreaterThan(withGstPaise(2 * 111));
+        expect(view.payment?.providerOrderId).toBe(
+            `fake_order_${order.reference}`,
+        );
+
+        await orderPaid(view.payment!.providerOrderId, order.amountPaise);
+        const held = await prisma.subscriptionAddon.findMany({
+            where: { organizationId: ctx.organizationId },
+        });
+        expect(held).toEqual([
+            expect.objectContaining({ addonId: "things-pack", quantity: 2 }),
+        ]);
+        expect(
+            await prisma.sarohInvoice.findFirstOrThrow({
+                where: {
+                    providerSubscriptionId: view.payment!.providerOrderId,
+                },
+            }),
+        ).toMatchObject({ source: "ADDON", totalPaise: order.amountPaise });
+
+        // The next year is paid with the add-ons held then, a whole year.
+        const live = await sub(ctx.organizationId);
+        const renewing = new Date(live.currentPeriodEnd!.getTime() - 5 * DAY);
+        const quote = await checkout.quote(
+            ctx,
+            { plan: "b", cycle: "year" },
+            renewing,
+        );
+        expect(quote.kind).toBe("RENEW");
+        expect(quote.addonsNowPaise).toBeGreaterThan(2 * 111);
+    });
+
+    it("P2: a monthly plan moved to yearly pays the add-ons it holds on the year's order, and no more can be bought before the year starts", async () => {
+        await install(
+            OFFERS((c) => {
+                c.plans[1]!.trial = undefined;
+            }),
+        );
+        const ctx = await business();
+        await onPaidPlan(ctx, "b");
+        await addons.set(ctx, "things-pack", 1);
+
+        const quote = await checkout.quote(ctx, { plan: "b", cycle: "year" });
+        const r = await checkout.changePlan(ctx, { plan: "b", cycle: "year" });
+        if (r.kind === "TO_FREE") throw new Error("expected a checkout");
+        const order = fake.orders.created.at(-1)!;
+        await orderPaid(`fake_order_${r.checkout.id}`, order.amountPaise);
+
+        if (quote.kind === "NEW") {
+            // A new year starts with none.
+            expect(await prisma.subscriptionAddon.count()).toBe(0);
+            return;
+        }
+        expect(quote.kind).toBe("SCHEDULED");
+        // Charged: the year's order carries the add-on for the whole year.
+        expect(quote.addonsNowPaise).toBeGreaterThan(111);
+        const carried = await prisma.subscriptionAddonCharge.findMany({
+            where: { providerSubscriptionId: `fake_order_${r.checkout.id}` },
+        });
+        // The order also settles the part of this month since it was
+        // bought; the year's line is the one that runs a whole year.
+        const year = carried.filter(
+            (c) => c.periodEnd.getTime() - c.periodStart.getTime() > 360 * DAY,
+        );
+        expect(year).toEqual([
+            expect.objectContaining({ addonId: "things-pack", quantity: 1 }),
+        ]);
+        expect(
+            carried
+                .filter((c) => !year.includes(c))
+                .every(
+                    (c) =>
+                        c.periodEnd.getTime() <= year[0]!.periodStart.getTime(),
+                ),
+        ).toBe(true);
+        // More now would ride the year unpaid.
+        await expect(addons.set(ctx, "things-pack", 2)).rejects.toMatchObject({
+            status: 409,
+        });
+    });
+
+    it("M-1: once a move to Free is scheduled, no more can be bought; less still can", async () => {
+        await install(
+            OFFERS((c) => {
+                c.plans[1]!.trial = undefined;
+            }),
+        );
+        const ctx = await business();
+        await onPaidPlan(ctx, "b");
+        await addons.set(ctx, "things-pack", 1);
+        await checkout.changePlan(ctx, { plan: "free", cycle: "month" });
+        expect((await sub(ctx.organizationId)).cancelAtPeriodEnd).toBe(true);
+
+        const before = await prisma.subscriptionAddonCharge.count();
+        await expect(addons.set(ctx, "things-pack", 2)).rejects.toMatchObject({
+            status: 409,
+        });
+        expect((await addons.list(ctx)).canBuy).toBe(false);
+        expect(await prisma.subscriptionAddonCharge.count()).toBe(before);
+        await addons.set(ctx, "things-pack", 0);
+        expect(await prisma.subscriptionAddon.count()).toBe(0);
+    });
+});
+
+describe("automatic coupons (owner, 18 Nov 2026)", () => {
+    const automatic = (code: string, over: Parameters<typeof coupon>[1] = {}) =>
+        coupon(code, over).then((c) =>
+            prisma.pricingCoupon.update({
+                where: { id: c.id },
+                data: { automatic: true },
+            }),
+        );
+
+    it("comes off a new plan with no code typed, through the provider, and is redeemed with the first charge", async () => {
+        await install();
+        const ctx = await business();
+        const made = await automatic("AUTO-OFF");
+        const c = await row("c");
+
+        const q = await checkout.quote(ctx, { plan: "c", cycle: "month" });
+        expect(q).toMatchObject({
+            kind: "NEW",
+            // Applied, never typed: its code isn't handed out (F12).
+            coupon: { code: null, discountPaise: 111, charges: 2 },
+            firstChargePaise: c.priceCents - 111,
+        });
+        const r = await checkout.changePlan(ctx, { plan: "c", cycle: "month" });
+        if (r.kind === "TO_FREE") throw new Error("unreachable");
+        expect(fake.createCalls[0]?.discount).toMatchObject({
+            code: "AUTO-OFF",
+            razorpayOfferId: OFFER_ID,
+            charges: 2,
+        });
+        expect(
+            await prisma.billingCheckout.findUniqueOrThrow({
+                where: { id: r.checkout.id },
+            }),
+        ).toMatchObject({ couponId: made.id });
+        await deliver(`fake_sub_${r.checkout.id}`, "activated", {
+            currentPeriodEnd: new Date(Date.now() + 30 * DAY),
+        });
+        expect(
+            await prisma.pricingCouponRedemption.findFirstOrThrow(),
+        ).toMatchObject({
+            couponId: made.id,
+            organizationId: ctx.organizationId,
+        });
+    });
+
+    it("a percent coupon on Grow and Pro takes its percent of each plan's own monthly price, and the checkout keeps that amount", async () => {
+        await install();
+        const ctx = await business();
+        const made = await automatic("AUTO-PCT", {
+            discountPaise: 0,
+            percentOff: 7,
+            months: 3,
+        });
+        for (const plan of ["b", "c"]) {
+            const price = (await row(plan)).priceCents;
+            const off = Math.floor((price * 7 + 50) / 100);
+            expect(
+                await checkout.quote(ctx, { plan, cycle: "month" }),
+            ).toMatchObject({
+                coupon: { code: null, discountPaise: off, charges: 3 },
+                firstChargePaise: price - off,
+            });
+        }
+        const c = await row("c");
+        const off = Math.floor((c.priceCents * 7 + 50) / 100);
+        const r = await checkout.changePlan(ctx, { plan: "c", cycle: "month" });
+        if (r.kind === "TO_FREE") throw new Error("unreachable");
+        expect(
+            await prisma.billingCheckout.findUniqueOrThrow({
+                where: { id: r.checkout.id },
+            }),
+        ).toMatchObject({
+            couponId: made.id,
+            discountPaise: off,
+            discountCharges: 3,
+        });
+        expect(fake.createCalls[0]?.discount).toMatchObject({
+            code: "AUTO-PCT",
+            charges: 3,
+        });
+    });
+
+    it("never comes off an upgrade", async () => {
+        await install(
+            OFFERS((c) => {
+                c.plans[1]!.trial = { on: false, days: 9 };
+            }),
+        );
+        const ctx = await business();
+        await onPaidPlan(ctx, "b");
+        await automatic("AUTO-OFF");
+        const q = await checkout.quote(ctx, { plan: "c", cycle: "month" });
+        expect(q).toMatchObject({ kind: "UPGRADE", coupon: null });
+    });
+
+    it("a typed code wins over it", async () => {
+        await install();
+        const ctx = await business();
+        await automatic("AUTO-OFF");
+        await coupon("TYPED-OFF", { discountPaise: 222, months: 1 });
+        const q = await checkout.quote(ctx, {
+            plan: "c",
+            cycle: "month",
+            coupon: "typed-off",
+        });
+        expect(q.coupon).toEqual({
+            code: "TYPED-OFF",
+            discountPaise: 222,
+            charges: 1,
+        });
+    });
+
+    it("used by this business, used up, expired, paused or another edition's: the full price, never an error", async () => {
+        await install();
+        const ctx = await business();
+        const other = await business();
+        const full = async (who = ctx) =>
+            expect(
+                (await checkout.quote(who, { plan: "c", cycle: "month" }))
+                    .coupon,
+            ).toBeNull();
+
+        const once = await automatic("AUTO-ONE", { maxRedemptions: 1 });
+        await prisma.pricingCouponRedemption.create({
+            data: {
+                couponId: once.id,
+                organizationId: other.organizationId,
+                discountPaise: 111,
+            },
+        });
+        await full(); // used up
+        await full(other); // used by this business
+
+        await prisma.pricingCoupon.update({
+            where: { id: once.id },
+            data: {
+                maxRedemptions: 5,
+                expiresAt: new Date(Date.now() - 1000),
+            },
+        });
+        await full(); // expired
+
+        await prisma.pricingCoupon.update({
+            where: { id: once.id },
+            data: { expiresAt: null, active: false },
+        });
+        await full(); // paused
+
+        await prisma.pricingCoupon.update({
+            where: { id: once.id },
+            data: { active: true, edition: "GLOBAL" },
+        });
+        await full(); // another edition's
+
+        await prisma.pricingCoupon.update({
+            where: { id: once.id },
+            data: { edition: "INDIA" },
+        });
+        expect(
+            (await checkout.quote(ctx, { plan: "c", cycle: "month" })).coupon,
+        ).toMatchObject({ code: null, discountPaise: 111 });
+    });
+});
+
+describe("coupon abuse refused (review 18 Nov 2026)", () => {
+    const automatic = (code: string, over: Parameters<typeof coupon>[1] = {}) =>
+        coupon(code, over).then((c) =>
+            prisma.pricingCoupon.update({
+                where: { id: c.id },
+                data: { automatic: true },
+            }),
+        );
+    const HOUR = 60 * 60 * 1000;
+
+    it("F1: Razorpay refusing the automatic coupon's Offer starts the plan at the full price and alerts the team once", async () => {
+        await install();
+        const made = await automatic("AUTO-GONE", { planIds: ["c"] });
+        for (const ctx of [await business(), await business()]) {
+            fake.failNextCreate = new BillingProviderError(
+                "REFUSED",
+                "Razorpay subscription creation failed (HTTP 400)",
+                "offer_id: made-up offer words",
+            );
+            const r = await checkout.changePlan(ctx, {
+                plan: "c",
+                cycle: "month",
+            });
+            if (r.kind === "TO_FREE") throw new Error("unreachable");
+            expect(r.quote.coupon).toBeNull();
+            expect(r.quote.firstChargePaise).toBe((await row("c")).priceCents);
+            expect(
+                await prisma.billingCheckout.findUniqueOrThrow({
+                    where: { id: r.checkout.id },
+                }),
+            ).toMatchObject({ couponId: null, discountPaise: 0 });
+        }
+        // The refused tries were never made; both made ones are full price.
+        expect(fake.createCalls).toHaveLength(2);
+        expect(fake.createCalls.every((c) => !c.discount)).toBe(true);
+        const alerts = await prisma.billingAction.findMany({
+            where: { code: "billing_coupon_offer_refused" },
+        });
+        expect(alerts).toHaveLength(1);
+        expect(alerts[0]).toMatchObject({
+            organizationId: null,
+            refs: { coupon: made.code, offer: OFFER_ID },
+        });
+    });
+
+    it('F1: a typed code, the automatic coupon\'s own included, keeps "Try without it"', async () => {
+        await install();
+        const ctx = await business();
+        await automatic("AUTO-TYPED", { planIds: ["c"] });
+        fake.failNextCreate = new BillingProviderError("REFUSED", "refused");
+        await expect(
+            checkout.changePlan(ctx, {
+                plan: "c",
+                cycle: "month",
+                coupon: "AUTO-TYPED",
+            }),
+        ).rejects.toMatchObject({
+            status: 409,
+            response: { details: { field: "coupon" } },
+        });
+        expect(await prisma.billingCheckout.count()).toBe(0);
+        expect(
+            await prisma.billingAction.count({
+                where: { code: "billing_coupon_offer_refused" },
+            }),
+        ).toBe(0);
+    });
+
+    it("F3: a trial with the coupon holds its place until its first charge redeems it", async () => {
+        await install();
+        const a = await business();
+        const b = await business();
+        await coupon("ONE-TRIAL", { maxRedemptions: 1 });
+        const r = await checkout.changePlan(a, {
+            plan: "b",
+            cycle: "month",
+            coupon: "ONE-TRIAL",
+        });
+        if (r.kind !== "TRIAL") throw new Error("expected a trial");
+        await deliver(`fake_sub_${r.checkout.id}`, "authenticated");
+        expect(
+            (
+                await prisma.billingCheckout.findUniqueOrThrow({
+                    where: { id: r.checkout.id },
+                })
+            ).status,
+        ).toBe("COMPLETED");
+        expect(await prisma.pricingCouponRedemption.count()).toBe(0);
+        await expect(
+            checkout.quote(b, {
+                plan: "b",
+                cycle: "month",
+                coupon: "ONE-TRIAL",
+            }),
+        ).rejects.toMatchObject({
+            message: "Coupon ONE-TRIAL has been used up.",
+        });
+    });
+
+    it("F3: two businesses at once can't both take a coupon's last place", async () => {
+        await install();
+        const [a, b] = [await business(), await business()];
+        const last = await coupon("LAST-PLACE", { maxRedemptions: 1 });
+        const results = await Promise.allSettled(
+            [a, b].map((ctx) =>
+                checkout.changePlan(ctx, {
+                    plan: "c",
+                    cycle: "month",
+                    coupon: "LAST-PLACE",
+                }),
+            ),
+        );
+        expect(results.filter((x) => x.status === "fulfilled")).toHaveLength(1);
+        const refused = results.find((x) => x.status === "rejected");
+        expect(refused?.reason).toMatchObject({
+            response: { details: { field: "coupon" } },
+        });
+        expect(
+            await prisma.billingCheckout.count({
+                where: { couponId: last.id },
+            }),
+        ).toBe(1);
+    });
+
+    it("F3: the automatic coupon's last place gone first, the other business starts at the full price", async () => {
+        await install();
+        const [a, b] = [await business(), await business()];
+        const last = await automatic("AUTO-LAST", {
+            planIds: ["c"],
+            maxRedemptions: 1,
+        });
+        const results = await Promise.all(
+            [a, b].map((ctx) =>
+                checkout.changePlan(ctx, { plan: "c", cycle: "month" }),
+            ),
+        );
+        expect(results.every((r) => r.kind === "NEW")).toBe(true);
+        expect(
+            await prisma.billingCheckout.count({
+                where: { couponId: last.id },
+            }),
+        ).toBe(1);
+        expect(await prisma.billingCheckout.count()).toBe(2);
+    });
+
+    it("F4: an unpaid checkout holds the automatic coupon an hour, not a day, and the public offer says so", async () => {
+        await install();
+        const [a, b] = [await business(), await business()];
+        await automatic("AUTO-HOLD", { planIds: ["c"], maxRedemptions: 1 });
+        const now = new Date();
+        const r = await checkout.changePlan(
+            a,
+            { plan: "c", cycle: "month" },
+            now,
+        );
+        if (r.kind === "TO_FREE") throw new Error("unreachable");
+        const held = await prisma.billingCheckout.findUniqueOrThrow({
+            where: { id: r.checkout.id },
+        });
+        expect(held.expiresAt.getTime()).toBe(
+            now.getTime() + AUTOMATIC_COUPON_HOLD_MS,
+        );
+        expect(fake.createCalls[0]?.expireBy?.getTime()).toBe(
+            held.expiresAt.getTime(),
+        );
+        // Held: the other business pays the full price, and the pricing
+        // page doesn't offer what checkout won't give.
+        expect(
+            (await checkout.quote(b, { plan: "c", cycle: "month" }, now))
+                .coupon,
+        ).toBeNull();
+        expect(await automaticOffers("INDIA", now)).toEqual([]);
+        // An hour on, the unpaid checkout holds nothing.
+        const later = new Date(now.getTime() + HOUR + 1000);
+        expect(
+            (await checkout.quote(b, { plan: "c", cycle: "month" }, later))
+                .coupon,
+        ).toMatchObject({ discountPaise: 111 });
+        expect(await automaticOffers("INDIA", later)).toHaveLength(1);
+    });
+
+    it("F8: once per business across every automatic coupon, never after Free and back", async () => {
+        await install();
+        const ctx = await business();
+        await automatic("AUTO-C", { planIds: ["c"] });
+        const r = await checkout.changePlan(ctx, { plan: "c", cycle: "month" });
+        if (r.kind === "TO_FREE") throw new Error("unreachable");
+        await deliver(`fake_sub_${r.checkout.id}`, "activated", {
+            currentPeriodEnd: new Date(Date.now() + 30 * DAY),
+        });
+        expect(await prisma.pricingCouponRedemption.count()).toBe(1);
+        // Back on Free, then a second plan with its own automatic coupon.
+        await prisma.subscription.update({
+            where: { organizationId: ctx.organizationId },
+            data: { planId: (await row("free")).id, status: "ACTIVE" },
+        });
+        await automatic("AUTO-B", { planIds: ["b"] });
+        const q = await checkout.quote(ctx, { plan: "b", cycle: "month" });
+        expect(["NEW", "TRIAL"]).toContain(q.kind);
+        expect(q.coupon).toBeNull();
+        // Typing the automatic code doesn't get round it.
+        await expect(
+            checkout.quote(ctx, {
+                plan: "b",
+                cycle: "month",
+                coupon: "AUTO-B",
+            }),
+        ).rejects.toMatchObject({
+            status: 400,
+            response: { details: { field: "coupon" } },
+        });
+        // A business new to paid plans still gets it.
+        expect(
+            (
+                await checkout.quote(await business(), {
+                    plan: "b",
+                    cycle: "month",
+                })
+            ).coupon,
+        ).toMatchObject({ discountPaise: 111 });
+    });
+
+    it("F8: a business that paid the full price before, or whose renewal failed, doesn't get the launch offer", async () => {
+        await install();
+        const paid = await business();
+        await onPaidPlan(paid, "c");
+        expect(await prisma.sarohInvoice.count()).toBeGreaterThan(0);
+        await prisma.subscription.update({
+            where: { organizationId: paid.organizationId },
+            data: { planId: (await row("free")).id, status: "ACTIVE" },
+        });
+        await automatic("AUTO-LATE", { planIds: ["c"] });
+        const back = await checkout.quote(paid, { plan: "c", cycle: "month" });
+        expect(back.kind).toBe("NEW");
+        expect(back.coupon).toBeNull();
+
+        // A renewal that wasn't paid restarts as NEW: no launch offer.
+        const due = await business();
+        await prisma.subscription.update({
+            where: { organizationId: due.organizationId },
+            data: {
+                planId: (await row("c")).id,
+                status: "PAST_DUE",
+                paymentDueUntil: new Date(Date.now() + 3 * DAY),
+            },
+        });
+        const restart = await checkout.quote(due, {
+            plan: "c",
+            cycle: "month",
+        });
+        expect(restart.kind).toBe("NEW");
+        expect(restart.coupon).toBeNull();
+    });
+
+    it("F7: a discounted charge that differs from Saroh's invoice flags the coupon's Offer once", async () => {
+        await install();
+        const made = await coupon("WRONG-OFFER", { months: 1 });
+        for (const [i, ctx] of [await business(), await business()].entries()) {
+            const r = await checkout.changePlan(ctx, {
+                plan: "c",
+                cycle: "month",
+                coupon: "WRONG-OFFER",
+            });
+            if (r.kind === "TO_FREE") throw new Error("unreachable");
+            await deliver(`fake_sub_${r.checkout.id}`, "activated", {
+                currentPeriodEnd: new Date(Date.now() + 30 * DAY),
+                providerPaymentId: `pay_fake_${i}_${tag}`,
+                // Not what the quote said: the Offer took off another amount.
+                paymentAmountPaise: r.quote.payNowTotalPaise + 100,
+            });
+        }
+        expect(
+            await prisma.billingAction.count({
+                where: { code: "saroh_invoice_amount_mismatch" },
+            }),
+        ).toBe(2);
+        const flagged = await prisma.billingAction.findMany({
+            where: { code: "billing_coupon_offer_mismatch" },
+        });
+        expect(flagged).toHaveLength(1);
+        expect(flagged[0]).toMatchObject({
+            organizationId: null,
+            refs: expect.objectContaining({
+                coupon: made.code,
+                offer: OFFER_ID,
+            }),
+        });
     });
 });

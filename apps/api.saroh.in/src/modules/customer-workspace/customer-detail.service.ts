@@ -5,12 +5,19 @@ import {
     Optional,
 } from "@nestjs/common";
 import { joinDeliveryPlace } from "@saroh/block-contract";
-import { prisma } from "@saroh/database";
+import { Prisma, prisma } from "@saroh/database";
 import { DateTime } from "luxon";
 
 import { fromMinor, toMinor, toMoneyString } from "../../common/money";
 import type { OrganizationContext } from "../../common/types/organization-context";
 import { howPaid } from "../bookings/booking-calendar";
+import type { PayWord } from "../bookings/booking-money";
+import {
+    bookingPay,
+    bookingPrice,
+    isFreeBooking,
+    shownPaidWith,
+} from "../bookings/booking-money";
 import type { PaidWith } from "../bookings/dto";
 import { businessTimezone, fallbackZone } from "../bookings/staff-availability";
 import { ModuleAvailabilityService } from "../capabilities/module-availability.service";
@@ -57,6 +64,7 @@ import type { DetailPack } from "./customer-detail-packs";
 import { readContactPacks } from "./customer-detail-packs";
 import { spentPart } from "./customer-spent";
 import { normaliseEmail } from "./duplicates";
+import { owesRowsSql } from "./owes.sql";
 
 export type {
     DetailPack,
@@ -180,9 +188,12 @@ export interface DetailOrder {
     stage: string;
     /** Where a delivery went; null for a collection. */
     delivery: string | null;
-    /** The order's total: `order:read` shows the whole order. */
-    total: string;
-    currency: string;
+    /**
+     * The order's total: `order:read` shows the whole order. Absent for a
+     * role that only stages orders (`order:stage`, DEC-024): no amounts.
+     */
+    total?: string;
+    currency?: string;
     /** The linked store customer this order came through. */
     via: { customerId: string; storefront: Storefront };
 }
@@ -203,12 +214,16 @@ export interface DetailBooking {
     paidWithPack: boolean;
     /** MEMBERSHIP | PACK | PAID | DESK, from the record (U3); null if unknown. */
     paidWith: PaidWith | null;
+    /** Booked at a price of 0 (DEC-261): nothing to pay, said "Free". */
+    free: boolean;
     /** The pack whose class it used, while the redemption stands. */
     packName: string | null;
     /** Cancelled after the free-cancellation window: the class stays used. */
     cancelledLate: boolean;
     /** What has been paid for it, once anything has (UX-049). */
     paid: BookingPaid | null;
+    /** The one payment word for it (DEC-272), as Bookings says it. */
+    payWord: PayWord | null;
 }
 
 export interface DetailSubscription {
@@ -280,6 +295,16 @@ export interface DetailStats {
         allowance: MembershipAllowance | null;
     } | null;
     spent?: MoneyTotal[] | null;
+    /**
+     * What they still owe (DEC-275, `owes.sql.ts`), the rule the Customers
+     * list reads: unpaid orders and invoices, how many of each. With the
+     * reads Spent asks; null when it couldn't be read.
+     */
+    owes?: {
+        totals: MoneyTotal[];
+        invoices: number;
+        orders: number;
+    } | null;
     owed?: {
         totals: MoneyTotal[];
         unpaidCount: number;
@@ -596,8 +621,11 @@ export class CustomerDetailService {
         const money =
             allows(ctx, "invoice:read") &&
             (!commerce || allows(ctx, "order:read"));
+        // A Member at the counter (`order:stage`) sees the orders, without
+        // amounts (DEC-024, DEC-276).
+        const orderAmounts = allows(ctx, "order:read");
         const wants = {
-            orders: commerce && allows(ctx, "order:read"),
+            orders: commerce && (orderAmounts || allows(ctx, "order:stage")),
             bookings: on.has("APPOINTMENTS") && allows(ctx, "booking:read"),
             // Class packs is its own module on Appointments (E12); one Saroh
             // hasn't rolled out is never shown (DEC-057), and it reads as off.
@@ -673,6 +701,7 @@ export class CustomerDetailService {
                             contactId,
                             links,
                             money,
+                            orderAmounts,
                         ),
                     ),
             wants.bookings
@@ -775,6 +804,12 @@ export class CustomerDetailService {
             }
         }
         if (wants.invoices) stats.owed = invoices ? invoices.owed : null;
+        if (money) {
+            stats.owes = await this.readOwes(organizationId, contactId, {
+                orders: wants.orders && orderAmounts,
+                invoices: allows(ctx, "invoice:read"),
+            }).catch(() => null);
+        }
 
         const noteRows = notes?.[0] ?? null;
         return {
@@ -962,6 +997,8 @@ export class CustomerDetailService {
         links: LinkedCustomer[],
         /** Sum what was paid, for Spent. */
         sumPaid: boolean,
+        /** `order:read`: each order's total; without it, none (DEC-024). */
+        amounts = true,
     ): Promise<{
         rows: DetailOrder[];
         count: number;
@@ -1060,11 +1097,39 @@ export class CustomerDetailService {
                           .join(", ") || null
                     : null,
                 // The whole order goes with `order:read` (matrix §1 rule 2).
-                total: toMoneyString(o.total),
-                currency: o.currency,
+                ...(amounts
+                    ? { total: toMoneyString(o.total), currency: o.currency }
+                    : {}),
                 via: { customerId: o.customerId, storefront: o.store },
             })),
         };
+    }
+
+    /** "Owes" (DEC-275): the list's rule, for one person. */
+    private async readOwes(
+        organizationId: string,
+        contactId: string,
+        parts: { orders: boolean; invoices: boolean },
+    ): Promise<NonNullable<DetailStats["owes"]>> {
+        const rows = await this.db.$queryRaw<
+            {
+                currency: string;
+                part: string;
+                amount: { toString(): string } | null;
+            }[]
+        >(
+            Prisma.sql`SELECT w.currency, w.part, w.amount
+                FROM (${owesRowsSql(organizationId, { contactIds: [contactId], ...parts })}) w`,
+        );
+        const purse = new Purse();
+        let invoices = 0;
+        let orders = 0;
+        for (const r of rows) {
+            purse.add(r.currency, r.amount);
+            if (r.part === "invoice") invoices += 1;
+            else orders += 1;
+        }
+        return { totals: purse.totals(), invoices, orders };
     }
 
     private async readBookings(
@@ -1082,10 +1147,20 @@ export class CustomerDetailService {
             status: true,
             outcome: true,
             paidWith: true,
+            snapshot: true,
             subscriptionId: true,
+            orderId: true,
+            courseEnrollmentId: true,
             cancelledLate: true,
             invoices: BOOKING_PAID_INVOICES,
-            service: { select: { id: true, name: true, capacity: true } },
+            service: {
+                select: {
+                    id: true,
+                    name: true,
+                    capacity: true,
+                    priceCents: true,
+                },
+            },
             staff: { select: { id: true, name: true } },
             packRedemption: {
                 select: {
@@ -1121,27 +1196,45 @@ export class CustomerDetailService {
                     where: { ...where, cancelledLate: true },
                 }),
             ]);
-        const view = (b: (typeof upcoming)[number]): DetailBooking => ({
-            id: b.id,
-            startAt: b.startAt.toISOString(),
-            endAt: b.endAt.toISOString(),
-            timezone: b.timezone,
-            service: { id: b.service.id, name: b.service.name },
-            isClass: b.service.capacity > 1,
-            staff: b.staff,
-            status: b.status,
-            outcome: b.outcome,
-            paidWithPack:
-                b.packRedemption !== null &&
-                b.packRedemption.reversedAt === null,
-            paidWith: howPaid(b),
-            packName:
-                b.packRedemption?.reversedAt === null
-                    ? b.packRedemption.purchase.pack.name
-                    : null,
-            cancelledLate: b.cancelledLate,
-            paid: bookingPaid(b.invoices, seesMoney),
-        });
+        const view = (b: (typeof upcoming)[number]): DetailBooking => {
+            const free = isFreeBooking(b.snapshot, b.service.priceCents);
+            const paidWith = shownPaidWith(howPaid(b), free);
+            const pay = bookingPay(
+                {
+                    ...b,
+                    paidWith,
+                    free,
+                    priceCents:
+                        bookingPrice(b.snapshot).priceCents ??
+                        b.service.priceCents,
+                    paper: b.invoices,
+                },
+                now,
+            );
+            return {
+                id: b.id,
+                startAt: b.startAt.toISOString(),
+                endAt: b.endAt.toISOString(),
+                timezone: b.timezone,
+                service: { id: b.service.id, name: b.service.name },
+                isClass: b.service.capacity > 1,
+                staff: b.staff,
+                status: b.status,
+                outcome: b.outcome,
+                paidWithPack:
+                    b.packRedemption !== null &&
+                    b.packRedemption.reversedAt === null,
+                paidWith,
+                free,
+                packName:
+                    b.packRedemption?.reversedAt === null
+                        ? b.packRedemption.purchase.pack.name
+                        : null,
+                cancelledLate: b.cancelledLate,
+                paid: bookingPaid(b.invoices, seesMoney),
+                payWord: pay.word,
+            };
+        };
         return {
             upcoming: upcoming.map(view),
             past: past.map(view),

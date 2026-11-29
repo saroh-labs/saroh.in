@@ -623,7 +623,13 @@ test.describe("change and cancel on order detail (B9)", () => {
         const sheet = page.getByRole("dialog", {
             name: "Change how it's fulfilled",
         });
+        // The ways load with the sheet: read them once they're drawn.
+        await expect(sheet.getByRole("radio").first()).toBeVisible();
         const other = sheet.locator('[role="radio"][aria-checked="false"]');
+        test.skip(
+            (await other.count()) === 0,
+            "Northwind's storefront offers one way only for this product.",
+        );
         const label = (await other.first().textContent()) ?? "";
         await other.first().click();
         if (/delivery|shipping/i.test(label)) {
@@ -652,8 +658,12 @@ test.describe("change and cancel on order detail (B9)", () => {
         const id = await freshOrder(page, "PICKUP", { paid: false });
         await page.goto(`/commerce/orders/${id}`);
 
-        await page.getByRole("button", { name: "Cancel order…" }).click();
         const sheet = page.getByRole("dialog", { name: /^Cancel #/ });
+        // A press before hydration is lost on a slow runner.
+        await pressUntil(
+            page.getByRole("button", { name: "Cancel order…" }),
+            sheet,
+        );
         await expect(
             sheet.getByText(/It stays on record as cancelled, never deleted/),
         ).toBeVisible();

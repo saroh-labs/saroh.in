@@ -4,7 +4,6 @@ import { formatMoney, formatMoneyMajor } from "@/lib/format/money";
 import { count } from "@/lib/format/plural";
 import { Label } from "@saroh/ui/label";
 import { showError, showSuccess } from "@saroh/ui/toast";
-import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
 
 import { useGstRateStep } from "@/components/gst-rates/use-gst-rate-step";
@@ -14,6 +13,7 @@ import { runAction } from "@/lib/api/run-action";
 import { enrol } from "@/lib/courses/actions";
 import { booksLine, seatsLeftLine } from "@/lib/courses/seats";
 import type { Course } from "@/lib/courses/service";
+import { useCourseSave } from "@/lib/courses/use-courses";
 import type { GstAsk } from "@/lib/gst/item-words";
 import { addedGst, addedGstWords } from "@/lib/gst/item-words";
 import { Field } from "@saroh/ui/field";
@@ -75,7 +75,7 @@ export function EnrolDialog({
     initialContactId?: string;
     invoicesOnEnrol: boolean;
 }) {
-    const router = useRouter();
+    const { orgId, saved } = useCourseSave();
     const ids = { who: useId(), course: useId(), price: useId() };
     const first = courses.at(0);
     const [courseId, setCourseId] = useState(first?.id ?? "");
@@ -87,7 +87,11 @@ export function EnrolDialog({
         continueLabel: "Save and enrol",
     });
     const course = courses.find((c) => c.id === courseId);
-    const person = contacts.find((c) => c.id === contactId);
+    // Found by a search, or read by id: not among the recent few.
+    const [found, setFound] = useState<ContactOption | null>(null);
+    const person =
+        contacts.find((c) => c.id === contactId) ??
+        (found?.id === contactId ? found : undefined);
     const priceOk = /^\d{1,9}(\.\d{1,2})?$/.test(price.trim());
     const choosing = courses.length > 1;
 
@@ -122,24 +126,30 @@ export function EnrolDialog({
         const res = await runAction(
             () =>
                 rates.run(() =>
-                    enrol(course.id, {
-                        contactId,
-                        ...(price.trim() !== course.price
-                            ? { price: price.trim() }
-                            : {}),
-                    }),
+                    enrol(
+                        course.id,
+                        {
+                            contactId,
+                            ...(price.trim() !== course.price
+                                ? { price: price.trim() }
+                                : {}),
+                        },
+                        orgId,
+                    ),
                 ),
             { setBusy },
         );
         // Unreached, or the rate sheet was closed: nobody was enrolled.
         if (!res) return;
         if (!res.ok) return showError(res.error);
+        // The course and a customer's page read again; bookings and
+        // invoices are marked stale (`coursesSaved`).
+        await saved();
         showSuccess(
             `${person?.name ?? "They"} enrolled${choosing ? ` on ${course.name}` : ""}.`,
             `${count(n, "session")} booked.`,
         );
         onOpenChange(false);
-        router.refresh();
     }
 
     return (
@@ -188,6 +198,7 @@ export function EnrolDialog({
                                 contacts={contacts}
                                 value={contactId}
                                 onValueChange={setContactId}
+                                onContact={setFound}
                             />
                         </div>
                         <Field

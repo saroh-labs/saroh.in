@@ -2,11 +2,11 @@
 
 import { Button } from "@saroh/ui/button";
 import { IconButton } from "@saroh/ui/icon-button";
+import { IntentLink } from "@saroh/ui/intent-link";
 import { cn } from "@saroh/ui/lib/utils";
 import { Notice } from "@saroh/ui/notice";
 import { showError } from "@saroh/ui/toast";
-import { Megaphone, Plug, Sparkles, X } from "lucide-react";
-import Link from "next/link";
+import { Compass, Megaphone, Plug, Sparkles, X } from "lucide-react";
 import { useState } from "react";
 
 import { runAction } from "@/lib/api/run-action";
@@ -14,7 +14,8 @@ import { markMomentSeen } from "@/lib/moments/actions";
 import type { MomentKey, MomentView } from "@/lib/moments/keys";
 
 /** A new feature's glyph: the one its own screen and nav use. */
-const NEWS_GLYPH: Partial<Record<MomentKey, typeof Plug>> = {
+export const NEWS_GLYPH: Partial<Record<MomentKey, typeof Plug>> = {
+    "new-menu": Compass,
     "new-ai-apps": Plug,
     "new-share": Megaphone,
     "new-ask-ai": Sparkles,
@@ -121,9 +122,12 @@ export function Moment({
                                 moment.news && "max-sm:h-11 max-sm:w-full",
                             )}
                         >
-                            <Link href={moment.action.href} onClick={followed}>
+                            <IntentLink
+                                href={moment.action.href}
+                                onClick={followed}
+                            >
                                 {moment.action.label}
-                            </Link>
+                            </IntentLink>
                         </Button>
                     ) : null}
                     <IconButton

@@ -4,6 +4,8 @@ import { siteImage } from "../lib/site-image";
 import { cn } from "../lib/utils";
 import type { LookProps } from "../look-context";
 import LookGallery from "./gallery-look";
+import type { LookbookLinked } from "./gallery-lookbook";
+import GalleryLookbook from "./gallery-lookbook";
 
 /**
  * `gallery` v1 — an ordered set of images. `carousel` degrades to a horizontal
@@ -17,9 +19,33 @@ export default function GallerySection({
     content,
     look,
     isOwnerPreview,
+    apiUrl,
+    siteId,
+    bookHref,
+    linked,
 }: LookProps & {
     content: RenderedGallery;
+    /** For a lookbook's linked services and products, read live. */
+    apiUrl?: string;
+    siteId?: string | null;
+    /** The site's booking page, for a lookbook's Book. */
+    bookHref?: string;
+    /** Sample linked items (catalog, tests): no read. */
+    linked?: LookbookLinked;
 }) {
+    // The lookbook (DEC-228) is its own arrangement under every look.
+    if (resolveVariant("gallery", content) === "lookbook") {
+        return (
+            <GalleryLookbook
+                content={content}
+                look={look}
+                apiUrl={apiUrl}
+                siteId={siteId}
+                bookHref={bookHref}
+                linked={linked}
+            />
+        );
+    }
     if (look) {
         return (
             <LookGallery
@@ -70,6 +96,8 @@ export default function GallerySection({
                                     {...siteImage("below", {
                                         src: img.src,
                                         width: img.width,
+                                        placeholder: img.placeholder,
+                                        widths: img.widths,
                                         sizes: "(min-width: 640px) 480px, 85vw",
                                     })}
                                     className="h-64 w-auto rounded-[var(--site-radius)] object-cover"
@@ -86,6 +114,8 @@ export default function GallerySection({
                                 {...siteImage("below", {
                                     src: img.src,
                                     width: img.width,
+                                    placeholder: img.placeholder,
+                                    widths: img.widths,
                                     sizes: "(min-width: 640px) 480px, 85vw",
                                 })}
                                 className="h-64 w-auto flex-none snap-start rounded-[var(--site-radius)] object-cover"
@@ -120,6 +150,8 @@ export default function GallerySection({
                             {...siteImage("below", {
                                 src: img.src,
                                 width: img.width,
+                                placeholder: img.placeholder,
+                                widths: img.widths,
                                 sizes: "(min-width: 1024px) 33vw, (min-width: 640px) 50vw, 100vw",
                             })}
                             className={cn(

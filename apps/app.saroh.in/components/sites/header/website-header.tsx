@@ -9,6 +9,7 @@ import {
     DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from "@saroh/ui/dropdown-menu";
+import { IntentLink } from "@saroh/ui/intent-link";
 import { cn } from "@saroh/ui/lib/utils";
 import { PageHeader } from "@saroh/ui/page-header";
 import {
@@ -19,8 +20,9 @@ import {
     PenLine,
     Plus,
 } from "lucide-react";
-import Link from "next/link";
 import { usePathname } from "next/navigation";
+
+import { useHeaderCategories } from "@/lib/sites/use-sites";
 
 import { QrButton } from "@/components/qr/link-qr/qr-button";
 import { mayAddWebsite } from "@/lib/business-limits";
@@ -345,6 +347,9 @@ function TabActions({
     canEdit: boolean;
     postCategories: PostCategory[] | null | undefined;
 }) {
+    // The layout's list until the sheet's own read lands; a change reads
+    // it again (DEC-259), never the page.
+    const categories = useHeaderCategories(siteId, canEdit && tab === "posts");
     if (!canEdit) return null;
     if (tab === "posts") {
         return (
@@ -353,11 +358,13 @@ function TabActions({
                 {postCategories === undefined ? null : (
                     <PostCategoriesSheet
                         siteId={siteId}
-                        categories={postCategories}
+                        categories={categories.data ?? postCategories}
+                        save={categories.save}
+                        onRetry={categories.retry}
                     />
                 )}
                 <Button asChild>
-                    <Link href={`${base}/posts/new`}>New post</Link>
+                    <IntentLink href={`${base}/posts/new`}>New post</IntentLink>
                 </Button>
             </>
         );
@@ -366,10 +373,10 @@ function TabActions({
     // make is on screen — so the Pages tab's action is to go there.
     return (
         <Button asChild>
-            <Link href={base}>
+            <IntentLink href={base}>
                 <PenLine className="mr-1.5 size-4" />
                 Open editor
-            </Link>
+            </IntentLink>
         </Button>
     );
 }
@@ -415,7 +422,7 @@ function SitePicker({
                             asChild
                             className={cn(on && "bg-foreground/[0.03]")}
                         >
-                            <Link
+                            <IntentLink
                                 href={hrefFor(s.id)}
                                 aria-current={on ? "page" : undefined}
                             >
@@ -431,7 +438,7 @@ function SitePicker({
                                     </span>
                                 </span>
                                 {on ? <Check aria-hidden /> : null}
-                            </Link>
+                            </IntentLink>
                         </DropdownMenuItem>
                     );
                 })}
@@ -439,12 +446,12 @@ function SitePicker({
                     <>
                         <DropdownMenuSeparator />
                         <DropdownMenuItem asChild>
-                            <Link href="/sites/new">
+                            <IntentLink href="/sites/new">
                                 <Plus aria-hidden />
                                 <span className="text-[12.5px] font-medium">
                                     New site
                                 </span>
-                            </Link>
+                            </IntentLink>
                         </DropdownMenuItem>
                     </>
                 ) : null}

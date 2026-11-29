@@ -1,6 +1,6 @@
+import { IntentLink } from "@saroh/ui/intent-link";
 import { NotFound } from "@saroh/ui/not-found";
 import { PageHeader } from "@saroh/ui/page-header";
-import Link from "next/link";
 
 import { PageContainer } from "@/components/shared/page/page-container";
 
@@ -14,10 +14,9 @@ export default function NotFoundPage() {
         <PageContainer width="full">
             <PageHeader
                 breadcrumb={[
-                    "Payments",
-                    <Link data-ph-unmask="" key="plans" href={PLANS_HREF}>
-                        Plans
-                    </Link>,
+                    <IntentLink data-ph-unmask="" key="plans" href={PLANS_HREF}>
+                        Membership plans
+                    </IntentLink>,
                     "Not found",
                 ]}
                 title="Plan"

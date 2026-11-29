@@ -3,7 +3,6 @@
 import { formatDateTime } from "@/lib/format/datetime";
 import { Button } from "@saroh/ui/button";
 import { showError, showSuccess } from "@saroh/ui/toast";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { showPlanRefusal } from "@/components/billing/plan-refusal";
@@ -25,6 +24,7 @@ export function NewBookingDialog({
     visit,
     triggerClassName,
     primaryTrigger = false,
+    onBooked,
 }: {
     /** The treatment's service: the first is booked. */
     services: {
@@ -44,8 +44,9 @@ export function NewBookingDialog({
      * header) rather than the booking page's outline button.
      */
     primaryTrigger?: boolean;
+    /** After it is booked: the screen reads its queries again. */
+    onBooked: () => void;
 }) {
-    const router = useRouter();
     const service = services.at(0);
     const [open, setOpen] = useState(false);
     const [saving, setSaving] = useState(false);
@@ -99,7 +100,7 @@ export function NewBookingDialog({
             `Visit ${visit.visitNumber} of ${visit.visits} for ${visit.who}, ${formatDateTime(picked, service.timezone, { weekday: "short" })}.`,
         );
         close();
-        router.refresh();
+        onBooked();
     }
 
     return (

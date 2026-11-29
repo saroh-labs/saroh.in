@@ -8,12 +8,12 @@ import {
     DropdownMenuItem,
     DropdownMenuTrigger,
 } from "@saroh/ui/dropdown-menu";
+import { IntentLink } from "@saroh/ui/intent-link";
 import { ListSearch } from "@saroh/ui/list-search";
 import { Notice } from "@saroh/ui/notice";
 import { PageHeader } from "@saroh/ui/page-header";
 import { TextLink } from "@saroh/ui/text-link";
 import { CalendarClock, ChevronDown, Plus } from "lucide-react";
-import Link from "next/link";
 import { useState } from "react";
 
 import { MissingRatesNotice } from "@/components/gst-rates/missing-rates-notice";
@@ -24,9 +24,7 @@ import type { ModuleView } from "@/lib/modules/schema";
 import type { AlsoSellFeature } from "@/lib/services/also-sell";
 import type { BookingLinkView } from "@/lib/services/booking-link";
 import { callName } from "@/lib/services/call-name";
-import { onlineBookingProblem } from "@/lib/services/online-booking";
-import type { Service } from "@/lib/services/service";
-import type { WhoFields } from "@/lib/services/service-cards";
+import type { WhoFields } from "@/lib/services/cards";
 import {
     nobodyTakesLine,
     samplesLine,
@@ -36,10 +34,13 @@ import {
     TAKING_LABEL,
     weekLine,
     whoCanBook,
-} from "@/lib/services/service-cards";
+} from "@/lib/services/cards";
+import { onlineBookingProblem } from "@/lib/services/online-booking";
+import type { ServicePerson } from "@/lib/services/queries";
+import type { Service } from "@/lib/services/service";
 import type { ServiceUsage } from "@/lib/services/usage";
 import type { ShareSetup } from "@/lib/share-item/share";
-import type { BookingPaymentView, StaffView } from "@/lib/staff/types";
+import type { BookingPaymentView } from "@/lib/staff/types";
 import { AlsoSell } from "./also-sell";
 import { BookingLinkRow } from "./booking-link-row";
 import type { ServiceRowView } from "./services-rows";
@@ -100,7 +101,7 @@ export function ServicesScreen({
     missingRates?: MissingRates | null;
     services: Service[];
     /** Null when the staff read failed. */
-    staff: StaffView[] | null;
+    staff: ServicePerson[] | null;
     /** Null when the bookings read failed. */
     usage: Record<string, ServiceUsage> | null;
     currency: string;
@@ -219,20 +220,20 @@ export function ServicesScreen({
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
                     <DropdownMenuItem asChild>
-                        <Link data-ph-unmask="" href={NEW_SERVICE_HREF}>
+                        <IntentLink data-ph-unmask="" href={NEW_SERVICE_HREF}>
                             New service
-                        </Link>
+                        </IntentLink>
                     </DropdownMenuItem>
                     <DropdownMenuItem asChild>
-                        <Link data-ph-unmask="" href={NEW_COURSE_HREF}>
+                        <IntentLink data-ph-unmask="" href={NEW_COURSE_HREF}>
                             New course
-                        </Link>
+                        </IntentLink>
                     </DropdownMenuItem>
                 </DropdownMenuContent>
             </DropdownMenu>
         ) : (
             <Button asChild className={look}>
-                <Link href={NEW_SERVICE_HREF}>{words}</Link>
+                <IntentLink href={NEW_SERVICE_HREF}>{words}</IntentLink>
             </Button>
         );
     };
@@ -248,7 +249,7 @@ export function ServicesScreen({
         <div className={hasRows && canEdit ? "max-[759px]:pb-20" : undefined}>
             <PageHeader
                 className="mb-3.5"
-                breadcrumb={["Bookings", "Services"]}
+                breadcrumb={["Services"]}
                 title="Services"
                 count={servicesCount(all, hasPage)}
                 description="What customers can book, how long it takes, and who does it."
@@ -286,9 +287,9 @@ export function ServicesScreen({
                     action={
                         canEdit ? (
                             <Button asChild>
-                                <Link href={NEW_SERVICE_HREF}>
+                                <IntentLink href={NEW_SERVICE_HREF}>
                                     Add your first service
-                                </Link>
+                                </IntentLink>
                             </Button>
                         ) : undefined
                     }
@@ -345,9 +346,9 @@ export function ServicesScreen({
                                 action={
                                     canEdit ? (
                                         <Button asChild variant="outline">
-                                            <Link href={nobody.link.href}>
+                                            <IntentLink href={nobody.link.href}>
                                                 {nobody.link.label}
-                                            </Link>
+                                            </IntentLink>
                                         </Button>
                                     ) : undefined
                                 }

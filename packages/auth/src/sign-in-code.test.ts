@@ -36,7 +36,10 @@ function stack(
         rateLimit?: boolean;
         hooks?: Pick<
             CreateAuthOptions,
-            "mayStartSession" | "onMailboxProven" | "mayMailCode"
+            | "mayStartSession"
+            | "onMailboxProven"
+            | "mayMailCode"
+            | "passwordTries"
         >;
     } = {},
 ) {
@@ -50,19 +53,24 @@ function stack(
         verification: [] as Rows,
         rateLimit: [] as Rows,
     };
+    const options = authOptions({
+        sendVerificationOTP: (mail) => {
+            sent.push(mail);
+        },
+        ...extra.hooks,
+    });
     const auth = betterAuth({
-        ...authOptions({
-            sendVerificationOTP: (mail) => {
-                sent.push(mail);
-            },
-            ...extra.hooks,
-        }),
+        ...options,
         baseURL: BASE,
         trustedOrigins: [ORIGIN],
         database: memoryAdapter(db),
         // Off outside production by default, like every local stack, so
         // the tests that are not about the limiter never meet it.
-        rateLimit: { enabled: extra.rateLimit ?? false, storage: "memory" },
+        rateLimit: {
+            ...options.rateLimit,
+            enabled: extra.rateLimit ?? false,
+            storage: "memory",
+        },
         logger: { disabled: true },
     });
     async function post(
@@ -93,10 +101,20 @@ function stack(
             > | null,
         };
     }
+    /** A GET from one address; only the status matters here. */
+    async function get(path: string, from = "203.0.113.7") {
+        const response = await auth.handler(
+            new Request(`${BASE}/api/auth${path}`, {
+                headers: { origin: ORIGIN, "x-forwarded-for": from },
+            }),
+        );
+        return response.status;
+    }
     return {
         db,
         sent,
         post,
+        get,
         ask: (email: string, from?: string, token?: string) =>
             post(
                 "/email-otp/send-verification-otp",
@@ -182,6 +200,72 @@ describe("sign up and sign in with an emailed code", () => {
         expect(again.status).toBe(200);
         expect(s.users()).toHaveLength(1);
         expect(s.users()[0]).toMatchObject({ name: "Asha" });
+    });
+
+    // A-03: wrong passwords per account, from any address.
+    it("turns password sign-in away once an account's wrong passwords run out, known or not, then lets it back", async () => {
+        const fails = new Map<string, number>();
+        let open = false;
+        const s = stack({
+            hooks: {
+                passwordTries: {
+                    blocked: (email) =>
+                        Promise.resolve(
+                            !open && (fails.get(email) ?? 0) >= 3
+                                ? { retryAfterSeconds: 60 }
+                                : null,
+                        ),
+                    failed: (email) => {
+                        fails.set(email, (fails.get(email) ?? 0) + 1);
+                        return Promise.resolve();
+                    },
+                },
+            },
+        });
+        await s.post("/sign-up/email", {
+            name: "Priya",
+            email: "priya@example.com",
+            password: "a-long-password",
+        });
+        await s.post("/email-otp/verify-email", {
+            email: "priya@example.com",
+            otp: s.lastCode(),
+        });
+        const tryAs = (email: string, password: string, from: string) =>
+            s.post("/sign-in/email", { email, password }, from);
+        const answers = async (email: string) => {
+            const out: number[] = [];
+            for (let i = 0; i < 4; i++)
+                out.push(
+                    (await tryAs(email, "wrong-guess", `198.51.100.${i}`))
+                        .status,
+                );
+            return out;
+        };
+        expect(await answers("Priya@example.com")).toEqual([
+            401, 401, 401, 429,
+        ]);
+        // An address with no account answers the same way.
+        expect(await answers("nobody@example.com")).toEqual([
+            401, 401, 401, 429,
+        ]);
+        const held = await tryAs(
+            "priya@example.com",
+            "a-long-password",
+            "203.0.113.9",
+        );
+        expect(held.status).toBe(429);
+        expect(held.body?.message).toBe(
+            "Too many sign-in tries. Wait a while, then try again.",
+        );
+        // The window turns: the right password works again.
+        open = true;
+        const back = await tryAs(
+            "priya@example.com",
+            "a-long-password",
+            "203.0.113.9",
+        );
+        expect(back.status).toBe(200);
     });
 
     it("a password account keeps its password, and the code is a second way in", async () => {
@@ -341,6 +425,21 @@ describe("sign up and sign in with an emailed code", () => {
     });
 
     describe("the limiter (on in production)", () => {
+        it("never counts session reads by address: one address carries many people", async () => {
+            const s = stack({ rateLimit: true });
+            const from = "198.51.100.40";
+            // Past Better Auth's default 100 per 10 s for one address.
+            for (let i = 0; i < 120; i++) {
+                expect(await s.get("/get-session", from)).toBe(200);
+            }
+            // Other routes from that address are still counted.
+            let last = 0;
+            for (let i = 0; i < 120 && last !== 429; i++) {
+                last = await s.get("/ok", from);
+            }
+            expect(last).toBe(429);
+        });
+
         it(`sends ${CODE_LIMIT_MAX} codes to one caller, then refuses with the wait`, async () => {
             const s = stack({ rateLimit: true });
             const from = "198.51.100.20";
@@ -448,6 +547,139 @@ describe("sign up and sign in with an emailed code", () => {
             expect(passed.status).toBe(200);
             expect(s.sent).toHaveLength(1);
             expect(tokens.at(-1)).toBe("good");
+        });
+
+        // 03-M9: a sign-up went around the per-address cap, so anyone
+        // could flood a stranger's mailbox from Saroh's sending domain.
+        it("a sign-up asks the per-address cap too, naming the path", async () => {
+            const paths: string[] = [];
+            const hosts: (string | null)[] = [];
+            const s = stack({
+                hooks: {
+                    mayMailCode: (_email, { path, host }) => {
+                        paths.push(path);
+                        hosts.push(host);
+                        return Promise.resolve({ retryAfterSeconds: 60 });
+                    },
+                },
+            });
+            const signUp = await s.post("/sign-up/email", {
+                name: "Not Meera",
+                email: "meera@example.com",
+                password: "the-squatter's-password",
+            });
+            expect(signUp.status).toBe(429);
+            expect(s.sent).toHaveLength(0);
+            expect(s.db.user).toHaveLength(0);
+            expect(paths).toEqual(["/sign-up/email"]);
+            // The API address asked, whose edition's Turnstile check it is.
+            expect(hosts).toEqual([new URL(BASE).host]);
+        });
+
+        // A wrong password answers the same for every kind of address: no
+        // cap asked, nothing mailed, the same status, body and headers.
+        it("a wrong password answers alike for an unknown, an unproven and a proven account", async () => {
+            const asked: string[] = [];
+            const s = stack({
+                hooks: {
+                    mayMailCode: (email, { path }) => {
+                        asked.push(`${path} ${email}`);
+                        return Promise.resolve(null);
+                    },
+                },
+            });
+            await s.post("/sign-up/email", {
+                name: "Unproven",
+                email: "unproven@example.com",
+                password: "a-long-password",
+            });
+            await s.post("/sign-up/email", {
+                name: "Proven",
+                email: "proven@example.com",
+                password: "a-long-password",
+            });
+            await s.post("/email-otp/verify-email", {
+                email: "proven@example.com",
+                otp: s.lastCode(),
+            });
+            asked.length = 0;
+            const sentBefore = s.sent.length;
+            const shape = async (email: string) => {
+                const out = [];
+                for (let i = 0; i < 3; i++) {
+                    const r = await s.post(
+                        "/sign-in/email",
+                        { email, password: "wrong-guess" },
+                        `198.51.100.${i}`,
+                    );
+                    out.push({
+                        status: r.status,
+                        body: r.body,
+                        retry: r.headers.get("x-retry-after"),
+                    });
+                }
+                return out;
+            };
+            const unknown = await shape("nobody@example.com");
+            expect(unknown[0].status).toBe(401);
+            expect(await shape("unproven@example.com")).toEqual(unknown);
+            expect(await shape("proven@example.com")).toEqual(unknown);
+            expect(asked).toEqual([]);
+            expect(s.sent).toHaveLength(sentBefore);
+        });
+
+        it("the right password on an unproven account asks the cap, mails a code and answers EMAIL_NOT_VERIFIED", async () => {
+            const asked: string[] = [];
+            let wait: { retryAfterSeconds: number } | null = null;
+            const s = stack({
+                hooks: {
+                    mayMailCode: (email, { path }) => {
+                        asked.push(`${path} ${email}`);
+                        return Promise.resolve(wait);
+                    },
+                },
+            });
+            await s.post("/sign-up/email", {
+                name: "Meera",
+                email: "meera@example.com",
+                password: "a-long-password",
+            });
+            asked.length = 0;
+            const sentBefore = s.sent.length;
+            const right = await s.post("/sign-in/email", {
+                email: "Meera@example.com",
+                password: "a-long-password",
+            });
+            expect(right.status).toBe(403);
+            expect(right.body?.code).toBe("EMAIL_NOT_VERIFIED");
+            expect(asked).toEqual(["/sign-in/email meera@example.com"]);
+            expect(s.sent).toHaveLength(sentBefore + 1);
+            expect(s.sent.at(-1)).toMatchObject({
+                to: "meera@example.com",
+                type: "email-verification",
+            });
+            // The mailed code proves the address and signs in.
+            const verified = await s.post("/email-otp/verify-email", {
+                email: "meera@example.com",
+                otp: s.lastCode(),
+            });
+            expect(verified.status).toBe(200);
+
+            // Past the cap: the wait, and nothing mailed.
+            await s.post("/sign-up/email", {
+                name: "Asha",
+                email: "asha@example.com",
+                password: "a-long-password",
+            });
+            wait = { retryAfterSeconds: 30 };
+            const sentNow = s.sent.length;
+            const held = await s.post("/sign-in/email", {
+                email: "asha@example.com",
+                password: "a-long-password",
+            });
+            expect(held.status).toBe(429);
+            expect(held.headers.get("x-retry-after")).toBe("30");
+            expect(s.sent).toHaveLength(sentNow);
         });
 
         it("the screen's Resend wait lets one resend through", () => {

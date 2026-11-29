@@ -8,6 +8,7 @@ import { apiFetch, getJson, getList, orgBase } from "@/lib/api/http";
 import type { PlanRefusal } from "@/lib/billing/refusal";
 import type { GstPriceMode } from "@/lib/gst/price-mode";
 
+import type { CatalogueSort } from "./list-sort";
 import type { SoldOutPlace } from "./tracking";
 
 /**
@@ -72,6 +73,8 @@ export interface ProductImage {
     /** A video's poster, from the library. */
     posterMediaId: string | null;
     posterUrl: string | null;
+    /** Its stored copies' widths (DEC-246); empty for older photos. */
+    widths?: number[];
 }
 
 /**
@@ -79,6 +82,8 @@ export interface ProductImage {
  * SKU it is known by, and its stock against its own low-stock threshold.
  */
 export interface ProductListItem extends Product {
+    /** The cover's smallest stored copy, for a row's thumbnail (DEC-246). */
+    thumb?: string | null;
     /**
      * The price's GST rate in percent and its own way of carrying GST, as
      * the row is read; the counter's preview prices by them. Absent from
@@ -365,7 +370,8 @@ export type CatalogueView = "all" | "collections" | "inventory" | "needs";
 /** What the Products list asks the catalogue for: one page of it. */
 export interface CatalogueFilter {
     storefront?: string;
-    status?: ProductStatus;
+    /** One status, or "CURRENT": live and draft (DEC-268). */
+    status?: ProductStatus | "CURRENT";
     q?: string;
     view?: CatalogueView;
     category?: string;
@@ -377,6 +383,8 @@ export interface CatalogueFilter {
     page?: number;
     /** Rows a page for a numbered page: 10, 25, 50 or 100. */
     size?: number;
+    /** The list's order; newest first without (`CATALOGUE_SORTS`). */
+    sort?: CatalogueSort;
 }
 
 /** A product someone should restock, and why (#519). */
@@ -411,6 +419,12 @@ export interface CataloguePage {
         byStorefront: { id: string; name: string; count: number }[];
     };
     needs: CatalogueNeed[];
+    /**
+     * Units and money each product on the page sold in the last 30 days
+     * (finding 17); only for a role that reads orders' money, a product
+     * with none absent.
+     */
+    sold?: Record<string, { units: number; amount: string }>;
 }
 
 /** One page of the catalogue; null with no business active. */

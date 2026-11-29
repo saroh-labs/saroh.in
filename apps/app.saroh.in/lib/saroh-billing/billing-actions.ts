@@ -1,5 +1,7 @@
 "use server";
 
+import { forgetGateAfter } from "@/lib/access/gate-memo";
+import { writeAsOrg } from "@/lib/api/assert-active-org";
 import type { ApiFailure, ApiResult } from "@/lib/api/failure";
 import { toFailure } from "@/lib/api/failure";
 import { apiFetch, orgBase } from "@/lib/api/http";
@@ -219,7 +221,9 @@ function securePage(url: unknown): string | null {
  */
 export async function changePlanAction(
     input: unknown,
+    orgId?: string,
 ): Promise<{ ok: true; data: ChangeResult } | ChangeFailure> {
+    if (orgId) return writeAsOrg(orgId, () => changePlanAction(input));
     const c = clean(input);
     if (!c) return { ok: false, error: CHANGE_FAILED };
     if (c.coupon && !COUPON.test(c.coupon)) {
@@ -236,15 +240,18 @@ export async function changePlanAction(
             field: "gstin",
         };
     }
-    const res = await send<{
-        kind: string;
-        effectiveAt?: string;
-        authorisationUrl?: string | null;
-        handoff?: unknown;
-    }>("/billing/change-plan", CHANGE_FAILED, {
-        method: "POST",
-        body: JSON.stringify(c),
-    });
+    // The plan decides modules and limits: the gate reads them again.
+    const res = await forgetGateAfter(
+        await send<{
+            kind: string;
+            effectiveAt?: string;
+            authorisationUrl?: string | null;
+            handoff?: unknown;
+        }>("/billing/change-plan", CHANGE_FAILED, {
+            method: "POST",
+            body: JSON.stringify(c),
+        }),
+    );
     if (!res.ok) return res;
     const d = res.data;
     if (d.kind === "TO_FREE" && typeof d.effectiveAt === "string") {
@@ -288,10 +295,12 @@ const CONFIRM_STATES = new Set([
 export async function confirmCheckoutAction(): Promise<
     ApiResult<ConfirmResult>
 > {
-    const res = await send<ConfirmResult>(
-        "/billing/checkout/confirm",
-        "We couldn't check your payment just now. If you've paid, you don't need to pay again.",
-        { method: "POST" },
+    const res = await forgetGateAfter(
+        await send<ConfirmResult>(
+            "/billing/checkout/confirm",
+            "We couldn't check your payment just now. If you've paid, you don't need to pay again.",
+            { method: "POST" },
+        ),
     );
     if (!res.ok) return res;
     const d = res.data;
@@ -351,7 +360,7 @@ export async function checkCouponAction(
             return {
                 ok: true,
                 data: {
-                    code: res.data.coupon.code,
+                    code: res.data.coupon.code ?? c,
                     planName: res.data.plan.name,
                     discountPaise: res.data.coupon.discountPaise,
                     charges: res.data.coupon.charges,
@@ -375,7 +384,11 @@ export async function checkCouponAction(
 export async function setAddonAction(
     addonId: unknown,
     quantity: unknown,
+    orgId?: string,
 ): Promise<ApiResult<AddonsView>> {
+    if (orgId) {
+        return writeAsOrg(orgId, () => setAddonAction(addonId, quantity));
+    }
     if (typeof addonId !== "string" || !ADDON_ID.test(addonId)) {
         return { ok: false, error: ADDON_FAILED };
     }
@@ -386,10 +399,12 @@ export async function setAddonAction(
     ) {
         return { ok: false, error: ADDON_FAILED };
     }
-    return send<AddonsView>(
-        `/billing/addons/${encodeURIComponent(addonId)}`,
-        ADDON_FAILED,
-        { method: "PUT", body: JSON.stringify({ quantity }) },
+    return forgetGateAfter(
+        await send<AddonsView>(
+            `/billing/addons/${encodeURIComponent(addonId)}`,
+            ADDON_FAILED,
+            { method: "PUT", body: JSON.stringify({ quantity }) },
+        ),
     );
 }
 
@@ -474,7 +489,13 @@ function chosen<T extends BillingProfileChosen>(
  */
 export async function chooseBillingProfileAction(
     billingProfileId: unknown,
+    orgId?: string,
 ): Promise<ApiResult<BillingProfileChosen>> {
+    if (orgId) {
+        return writeAsOrg(orgId, () =>
+            chooseBillingProfileAction(billingProfileId),
+        );
+    }
     if (
         typeof billingProfileId !== "string" ||
         !PROFILE_ID.test(billingProfileId)
@@ -497,11 +518,15 @@ export async function chooseBillingProfileAction(
 export async function createBillingProfileAction(
     input: unknown,
     use: unknown,
+    orgId?: string,
 ): Promise<
     ApiResult<
         BillingProfileChosen & { created: string; notMoved?: string | null }
     >
 > {
+    if (orgId) {
+        return writeAsOrg(orgId, () => createBillingProfileAction(input, use));
+    }
     const profile = cleanProfile(input);
     return chosen(
         await send<
@@ -527,7 +552,13 @@ export async function createBillingProfileAction(
 export async function updateBillingProfileAction(
     billingProfileId: unknown,
     input: unknown,
+    orgId?: string,
 ): Promise<ApiResult<{ profile: OwnBillingProfile; businesses: number }>> {
+    if (orgId) {
+        return writeAsOrg(orgId, () =>
+            updateBillingProfileAction(billingProfileId, input),
+        );
+    }
     if (
         typeof billingProfileId !== "string" ||
         !PROFILE_ID.test(billingProfileId)

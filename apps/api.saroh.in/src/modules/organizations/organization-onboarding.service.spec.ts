@@ -57,6 +57,14 @@ jest.mock("@saroh/database", () => {
     };
 });
 
+// One business on Free per person (DEC-227) has its db spec
+// (`billing/plan-limits-hardening.db.spec.ts`); here it lets every set-up by.
+jest.mock("./free-business", () => ({
+    ...jest.requireActual<typeof import("./free-business")>("./free-business"),
+    assertMayOwnAnotherFreeInTx: jest.fn().mockResolvedValue(undefined),
+    businessCreationLimiter: () => null,
+}));
+
 // The welcome email's transport: never a real one in a unit test.
 jest.mock("../../common/email", () => ({
     sendWelcomeEmail: jest.fn().mockResolvedValue("sent"),
@@ -81,6 +89,7 @@ import { prisma, startOnFreePlan as startOnFreePlanFn } from "@saroh/database";
 
 import { sendWelcomeEmail as sendWelcomeEmailFn } from "../../common/email";
 
+import type { PhoneRequirement } from "../account-phone/phone-required";
 import type { AuditService } from "../audit/audit.service";
 import { AuditAction, AuditOutcome } from "../audit/audit.service";
 import { recordManagerInTx as recordManagerInTxFn } from "./account-manager";
@@ -128,6 +137,38 @@ describe("OrganizationOnboardingService.onboard", () => {
         membershipCreate.mockResolvedValue({ id: "mem_1" });
         referringBusiness.mockResolvedValue(null);
         mockChosenBillingProfile.mockResolvedValue(null);
+    });
+
+    // 03-M5: the phone step could be skipped by opening the workspace.
+    describe("PHONE_REQUIRED_FOR_ACCOUNTS", () => {
+        const missing = jest.fn();
+        const held = new OrganizationOnboardingService(audit, undefined, {
+            missing,
+        } as unknown as PhoneRequirement);
+        const owner = { email: "asha@example.com", host: "app.saroh.in" };
+
+        it("sets up no business for a person who must add a phone first", async () => {
+            missing.mockResolvedValueOnce(true);
+            await expect(
+                held.onboard("user_1", { name: "Acme" }, owner),
+            ).rejects.toMatchObject({
+                status: 403,
+                response: { details: { code: "PHONE_REQUIRED" } },
+            });
+            expect(missing).toHaveBeenCalledWith({
+                id: "user_1",
+                email: "asha@example.com",
+            });
+            expect(orgCreate).not.toHaveBeenCalled();
+        });
+
+        it("goes on once they need nothing more", async () => {
+            missing.mockResolvedValueOnce(false);
+            await expect(
+                held.onboard("user_1", { name: "Acme" }, owner),
+            ).resolves.toBeDefined();
+            expect(orgCreate).toHaveBeenCalled();
+        });
     });
 
     describe("who Saroh bills for it (DEC-167, R6, R7)", () => {

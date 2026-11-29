@@ -21,7 +21,7 @@ export const CAPTURED: Record<
         src: "/shots/v2/s-home.webp",
         alt: "Home at Thistlewick Bakery (demo bakery): what needs doing today, most urgent first, beside today's pick-ups",
         width: 2316,
-        height: 1500,
+        height: 1670,
     },
     "s-orders": {
         src: "/shots/v2/s-orders.webp",
@@ -93,7 +93,7 @@ export const CAPTURED: Record<
         src: "/shots/v2/t-invoice.webp",
         alt: "An invoice made from an order at Thistlewick Bakery (demo bakery), in dollars, paid in full by card",
         width: 1424,
-        height: 888,
+        height: 966,
     },
     "r-money": {
         src: "/shots/v2/r-money.webp",
@@ -135,13 +135,13 @@ export const CAPTURED: Record<
         src: "/shots/v2/l-home.webp",
         alt: "Home at Larkspur & Vane (demo salon): today's appointments and overdue invoices, in pounds",
         width: 2316,
-        height: 1140,
+        height: 1390,
     },
     "l-book": {
         src: "/shots/v2/l-book.webp",
         alt: "The booking page of Larkspur & Vane (demo salon): services with prices in pounds",
         width: 2184,
-        height: 960,
+        height: 966,
     },
     "l-team": {
         src: "/shots/v2/l-team.webp",
@@ -183,7 +183,7 @@ export const CAPTURED: Record<
         src: "/shots/v2/g-home.webp",
         alt: "Home at Ironvale Fitness (demo gym): today's sessions and overdue invoices",
         width: 2316,
-        height: 602,
+        height: 806,
     },
     "g-bookings": {
         src: "/shots/v2/g-bookings.webp",
@@ -297,7 +297,7 @@ export const CAPTURED: Record<
         src: "/shots/v2/d-home.webp",
         alt: "Home at Wrenfield Dental (demo clinic): today's patients, overdue invoices and a patient's note from the booking page",
         width: 2316,
-        height: 980,
+        height: 1424,
     },
     "d-order": {
         src: "/shots/v2/d-order.webp",
@@ -315,7 +315,7 @@ export const CAPTURED: Record<
         src: "/shots/v2/d-book.webp",
         alt: "The booking page of Wrenfield Dental (demo clinic), with check-ups, a root canal over three visits and a video consultation",
         width: 2184,
-        height: 960,
+        height: 966,
     },
     "d-billing": {
         src: "/shots/v2/d-billing.webp",
@@ -380,20 +380,20 @@ export const CAPTURED: Record<
     "ask-answer": {
         src: "/shots/v2/ask-answer.webp",
         alt: "Ask AI at Thistlewick Bakery (demo bakery) answering which products sold best this month, with the best sellers as cards",
-        width: 1408,
+        width: 1388,
         height: 1878,
     },
     "ask-confirm": {
         src: "/shots/v2/ask-confirm.webp",
         alt: "Ask AI at Thistlewick Bakery (demo bakery): a change to the Sourdough loaf's description, as a card to check before it is saved",
-        width: 1408,
+        width: 1388,
         height: 1158,
     },
     "ask-history": {
         src: "/shots/v2/ask-history.webp",
         alt: "Ask AI's history at Thistlewick Bakery (demo bakery)",
-        width: 662,
-        height: 658,
+        width: 674,
+        height: 764,
     },
     "sh-sheet": {
         src: "/shots/v2/sh-sheet.webp",
@@ -405,7 +405,7 @@ export const CAPTURED: Record<
         src: "/shots/v2/sh-button.webp",
         alt: "The Sourdough loaf's page at Thistlewick Bakery (demo bakery), live on the shop, with the Share button beside QR",
         width: 1608,
-        height: 1144,
+        height: 3032,
     },
     "sh-cards": {
         src: "/shots/v2/sh-cards.webp",

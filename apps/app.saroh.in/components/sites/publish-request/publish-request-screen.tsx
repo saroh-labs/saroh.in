@@ -1,10 +1,10 @@
 "use client";
 
 import { Button } from "@saroh/ui/button";
+import { IntentLink } from "@saroh/ui/intent-link";
 import { cn } from "@saroh/ui/lib/utils";
 import { Notice } from "@saroh/ui/notice";
 import { Eye } from "lucide-react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import { usePhone } from "@/components/bookings/calendar/header/use-phone";
@@ -24,6 +24,7 @@ import {
     confirmLabel,
     routeLine,
 } from "@/lib/sites/publish-requests";
+import type { SiteSave } from "@/lib/sites/use-sites";
 import { usePublishRequest } from "./use-publish-request";
 
 /**
@@ -37,14 +38,16 @@ import { usePublishRequest } from "./use-publish-request";
 export function PublishRequestScreen({
     view,
     requestId,
+    save,
 }: {
     view: PublishRequestView;
     requestId: string;
+    save?: SiteSave;
 }) {
     const zone = useBusinessZone();
     const phone = usePhone();
     const router = useRouter();
-    const r = usePublishRequest(view, requestId);
+    const r = usePublishRequest(view, requestId, save);
     const siteHref = `/sites/${encodeURIComponent(view.siteId)}`;
 
     if (r.state === "published") {
@@ -88,7 +91,9 @@ export function PublishRequestScreen({
                     variant="outline"
                     className="justify-self-start"
                 >
-                    <Link href={`${siteHref}/review`}>See the review</Link>
+                    <IntentLink href={`${siteHref}/review`}>
+                        See the review
+                    </IntentLink>
                 </Button>
             </section>
         );
@@ -112,7 +117,7 @@ export function PublishRequestScreen({
                     variant="outline"
                     className="justify-self-start"
                 >
-                    <Link href={siteHref}>Back to the website</Link>
+                    <IntentLink href={siteHref}>Back to the website</IntentLink>
                 </Button>
             </section>
         );

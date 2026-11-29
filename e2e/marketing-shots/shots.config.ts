@@ -102,9 +102,9 @@ export type Business = keyof typeof BUSINESSES;
 /**
  * Who signs in. Most shots are taken as the demo owner. Help's "Create your
  * business" also needs Asha, the seed's founder, whose first business has
- * nothing turned on, and a newcomer: an account with no business at all,
- * which the seed has none of. Make it by hand on the throwaway database
- * before the capture (`content/help/README.md`). A `visitor` is signed out.
+ * nothing turned on, and Kiran, a newcomer in no business, so Set up Saroh
+ * reads as it does the first time (`seed/newcomer.ts`). A `visitor` is
+ * signed out.
  */
 export const ROLES = {
     owner: "demo@saroh.dev",
@@ -214,6 +214,8 @@ const LATE_RULE_NOTICE: Step = {
 
 /** The workspace at a desk, for a whole-screen help shot. */
 const HELP_DESK: Viewport = { width: 1024, height: 560 };
+/** A help page whose marked control sits below a 560px window. */
+const HELP_DESK_TALL: Viewport = { width: 1024, height: 900 };
 
 /** The form an "Add your first product" shot fills, never created. */
 const NEW_LOAF: Step[] = [
@@ -591,7 +593,7 @@ const HELP_SHOTS_B: Shot[] = [
         business: "rye",
         role: "owner",
         route: "/billing/subscriptions/seed_sc_rc_sub_sana",
-        viewport: { width: 1280, height: 1000 },
+        viewport: { width: 1280, height: 1100 },
         clip: { selector: 'section[aria-labelledby="charges-title"]', pad: 12 },
         mark: 'section[aria-labelledby="charges-title"] a[href^="/billing/invoices/"] >> nth=0',
         alt: "Sana Qureshi's monthly plan at Rye & Co. (demo bakery): a paid invoice for each month",
@@ -636,7 +638,7 @@ const HELP_SHOTS_B: Shot[] = [
             { click: '[role="dialog"] h2' },
         ],
         clip: { selector: '[role="dialog"]' },
-        mark: '[role="dialog"] button:text-is("Add domain")',
+        mark: '[role="dialog"] button:has-text("Add domain")',
         alt: "Your own domain at Northwind Supply (demo store): a second domain typed in, ready for Add domain",
         caption: "Your own domain at Northwind Supply, a domain typed in",
     },
@@ -697,9 +699,14 @@ const HELP_SHOTS_B: Shot[] = [
             { click: `${SHARE} button:text-is("Add")` },
             { waitFor: '[role="dialog"] #settings-image-field' },
         ],
-        clip: { selector: '[role="dialog"]' },
+        // The sheet runs the screen's height: stop at the address field.
+        clip: {
+            selector: '[role="dialog"]',
+            until: '[role="dialog"] #settings-image-field',
+            pad: 16,
+        },
         mark: '[role="dialog"] button:has-text("Choose a photo")',
-        alt: "Adding a social share image at Northwind Supply (demo store): Choose a photo, or paste an image address, then Save",
+        alt: "Adding a social share image at Northwind Supply (demo store): Choose a photo, or paste an image address",
         caption: "Adding a share image at Northwind Supply",
     },
     {
@@ -719,7 +726,13 @@ const HELP_SHOTS_B: Shot[] = [
             },
             { click: '[role="dialog"] h2' },
         ],
-        clip: { selector: '[role="dialog"]' },
+        // The sheet runs the screen's height: stop after the preview.
+        clip: {
+            selector: '[role="dialog"]',
+            // The fold is a <summary>, not a link or button.
+            until: '[role="dialog"] [data-more-apps] > summary',
+            pad: 16,
+        },
         mark: '[role="dialog"] #settings-description-field',
         alt: "Search at Northwind Supply (demo store): a description being written, and the preview of how it reads",
         caption: "Writing Northwind Supply's description under Search",
@@ -753,7 +766,8 @@ const HELP_SHOTS_B: Shot[] = [
         business: "northwind",
         role: "owner",
         route: `${NW_SETTINGS}?section=tracking`,
-        viewport: ST_DESK,
+        // The dialog is a full-height sheet; a short window keeps Save near its field.
+        viewport: { width: 1280, height: 640 },
         steps: [
             OPEN_CODES,
             { click: '[data-verification="google"] button:text-is("Add")' },
@@ -764,7 +778,7 @@ const HELP_SHOTS_B: Shot[] = [
             },
         ],
         clip: { selector: '[role="dialog"]' },
-        mark: '[role="dialog"] button:text-is("Save")',
+        mark: '[role="dialog"] button:has-text("Save")',
         alt: "The Google Search Console field at Northwind Supply (demo store), with Google's HTML tag pasted and the code found in it",
         caption: "Google's tag pasted in at Northwind Supply",
     },
@@ -856,15 +870,13 @@ const CREATE_BUSINESS_SHOTS: Shot[] = [
         route: "accounts:/signup",
         viewport: { width: 1024, height: 820 },
         steps: [
-            { fill: 'input[placeholder="Your name"]', value: "Kiran Desai" },
             { fill: 'input[type="email"]', value: "kiran@tulsiflorist.in" },
-            { fill: 'input[type="password"]', value: "a-long-password" },
             { click: "h1" },
         ],
         clip: { selector: "form", pad: 12 },
-        mark: 'button:has-text("Send the code")',
-        alt: "Make your account on Saroh: your name, email and password, and the Send the code button",
-        caption: "Make your account: name, email, password, then Send the code",
+        mark: 'button:has-text("Email me a code")',
+        alt: "Make your account on Saroh: your email, and the Email me a code button",
+        caption: "Make your account: your email, then Email me a code",
     },
     {
         key: "help-create-business-2",
@@ -922,7 +934,7 @@ const CREATE_BUSINESS_SHOTS: Shot[] = [
             { click: 'button:has-text("Sell things")' },
             { waitFor: '[role="dialog"]' },
         ],
-        mark: '[role="dialog"] button:text-is("Turn on")',
+        mark: '[role="dialog"] button:has-text("Turn on")',
         alt: "Home at Asha's Bakery (demo bakery), new and with nothing on yet: What will you do first?, with Turn on Sell open",
         caption:
             "What will you do first? at Asha's Bakery, with Turn on Sell open",
@@ -955,7 +967,7 @@ const GSTIN_SHOTS: Shot[] = [
         business: "northwind",
         role: "owner",
         route: NW_TAX,
-        viewport: HELP_DESK,
+        viewport: HELP_DESK_TALL,
         mark: GST_CHANGE,
         alt: "Settings, Business, Tax and invoices at Northwind Supply (demo shop): not GST-registered yet, with the Change button on the GST row",
         caption: "Tax and invoices at Northwind Supply, not GST-registered yet",
@@ -982,7 +994,7 @@ const GSTIN_SHOTS: Shot[] = [
         business: "northwind",
         role: "owner",
         route: "/settings/organization?section=address",
-        viewport: HELP_DESK,
+        viewport: HELP_DESK_TALL,
         mark: '[role="tab"]:text-is("Registered address")',
         alt: "The Registered address tab at Northwind Supply (demo shop): the address, city, PIN and state printed under the legal name",
         caption:
@@ -1190,7 +1202,7 @@ const SIZES_SHOTS: Shot[] = [
         business: "rye",
         role: "owner",
         route: RYE_OPTIONS,
-        viewport: { width: 1024, height: 900 },
+        viewport: { width: 1024, height: 980 },
         steps: [
             { waitFor: 'button[aria-label="Edit Size"]' },
             { click: 'button[aria-label="Edit Size"]' },
@@ -1323,7 +1335,7 @@ const STOCK_SHOTS: Shot[] = [
         business: "rye",
         role: "owner",
         route: RYE_STOCK,
-        viewport: { width: 1024, height: 700 },
+        viewport: { width: 1024, height: 780 },
         steps: [
             { click: 'button:has-text("Move stock")' },
             { click: "#mv-what" },
@@ -1353,17 +1365,17 @@ const PAYMENT_SHOTS: Shot[] = [
         key: "help-connect-razorpay-1",
         business: "northwind",
         role: "owner",
-        route: "/settings/providers",
+        route: "/settings/integrations",
         viewport: HELP_DESK,
         mark: 'button[aria-label="Connect Razorpay"]',
-        alt: "Settings, Providers at Northwind Supply (demo shop): Razorpay disconnected, with its Connect button",
-        caption: "Providers at Northwind Supply, Razorpay with Connect",
+        alt: "Settings, Integrations at Northwind Supply (demo shop): Razorpay disconnected, with its Connect button",
+        caption: "Integrations at Northwind Supply, Razorpay with Connect",
     },
     {
         key: "help-connect-razorpay-2",
         business: "northwind",
         role: "owner",
-        route: "/settings/providers",
+        route: "/settings/integrations",
         viewport: { width: 1280, height: 1600 },
         steps: RAZORPAY_KEYS,
         clip: { selector: paySection("Your API keys"), pad: 12 },
@@ -1375,7 +1387,7 @@ const PAYMENT_SHOTS: Shot[] = [
         key: "help-connect-razorpay-3",
         business: "northwind",
         role: "owner",
-        route: "/settings/providers",
+        route: "/settings/integrations",
         viewport: { width: 1280, height: 1600 },
         steps: RAZORPAY_KEYS,
         clip: {
@@ -1390,8 +1402,9 @@ const PAYMENT_SHOTS: Shot[] = [
         key: "help-connect-razorpay-4",
         business: "northwind",
         role: "owner",
-        route: "/settings/providers",
-        viewport: { width: 1280, height: 1600 },
+        route: "/settings/integrations",
+        // The sheet fills the window; a shorter one keeps the Connect button near the secret.
+        viewport: { width: 1280, height: 1000 },
         steps: [
             ...RAZORPAY_KEYS,
             { click: 'button[aria-label="Generate a webhook signing secret"]' },
@@ -1409,17 +1422,17 @@ const PAYMENT_SHOTS: Shot[] = [
         key: "help-connect-cashfree-1",
         business: "rye",
         role: "owner",
-        route: "/settings/providers",
-        viewport: HELP_DESK,
+        route: "/settings/integrations",
+        viewport: HELP_DESK_TALL,
         mark: 'button[aria-label="Connect Cashfree"]',
-        alt: "Settings, Providers at Rye & Co. (demo bakery): Cashfree under Available, with its Connect button",
-        caption: "Providers at Rye & Co., Cashfree with Connect",
+        alt: "Settings, Integrations at Rye & Co. (demo bakery): Cashfree under Available, with its Connect button",
+        caption: "Integrations at Rye & Co., Cashfree with Connect",
     },
     {
         key: "help-connect-cashfree-2",
         business: "rye",
         role: "owner",
-        route: "/settings/providers",
+        route: "/settings/integrations",
         viewport: { width: 1280, height: 1600 },
         steps: CASHFREE_KEYS,
         clip: { selector: paySection("Your API keys"), pad: 12 },
@@ -1432,7 +1445,7 @@ const PAYMENT_SHOTS: Shot[] = [
         key: "help-connect-cashfree-3",
         business: "rye",
         role: "owner",
-        route: "/settings/providers",
+        route: "/settings/integrations",
         viewport: { width: 1280, height: 1600 },
         steps: CASHFREE_KEYS,
         clip: {
@@ -1447,7 +1460,7 @@ const PAYMENT_SHOTS: Shot[] = [
         key: "help-connect-cashfree-4",
         business: "rye",
         role: "owner",
-        route: "/settings/providers",
+        route: "/settings/integrations",
         viewport: { width: 1280, height: 1600 },
         steps: CASHFREE_KEYS,
         clip: {
@@ -1464,10 +1477,10 @@ const PAYMENT_SHOTS: Shot[] = [
         key: "help-connect-cashfree-5",
         business: "northwind",
         role: "owner",
-        route: "/settings/providers",
+        route: "/settings/integrations",
         viewport: HELP_DESK,
         mark: 'main :text("No payment updates received yet")',
-        alt: "Settings, Providers at Northwind Supply (demo shop): Cashfree connected, with no payment updates received yet",
+        alt: "Settings, Integrations at Northwind Supply (demo shop): Cashfree connected, with no payment updates received yet",
         caption:
             "Cashfree connected at Northwind Supply, waiting for its first payment update",
     },
@@ -1517,8 +1530,8 @@ const SHARE_SHOTS: Shot[] = [
         // Taken at 900 wide, so the page lays out in about the width a
         // step's half draws it at, and cropped from the breadcrumb through
         // the photos: Share and "On the online shop" read at near full size
-        // (owner, 14 Nov 2026).
-        viewport: { width: 900, height: 1300 },
+        // (owner, 14 Nov 2026). Tall enough for the clip's end (1586px, 29 Nov).
+        viewport: { width: 900, height: 1700 },
         clip: {
             selector: 'main nav[aria-label="Breadcrumb"]',
             until: 'main [role="tabpanel"] div.bg-card:has-text("Photos and videos")',
@@ -1818,8 +1831,8 @@ const AI_APPS_SHOTS: Shot[] = [
     },
 ];
 
-/** Home's "Use Saroh from Claude" notice: a moment, not what a step shows. */
-const HIDE_AI_MOMENT: Step = { hide: '[data-moment="new-ai-apps"]' };
+/** Home's "New" notices (AI apps, the menu): a moment, not what a step shows. */
+const HIDE_AI_MOMENT: Step = { hide: '[data-moment^="new-"]' };
 /** Home's desk layout; the phone one is in the page too, hidden. */
 const HOME_DESK = '[data-home-layout="desk"]';
 

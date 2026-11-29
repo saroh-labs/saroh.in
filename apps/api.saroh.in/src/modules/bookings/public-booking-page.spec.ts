@@ -20,12 +20,17 @@ jest.mock("@saroh/database", () => {
             count: jest.fn().mockResolvedValue(0),
         },
         contact: {
+            // No GSTIN saved on the contact (R16).
+            findFirst: jest.fn().mockResolvedValue(null),
             findUnique: jest.fn().mockResolvedValue(null),
             upsert: jest.fn(),
             update: jest.fn(),
         },
         bookingEvent: { create: jest.fn().mockResolvedValue({ id: "ev_1" }) },
         job: { create: jest.fn() },
+        // Google Calendar (#1047): nobody here is connected.
+        googleCalendarEvent: { count: jest.fn().mockResolvedValue(0) },
+        googleCalendarConnection: { count: jest.fn().mockResolvedValue(0) },
         invoice: {
             create: jest.fn().mockResolvedValue({ id: "inv_1" }),
             findUnique: jest.fn(),
@@ -48,6 +53,7 @@ jest.mock("@saroh/database", () => {
         staffHours: { findMany: jest.fn().mockResolvedValue([]) },
         staffExtraHours: { findMany: jest.fn().mockResolvedValue([]) },
         staffTimeOff: { findMany: jest.fn().mockResolvedValue([]) },
+        googleCalendarBusy: { findMany: jest.fn().mockResolvedValue([]) },
         businessClosure: { findMany: jest.fn().mockResolvedValue([]) },
         // No hours saved: opening hours cut nothing (DEC-087, DEC-096).
         store: {

@@ -36,7 +36,7 @@ unsaved changes. What takes effect as it is pressed is not part of any
 Save: "Who can book it" (DEC-170, Q5) is two ticks that save at once with
 Undo (`use-taking-bookings.ts` `setBookers`), and More's Pause unticks
 both. The rules, the live line, the rows and what Save sends are pure, in
-`lib/services/service-editor.ts` and `lib/services/service-form.ts`. A
+`lib/services/editor.ts` and `lib/services/form.ts`. A
 length people mostly pick from a few values is chips with Other
 (`length-field.tsx`), over the same string the number field held.
 
@@ -44,7 +44,7 @@ length people mostly pick from a few values is chips with Other
 fails** (10 Oct). The Service Editor's Save sends the service, then who
 takes it, then its own weekly hours (`PUT …/rules`, which replaces the
 set). The hours are rows of the same draft
-(`lib/services/service-hours-draft.ts`, `hours-field.tsx`, the 12-hour
+(`lib/services/hours-draft.ts`, `hours-field.tsx`, the 12-hour
 picker of Hours and time off): there is no "Save availability". They sit
 under "When it can be booked" (a More details row on a new service, the
 Time and place panel on a saved one), which says whose hours a one-to-one
@@ -180,6 +180,8 @@ The sheet and the dialog share one set of rules
   (`saveOff` is for a button waiting on something in the overlay, such as
   an upload or a check that is running.)
 - **Ways out.** A press outside closes it only while nothing has changed.
+  A confirm or leave question has nothing typed, so it always closes that
+  way and has a close button (DEC-281); never build one on `AlertDialog`.
   Cancel, Escape and the close button are decisions: they drop the draft
   unasked. There is no "You have changes that are not saved" prompt.
 - **Keyboard.** It starts in the first field and goes back to what opened

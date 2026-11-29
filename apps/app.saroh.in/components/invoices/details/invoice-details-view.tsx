@@ -1,7 +1,7 @@
 "use client";
 
+import { IntentLink } from "@saroh/ui/intent-link";
 import { PageHeader } from "@saroh/ui/page-header";
-import Link from "next/link";
 import type { ReactNode } from "react";
 import { useId } from "react";
 
@@ -25,7 +25,8 @@ import {
 } from "@/lib/invoices/status";
 import { NEXT_REMINDER_AFTER, REMINDED_TODAY } from "@/lib/invoices/words";
 import { invoiceZone } from "@/lib/invoices/zone";
-import { ConnectedPanel } from "./connected-panel";
+import { CallThem } from "./call-them";
+import { ConnectedPanel, SidePanel } from "./connected-panel";
 import { InvoicePaper } from "./invoice-paper";
 import { OfflinePayHint } from "./offline-pay-hint";
 import { PaymentsToRefund } from "./pay-link";
@@ -138,7 +139,7 @@ export function InvoiceDetailsView({
             />
         ) : null;
 
-    const pill = headerPill(i);
+    const pill = headerPill(i, new Date(), zone);
     const badge = (
         <StatusBadge tone={pill.variant} size="default">
             {pill.label}
@@ -170,8 +171,19 @@ export function InvoiceDetailsView({
                 "Your role can read this invoice but not change it."}
         </ReadOnlyNote>
     ) : null;
+    // Who to ring while it is owed, beside where it says to (finding 11).
+    const phone = owed ? i.contact?.phone : null;
     const side = (
         <>
+            {phone ? (
+                <SidePanel label="Billed to">
+                    <CallThem
+                        name={who}
+                        email={billedTo(i).email}
+                        phone={phone}
+                    />
+                </SidePanel>
+            ) : null}
             <DetailsHistory
                 invoice={i}
                 canWrite={can.write}
@@ -236,10 +248,13 @@ export function InvoiceDetailsView({
                 className="mb-4 print:hidden"
                 breadcrumb={[
                     // Invoices sit under Payments only while it is on (DEC-070).
-                    ...(details.paymentsOn ? ["Payments"] : []),
-                    <Link data-ph-unmask="" key="list" href="/billing/invoices">
+                    <IntentLink
+                        data-ph-unmask=""
+                        key="list"
+                        href="/billing/invoices"
+                    >
                         Invoices
-                    </Link>,
+                    </IntentLink>,
                     i.number ?? "Draft",
                 ]}
                 // A number is a measured value: the mono face, at the

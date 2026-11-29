@@ -1,6 +1,10 @@
-import { BadRequestException, NotFoundException } from "@nestjs/common";
-import type { Prisma } from "@saroh/database";
-import { prisma } from "@saroh/database";
+import {
+    BadRequestException,
+    HttpException,
+    HttpStatus,
+    NotFoundException,
+} from "@nestjs/common";
+import { Prisma, prisma } from "@saroh/database";
 import { Type } from "class-transformer";
 import {
     IsIn,
@@ -12,17 +16,28 @@ import {
     Min,
 } from "class-validator";
 
+import type { OrganizationContext } from "../../common/types/organization-context";
 import { pausedByCut } from "../billing/over-limit";
 import { overLimit } from "../billing/over-limit.service";
 import { categoryTree } from "../collections/collections.service";
+import { realOrderSql } from "../orders/open-orders";
+import { orderLocationSql } from "../orders/order-location";
+import { SharedRateLimiter } from "../rate-limits/shared-window";
 import { businessTracksStock, COUNTING_ROWS } from "../stock/tracking";
 import type { CatalogueNeed } from "./catalogue-needs";
 import { needsFrom } from "./catalogue-needs";
-import type { ProductStatus } from "./dto";
 import { PRODUCT_STATUSES } from "./dto";
 import type { ProductsService } from "./products.service";
 import { listedAt, openStores } from "./products.service";
 import type { CatalogueItemDto } from "./serialize";
+
+/** Stock-sorted catalogue pages a minute, per business (04-F9). */
+export const STOCK_SORTS_PER_MINUTE = 30;
+const stockSorts = new SharedRateLimiter(
+    "catalogue-stock-sorts",
+    STOCK_SORTS_PER_MINUTE,
+    60_000,
+);
 
 /**
  * The Products list, a page at a time (#519). The catalogue read
@@ -48,15 +63,40 @@ export type CatalogueView = (typeof CATALOGUE_VIEWS)[number];
 const DEFAULT_PAGE = 50;
 
 /** The sizes a list with numbered pages offers; any other is refused. */
+/**
+ * How the list is sorted (owner, 15 Nov): newest first (the default), by
+ * name, by price, or by stock to sell, lowest first or highest first.
+ */
+export const CATALOGUE_SORTS = [
+    "newest",
+    "name",
+    "-name",
+    "price",
+    "-price",
+    "stock",
+    "-stock",
+] as const;
+export type CatalogueSort = (typeof CATALOGUE_SORTS)[number];
+
 export const CATALOGUE_PAGE_SIZES = [10, 25, 50, 100] as const;
 
 /** `?category=none`: the products with no category (Uncategorized). */
 export const UNCATEGORIZED = "none";
 
+/**
+ * The list's statuses: one, or "CURRENT" — live and draft, what is sold or
+ * about to be (DEC-268, the Products list's first view).
+ */
+export const CATALOGUE_STATUSES = [...PRODUCT_STATUSES, "CURRENT"] as const;
+export type CatalogueStatus = (typeof CATALOGUE_STATUSES)[number];
+
+/** How far back "Sold, 30 days" looks (finding 17). */
+export const SOLD_DAYS = 30;
+
 export class CatalogueQueryDto {
     @IsOptional()
-    @IsIn(PRODUCT_STATUSES, { message: "Unknown status" })
-    status?: ProductStatus;
+    @IsIn(CATALOGUE_STATUSES, { message: "Unknown status" })
+    status?: CatalogueStatus;
 
     /** Only what this storefront sells (a filter by listing). */
     @IsOptional()
@@ -113,6 +153,11 @@ export class CatalogueQueryDto {
     @Max(100_000)
     page?: number;
 
+    /** How the rows are sorted; newest first without. */
+    @IsOptional()
+    @IsIn(CATALOGUE_SORTS, { message: "Unknown sort" })
+    sort?: CatalogueSort;
+
     /** Rows per page, for a list with numbered pages: 10, 25, 50 or 100. */
     @IsOptional()
     @Type(() => Number)
@@ -143,6 +188,12 @@ export interface CataloguePageDto {
      * first — judged shelf by shelf, as the Stock screen judges them.
      */
     needs: CatalogueNeed[];
+    /**
+     * What each product on the page sold in the last {@link SOLD_DAYS}
+     * days (finding 17): units, and what they came to. Only for a caller
+     * who reads orders' money; a product with no sales is absent.
+     */
+    sold?: Record<string, { units: number; amount: string }>;
 }
 
 const ARCHIVED = "ARCHIVED";
@@ -191,12 +242,97 @@ export function searchWhere(q: string): Prisma.ProductWhereInput {
     };
 }
 
+/**
+ * The Prisma order for a sort that the database can read off the row;
+ * null for newest (the default) and for stock, which is a sum
+ * (`stockOrderedIds`). The id last, so equal names never swap pages.
+ */
+export function catalogueOrder(
+    sort: CatalogueSort | undefined,
+): Prisma.ProductOrderByWithRelationInput[] | null {
+    switch (sort) {
+        case "name":
+        case "-name":
+            return [{ name: sort === "name" ? "asc" : "desc" }, { id: "asc" }];
+        case "price":
+        case "-price":
+            return [
+                { price: sort === "price" ? "asc" : "desc" },
+                { name: "asc" },
+                { id: "asc" },
+            ];
+        default:
+            return null;
+    }
+}
+
+/**
+ * Every product matching `where`, by stock to sell (on hand less what is
+ * promised, at the open stores), lowest first for "stock". A product that
+ * doesn't count stock has no figure and goes last either way, then by name.
+ */
+async function stockOrderedIds(
+    where: Prisma.ProductWhereInput,
+    stores: readonly string[],
+    sort: "stock" | "-stock",
+): Promise<string[]> {
+    const rows = await prisma.product.findMany({
+        where,
+        select: {
+            id: true,
+            name: true,
+            stockTracked: true,
+            stockLevels: {
+                where: { storeId: { in: [...stores] }, ...COUNTING_ROWS },
+                select: { onHand: true, promised: true },
+            },
+        },
+    });
+    const sign = sort === "stock" ? 1 : -1;
+    const toSell = (r: (typeof rows)[number]) =>
+        r.stockTracked && r.stockLevels.length > 0
+            ? r.stockLevels.reduce((n, l) => n + l.onHand - l.promised, 0)
+            : null;
+    return rows
+        .map((r) => ({ id: r.id, name: r.name, n: toSell(r) }))
+        .sort(
+            (a, b) =>
+                (a.n === null ? 1 : 0) - (b.n === null ? 1 : 0) ||
+                (a.n !== null && b.n !== null ? sign * (a.n - b.n) : 0) ||
+                a.name.localeCompare(b.name) ||
+                a.id.localeCompare(b.id),
+        )
+        .map((r) => r.id);
+}
+
 export async function cataloguePage(
     products: ProductsService,
     organizationId: string,
     query: CatalogueQueryDto,
+    /** `order:read`: the page's sales in the last 30 days. */
+    caller: {
+        sold: boolean;
+        /** Who asks: a location's team counts only its storefronts' orders (DEC-074). */
+        who?: Pick<OrganizationContext, "roleKey" | "userId">;
+    } = { sold: false },
+    now: Date = new Date(),
 ): Promise<CataloguePageDto> {
-    const { status, storefront } = query;
+    const { storefront } = query;
+    // Live and draft is a status of the list's, not a product's (DEC-268).
+    const current = query.status === "CURRENT";
+    const status = query.status === "CURRENT" ? undefined : query.status;
+    const byStatus: Prisma.ProductWhereInput = current
+        ? { status: { not: ARCHIVED } }
+        : status
+          ? { status }
+          : {};
+    const sorted = query.sort && query.sort !== "newest";
+    if (query.cursor && sorted) {
+        throw new BadRequestException({
+            message: "A sorted list pages by number, not by a cursor.",
+            details: { field: "sort" },
+        });
+    }
     if (query.cursor && query.page) {
         throw new BadRequestException({
             message: "Page by a cursor or a page number, not both.",
@@ -207,7 +343,7 @@ export async function cataloguePage(
     const base: Prisma.ProductWhereInput = {
         organizationId,
         ...(storefront ? listedAt(storefront) : {}),
-        ...(status ? { status } : {}),
+        ...byStatus,
     };
     const [tree, collections, tracks] = await Promise.all([
         categoryTree(organizationId),
@@ -244,7 +380,7 @@ export async function cataloguePage(
         base,
     );
 
-    const narrow: Prisma.ProductWhereInput[] = [];
+    const narrow: Prisma.ProductWhereInput[] = current ? [byStatus] : [];
     const q = query.q?.trim();
     if (q) narrow.push(searchWhere(q));
     if (query.view === "collections") narrow.push(inCollections);
@@ -298,37 +434,74 @@ export async function cataloguePage(
 
     const take = query.size ?? query.limit ?? DEFAULT_PAGE;
     const skip = query.page ? (query.page - 1) * take : 0;
-    const [page, total, all, inColl, inv, everywhere, listed] =
+    const order = catalogueOrder(query.sort);
+    // By stock reads every matching product's levels: limited per business
+    // on its own, under the per-person ceiling (04-F9).
+    if (query.sort === "stock" || query.sort === "-stock") {
+        if (!(await stockSorts.take(organizationId))) {
+            throw new HttpException(
+                "Too many stock sorts. Wait a moment, then try again.",
+                HttpStatus.TOO_MANY_REQUESTS,
+            );
+        }
+    }
+    // By stock: the order is a sum, worked out over every match, then the
+    // page is cut from it (`take + 1` to know if there is more).
+    const byStock =
+        query.sort === "stock" || query.sort === "-stock"
+            ? (
+                  await stockOrderedIds(
+                      { AND: [base, where] },
+                      stores.map((s) => s.id),
+                      query.sort,
+                  )
+              ).slice(skip, skip + take + 1)
+            : null;
+    const [found, total, all, inColl, inv, everywhere, listed] =
         await Promise.all([
             products.catalogue(
                 organizationId,
                 { status, storefront },
-                {
-                    where: after ? { AND: [where, after] } : where,
-                    take: take + 1,
-                    ...(skip > 0 ? { skip } : {}),
-                },
+                byStock
+                    ? { where: { id: { in: byStock } } }
+                    : {
+                          where: after ? { AND: [where, after] } : where,
+                          take: take + 1,
+                          ...(skip > 0 ? { skip } : {}),
+                          ...(order ? { orderBy: order } : {}),
+                      },
             ),
             prisma.product.count({ where: { AND: [base, where] } }),
             prisma.product.count({ where: base }),
             prisma.product.count({ where: { AND: [base, inCollections] } }),
             prisma.product.count({ where: { AND: [base, tracked] } }),
             prisma.product.count({
-                where: { organizationId, ...(status ? { status } : {}) },
+                where: { organizationId, ...byStatus },
             }),
             prisma.productListing.groupBy({
                 by: ["storeId"],
                 where: {
                     organizationId,
                     storeId: { in: stores.map((s) => s.id) },
-                    ...(status ? { product: { status } } : {}),
+                    ...(current || status ? { product: byStatus } : {}),
                 },
                 _count: { _all: true },
             }),
         ]);
+    const page = byStock
+        ? byStock.flatMap((id) => found.filter((p) => p.id === id))
+        : found;
     const perStore = new Map(listed.map((l) => [l.storeId, l._count._all]));
     const more = page.length > take;
     const items = more ? page.slice(0, take) : page;
+    const sold = caller.sold
+        ? await soldLately(
+              organizationId,
+              items.map((i) => i.id),
+              now,
+              caller.who,
+          )
+        : undefined;
     return {
         items,
         nextCursor: more ? (items[items.length - 1]?.id ?? null) : null,
@@ -344,7 +517,39 @@ export async function cataloguePage(
             })),
         },
         needs,
+        ...(sold ? { sold } : {}),
     };
+}
+
+/**
+ * Units and money each of `productIds` sold in the last {@link SOLD_DAYS}
+ * days (finding 17): ONE grouped read over the business's order lines, for
+ * the page's products only. Cancelled orders and abandoned checkouts don't
+ * count; a line's amount is its price times its quantity.
+ */
+export async function soldLately(
+    organizationId: string,
+    productIds: string[],
+    now: Date,
+    who?: Pick<OrganizationContext, "roleKey" | "userId">,
+): Promise<Record<string, { units: number; amount: string }>> {
+    if (productIds.length === 0) return {};
+    const since = new Date(now.getTime() - SOLD_DAYS * 24 * 60 * 60 * 1000);
+    const rows = await prisma.$queryRaw<
+        { productId: string; units: number; amount: string }[]
+    >(Prisma.sql`SELECT oi."productId", SUM(oi.quantity)::int AS units,
+            SUM(oi.price * oi.quantity)::numeric(14, 2)::text AS amount
+        FROM "OrderItem" oi
+        JOIN "Order" o ON o.id = oi."orderId"
+        WHERE o."organizationId" = ${organizationId}
+            AND oi."productId" = ANY(${productIds})
+            AND o."createdAt" >= ${since.toISOString().replace("Z", "")}::timestamp
+            AND o.status::text <> 'CANCELLED'
+            AND ${realOrderSql()}${orderLocationSql(who, "o")}
+        GROUP BY oi."productId"`);
+    return Object.fromEntries(
+        rows.map((r) => [r.productId, { units: r.units, amount: r.amount }]),
+    );
 }
 
 /**

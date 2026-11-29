@@ -2,13 +2,14 @@
 
 import { formatDate } from "@/lib/format/datetime";
 import { Button } from "@saroh/ui/button";
+import { IntentLink } from "@saroh/ui/intent-link";
 import { cn } from "@saroh/ui/lib/utils";
 import { showError, showSuccess } from "@saroh/ui/toast";
-import Link from "next/link";
 import { useState } from "react";
 
 import { useBusinessZone } from "@/components/shared/dates/business-zone";
 import { runAction } from "@/lib/api/run-action";
+import { useOrgIdOrNull } from "@/lib/query/org";
 import {
     createApproval,
     requestReview,
@@ -93,6 +94,7 @@ export function ReviewPanel({
     settledOnly?: boolean;
     onShowAll?: () => void;
 }) {
+    const orgId = useOrgIdOrNull() ?? undefined;
     const [busy, setBusy] = useState<string | null>(null);
     const [showResolved, setShowResolved] = useState(false);
     const [recording, setRecording] = useState(false);
@@ -111,7 +113,7 @@ export function ReviewPanel({
         reason?: string,
     ): Promise<boolean> {
         const res = await runAction(
-            () => createApproval(siteId, outcome, release?.id, reason),
+            () => createApproval(siteId, outcome, release?.id, reason, orgId),
             { setBusy: setRecording },
         );
         if (!res) return false;
@@ -130,7 +132,7 @@ export function ReviewPanel({
 
     /** Take the draft's request back (UX-068): it no longer reads In review. */
     async function withdraw() {
-        const res = await runAction(() => withdrawReview(siteId), {
+        const res = await runAction(() => withdrawReview(siteId, orgId), {
             setBusy: setAsking,
         });
         if (!res) return;
@@ -151,9 +153,12 @@ export function ReviewPanel({
      * still works, and is recorded as a bypass.
      */
     async function ask() {
-        const res = await runAction(() => requestReview(siteId, release?.id), {
-            setBusy: setAsking,
-        });
+        const res = await runAction(
+            () => requestReview(siteId, release?.id, orgId),
+            {
+                setBusy: setAsking,
+            },
+        );
         if (!res) return;
         if (!res.ok) {
             showError(res.error);
@@ -161,7 +166,7 @@ export function ReviewPanel({
         }
         showSuccess(
             release
-                ? "Asked for a review. Share a link to the test release so they can read it."
+                ? "Asked for a review. Share the test link so they can read it."
                 : "Asked for a review. Share a preview so they can read it.",
         );
         onChanged();
@@ -262,6 +267,7 @@ export function ReviewPanel({
                     siteId,
                     comment.id,
                     comment.resolvedAt === null,
+                    orgId,
                 ),
             { setBusy: (on) => setBusy(on ? comment.id : null) },
         );
@@ -295,7 +301,7 @@ export function ReviewPanel({
                  */}
                 <p className="p-4 text-xs leading-relaxed text-muted-foreground">
                     {release
-                        ? "No notes on this test release yet. Select a section to leave a note on it, and say here whether it's good to go live."
+                        ? "No notes on this test link yet. Select a section to leave a note on it, and say here whether it's good to go live."
                         : !can.approve && !can.settle
                           ? // A Reviewer (DEC-200): the verdict is the top bar's.
                             "No notes on this site yet. Select a block to leave a note on it."
@@ -518,11 +524,11 @@ function Note({
                         size="xs"
                         className="min-w-0 px-1.5 text-[0.6875rem]"
                     >
-                        <Link href={`/sites/${siteId}/posts/${postId}`}>
+                        <IntentLink href={`/sites/${siteId}/posts/${postId}`}>
                             <span className="truncate">
                                 Open {note.postTitle ?? "the post"}
                             </span>
-                        </Link>
+                        </IntentLink>
                     </Button>
                 ) : null}
                 {note.orphaned ||

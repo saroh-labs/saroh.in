@@ -81,6 +81,13 @@ export interface DetailBooking {
     outcome: string | null;
     paidWithPack: boolean;
     paidWith: PaidWith | null;
+    /** Booked at a price of 0 (DEC-261): "Free". Absent on an older API. */
+    free?: boolean;
+    /**
+     * The one payment word (DEC-272), as Bookings says it: AWAITING_PAYMENT
+     * once a visit has ended unpaid (DEC-273). Absent on an older API.
+     */
+    payWord?: string | null;
     packName: string | null;
     cancelledLate: boolean;
     /**
@@ -187,7 +194,17 @@ export interface DetailStats {
         nextExpiry: string | null;
         allowance: MembershipAllowance | null;
     } | null;
+    /** "Paid" on screen (DEC-275): orders, invoices and memberships. */
     spent?: MoneyTotal[] | null;
+    /**
+     * What they still owe (DEC-275): unpaid orders and invoices, the
+     * Customers list's rule. Absent from an API before it.
+     */
+    owes?: {
+        totals: MoneyTotal[];
+        invoices: number;
+        orders: number;
+    } | null;
     owed?: {
         totals: MoneyTotal[];
         unpaidCount: number;

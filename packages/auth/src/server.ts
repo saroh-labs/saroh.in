@@ -211,7 +211,8 @@ export interface CreateAuthOptions {
     trustedProxies?: string[];
     /**
      * Asked before a code or link is mailed to an address someone typed
-     * ({@link CODE_MAIL_PATHS}), with that address, lowercased: the API's
+     * ({@link CODE_MAIL_PATHS}, and a password sign-in to an unproven
+     * account once the password is right), with that address, lowercased: the API's
      * per-address cap, on top of the per-caller rate limit, with the bot
      * challenge's token the page sent in {@link CODE_CHALLENGE_HEADER}. A
      * wait refuses with 429 and `X-Retry-After`, as the rate limit does;
@@ -220,9 +221,21 @@ export interface CreateAuthOptions {
      * address has an account, so a refusal says nothing about that. Not
      * asked on a server-side `auth.api` call (staff's own sends).
      */
+    /**
+     * A sign-in with an email and a password or code was refused. The host
+     * records it where it matters (a Saroh staff account, admin review B4).
+     * Run in the background, never awaited by the response; a failure here
+     * is swallowed.
+     */
+    onSignInFailed?: (email: string) => Promise<void>;
     mayMailCode?: (
         email: string,
-        challenge: { turnstileToken: string | null },
+        challenge: {
+            turnstileToken: string | null;
+            path: string;
+            /** The API address asked (`Host`), for whose edition's check it is. */
+            host: string | null;
+        },
     ) => Promise<{ retryAfterSeconds: number } | { challenge: true } | null>;
     /**
      * This instance's GitHub OAuth app. GitHub allows one callback address
@@ -232,6 +245,30 @@ export interface CreateAuthOptions {
      * provider.
      */
     github?: { clientId: string; clientSecret: string } | null;
+    /**
+     * Wrong passwords per account (A-03): `blocked` before a password
+     * sign-in turns it away with a neutral 429 once the account's window is
+     * used up; `failed` counts each wrong password (any 401). Keyed by the
+     * address asked for, known or not, so it says nothing about whether an
+     * account exists. A window, never a permanent lock.
+     */
+    passwordTries?: {
+        blocked: (
+            email: string,
+        ) => Promise<{ retryAfterSeconds: number } | null>;
+        failed: (email: string) => Promise<void>;
+    };
+    /**
+     * Where the sign-in rate limit counts, shared by every API replica and
+     * kept across deploys (the host's Redis, 03-M7). Unset: Better Auth's
+     * own memory store, per process.
+     */
+    rateLimitStorage?: {
+        consume: (
+            key: string,
+            rule: { window: number; max: number },
+        ) => Promise<{ allowed: boolean; retryAfter: number | null }>;
+    };
 }
 
 /**
@@ -275,6 +312,24 @@ export function existingUserSignUpHook(
  * Runs inside Better Auth's `beforeDelete` hook, so throwing here aborts the
  * deletion before any row is touched.
  */
+/**
+ * A Saroh staff account (any `PlatformAdmin` row, revoked or not) is not
+ * deleted from the account page: its grant history must stay (admin review
+ * A5). The database refuses too (`onDelete: Restrict`); this says why.
+ */
+async function assertNotStaff(userId: string): Promise<void> {
+    const grant = await prisma.platformAdmin.findUnique({
+        where: { userId },
+        select: { id: true },
+    });
+    if (!grant) return;
+    // eslint-disable-next-line @typescript-eslint/only-throw-error -- APIError extends Error at runtime; see assertNotSoleOwner
+    throw new APIError("BAD_REQUEST", {
+        message:
+            "This account is on Saroh's team, so it can't be deleted here. Ask a Platform owner.",
+    });
+}
+
 async function assertNotSoleOwner(userId: string): Promise<void> {
     const ownerships = await prisma.membership.findMany({
         where: { userId, role: "OWNER" },
@@ -500,38 +555,194 @@ export const CODE_MAIL_PATHS: readonly string[] = [
     "/forget-password/email-otp",
     "/send-verification-email",
     "/request-password-reset",
+    // A sign-up mails the address a code, or the existing-account notice.
+    // A password sign-in to an unproven account mails a code too, but is
+    // asked only once the password is right (`signInCodeMailHook`).
+    "/sign-up/email",
 ];
 
-/** Better Auth's `hooks.before` for {@link CreateAuthOptions.mayMailCode}. */
-function codeMailHook(
-    mayMailCode: NonNullable<CreateAuthOptions["mayMailCode"]>,
-) {
-    return createAuthMiddleware(async (ctx) => {
-        if (!ctx.request || !CODE_MAIL_PATHS.includes(ctx.path)) return;
-        const email: unknown = (ctx.body as { email?: unknown } | undefined)
-            ?.email;
-        if (typeof email !== "string" || !email.trim()) return;
-        const verdict = await mayMailCode(email.trim().toLowerCase(), {
-            turnstileToken: ctx.headers?.get(CODE_CHALLENGE_HEADER) ?? null,
-        });
-        if (!verdict) return;
-        if ("challenge" in verdict) {
-            // eslint-disable-next-line @typescript-eslint/only-throw-error -- APIError extends Error at runtime; see assertNotSoleOwner
-            throw new APIError("BAD_REQUEST", {
-                code: "CHALLENGE",
-                message: "Confirm you're not a robot, then try again.",
-            });
-        }
-        const wait = verdict;
+/** One check run by the host's `hooks.before`; it throws to refuse. */
+type BeforeCheck = (ctx: {
+    request?: Request;
+    path?: string;
+    body?: unknown;
+    headers?: Headers;
+}) => Promise<void>;
+
+/** The address a password sign-in names, lower-cased; null if none. */
+function signInEmail(ctx: { path?: string; body?: unknown }): string | null {
+    if (ctx.path !== "/sign-in/email") return null;
+    const email: unknown = (ctx.body as { email?: unknown } | undefined)?.email;
+    return typeof email === "string" && email.trim()
+        ? email.trim().toLowerCase()
+        : null;
+}
+
+/** `hooks.before` for {@link CreateAuthOptions.passwordTries}. */
+function passwordTriesBefore(
+    tries: NonNullable<CreateAuthOptions["passwordTries"]>,
+): BeforeCheck {
+    return async (ctx) => {
+        const email = ctx.request ? signInEmail(ctx) : null;
+        if (!email) return;
+        const wait = await tries.blocked(email);
+        if (!wait) return;
         // eslint-disable-next-line @typescript-eslint/only-throw-error -- APIError extends Error at runtime; see assertNotSoleOwner
         throw new APIError(
             "TOO_MANY_REQUESTS",
             {
                 code: "TOO_MANY_REQUESTS",
                 message:
-                    "Too many codes asked for this address. Wait a while, then try again.",
+                    "Too many sign-in tries. Wait a while, then try again.",
             },
             { "X-Retry-After": String(wait.retryAfterSeconds) },
+        );
+    };
+}
+
+/** `hooks.after` for {@link CreateAuthOptions.passwordTries}. */
+function passwordTriesAfter(
+    tries: NonNullable<CreateAuthOptions["passwordTries"]>,
+) {
+    return createAuthMiddleware(async (ctx) => {
+        const email = ctx.request ? signInEmail(ctx) : null;
+        if (!email) return;
+        const returned: unknown = ctx.context.returned;
+        if (returned instanceof APIError && returned.statusCode === 401)
+            await tries.failed(email);
+    });
+}
+
+/** The sign-ins that name an address and can be refused. */
+const SIGN_IN_PATHS: readonly string[] = [
+    "/sign-in/email",
+    "/sign-in/email-otp",
+];
+
+/** Better Auth's `hooks.after` for {@link CreateAuthOptions.onSignInFailed}. */
+function signInFailedHook(
+    told: NonNullable<CreateAuthOptions["onSignInFailed"]>,
+) {
+    // eslint-disable-next-line @typescript-eslint/require-await -- the hook must return a promise; the work is left running on purpose (07 F6)
+    return createAuthMiddleware(async (ctx) => {
+        if (!SIGN_IN_PATHS.includes(ctx.path)) return;
+        // A refusal comes back as an APIError (by name across copies).
+        const returned = ctx.context.returned as { name?: unknown } | undefined;
+        if (returned?.name !== "APIError") return;
+        const email: unknown = (ctx.body as { email?: unknown } | undefined)
+            ?.email;
+        if (typeof email !== "string" || !email.trim()) return;
+        // In the background: awaited, the extra lookups for a known or staff
+        // account would show in the response time (07 F6). Never a
+        // sign-in's problem if it fails.
+        void Promise.resolve()
+            .then(() => told(email.trim().toLowerCase()))
+            .catch(() => undefined);
+    });
+}
+
+/** The host's per-address cap refused a code: 429 with the wait, or `CHALLENGE`. */
+interface MailRefusal {
+    status: "TOO_MANY_REQUESTS" | "BAD_REQUEST";
+    body: { code: string; message: string };
+    headers: Record<string, string>;
+}
+
+/** Asks the host's per-address cap; null when the code may go. */
+async function mailRefusal(
+    mayMailCode: NonNullable<CreateAuthOptions["mayMailCode"]>,
+    email: string,
+    ctx: { request?: Request; path?: string; headers?: Headers },
+): Promise<MailRefusal | null> {
+    const verdict = await mayMailCode(email, {
+        turnstileToken: ctx.headers?.get(CODE_CHALLENGE_HEADER) ?? null,
+        path: ctx.path ?? "",
+        host:
+            ctx.headers?.get("host") ??
+            (ctx.request ? new URL(ctx.request.url).host : null),
+    });
+    if (!verdict) return null;
+    if ("challenge" in verdict) {
+        return {
+            status: "BAD_REQUEST",
+            body: {
+                code: "CHALLENGE",
+                message: "Confirm you're not a robot, then try again.",
+            },
+            headers: {},
+        };
+    }
+    return {
+        status: "TOO_MANY_REQUESTS",
+        body: {
+            code: "TOO_MANY_REQUESTS",
+            message:
+                "Too many codes asked for this address. Wait a while, then try again.",
+        },
+        headers: { "X-Retry-After": String(verdict.retryAfterSeconds) },
+    };
+}
+
+/** Better Auth's `hooks.before` for {@link CreateAuthOptions.mayMailCode}. */
+function codeMailHook(
+    mayMailCode: NonNullable<CreateAuthOptions["mayMailCode"]>,
+): BeforeCheck {
+    return async (ctx) => {
+        if (!ctx.request || !ctx.path || !CODE_MAIL_PATHS.includes(ctx.path))
+            return;
+        const email: unknown = (ctx.body as { email?: unknown } | undefined)
+            ?.email;
+        if (typeof email !== "string" || !email.trim()) return;
+        const refusal = await mailRefusal(
+            mayMailCode,
+            email.trim().toLowerCase(),
+            ctx,
+        );
+        if (!refusal) return;
+        // eslint-disable-next-line @typescript-eslint/only-throw-error -- APIError extends Error at runtime; see assertNotSoleOwner
+        throw new APIError(refusal.status, refusal.body, refusal.headers);
+    };
+}
+
+/**
+ * `hooks.after` for a password sign-in to an account whose address is not
+ * yet proven: the right password answered `EMAIL_NOT_VERIFIED`, so a code
+ * goes to the address, within the host's per-address cap. Only here, after
+ * the password check: a wrong password answers the same for every address,
+ * with no cap asked and nothing mailed (`emailVerification.sendOnSignIn` is
+ * off for that reason).
+ */
+function signInCodeMailHook(mayMailCode: CreateAuthOptions["mayMailCode"]) {
+    return createAuthMiddleware(async (ctx) => {
+        if (ctx.path !== "/sign-in/email") return;
+        const returned = ctx.context.returned as
+            { name?: unknown; body?: { code?: unknown } } | undefined;
+        if (
+            returned?.name !== "APIError" ||
+            returned.body?.code !== "EMAIL_NOT_VERIFIED"
+        )
+            return;
+        const email = signInEmail(ctx);
+        const send =
+            ctx.context.options.emailVerification?.sendVerificationEmail;
+        if (!email || !send) return;
+        const found = await ctx.context.internalAdapter.findUserByEmail(email);
+        if (!found) return;
+        // Not asked on a server-side `auth.api` call, as `codeMailHook`.
+        const refusal =
+            mayMailCode && ctx.request
+                ? await mailRefusal(mayMailCode, email, ctx)
+                : null;
+        if (refusal) {
+            // A Response: an APIError thrown here keeps the handler's 403.
+            return Response.json(refusal.body, {
+                status: refusal.status === "BAD_REQUEST" ? 400 : 429,
+                headers: refusal.headers,
+            });
+        }
+        // The `emailOTP` plugin's sender: a fresh code to the verify step.
+        await ctx.context.runInBackgroundOrAwait(
+            send({ user: found.user, url: "", token: "" }, ctx.request),
         );
     });
 }
@@ -589,6 +800,52 @@ function sessionHooks(
     };
 }
 
+/** The host's `before` and `after` hooks, only those it asked for. */
+function authHooks(opts: CreateAuthOptions): Pick<BetterAuthOptions, "hooks"> {
+    const before = [
+        opts.passwordTries && passwordTriesBefore(opts.passwordTries),
+        opts.mayMailCode && codeMailHook(opts.mayMailCode),
+    ].filter((h) => !!h);
+    const after = [
+        opts.passwordTries && passwordTriesAfter(opts.passwordTries),
+        opts.onSignInFailed && signInFailedHook(opts.onSignInFailed),
+        // Last: its refusal replaces the answer and ends the loop.
+        signInCodeMailHook(opts.mayMailCode),
+    ].filter((h) => !!h);
+    return {
+        hooks: {
+            ...(before.length
+                ? {
+                      before: createAuthMiddleware(async (ctx) => {
+                          for (const check of before) await check(ctx);
+                      }),
+                  }
+                : {}),
+            ...(after.length
+                ? {
+                      after: createAuthMiddleware(async (ctx) => {
+                          for (const hook of after) {
+                              const { response } = (await hook(ctx)) as {
+                                  response?: unknown;
+                              };
+                              // A hook's own answer replaces the response.
+                              if (response instanceof Response) return response;
+                          }
+                      }),
+                  }
+                : {}),
+        },
+    };
+}
+
+/**
+ * Reading the session is not counted by address. The workspace and accounts
+ * read it from their servers, so one address carries many people. It answers
+ * nothing without a session cookie signed with the auth secret, which is
+ * checked before any database read, so the cookie is the bound.
+ */
+const SESSION_READ_RULES = { "/get-session": false } as const;
+
 export function authOptions(opts: CreateAuthOptions = {}): BetterAuthOptions {
     const secret = resolveAuthSecret();
     const baseURL = opts.baseURL ?? process.env.BETTER_AUTH_URL;
@@ -600,6 +857,12 @@ export function authOptions(opts: CreateAuthOptions = {}): BetterAuthOptions {
         // `jwt()` (AI apps' sign-in) adds a session-to-JWT `/token`: nothing
         // here hands a session out as a bearer token.
         disabledPaths: ["/token"],
+        rateLimit: {
+            ...(opts.rateLimitStorage
+                ? { customStorage: opts.rateLimitStorage }
+                : {}),
+            customRules: SESSION_READ_RULES,
+        },
         trustedOrigins: getTrustedOrigins(),
         database: prismaAdapter(prisma, {
             provider: "postgresql",
@@ -611,19 +874,26 @@ export function authOptions(opts: CreateAuthOptions = {}): BetterAuthOptions {
         ...(opts.onServerError
             ? { onAPIError: serverErrorHook(opts.onServerError) }
             : {}),
-        ...(opts.mayMailCode
-            ? { hooks: { before: codeMailHook(opts.mayMailCode) } }
-            : {}),
+        ...authHooks(opts),
         account: {
             accountLinking: {
                 enabled: true,
-                // Google only: every Google account's address is verified.
-                // GitHub lets an account keep an address it never verified,
-                // so a GitHub sign-in links only when GitHub says it is
-                // verified (Better Auth reads that flag), or anyone could add
-                // someone's address to GitHub and take their account.
-                trustedProviders: ["google"],
+                // No provider is trusted blindly (GC-17): a Google or GitHub
+                // sign-in links to an account with the same address only
+                // when the provider says it verified that address (Better
+                // Auth reads the flag), which every normal Google account
+                // has. Trusting Google outright also linked the rare
+                // address Google itself marks unverified.
+                trustedProviders: [],
             },
+            // Sign-in tokens are kept encrypted (GC-08). Saroh never uses
+            // them, and Google Calendar keeps its own, sealed under its own
+            // key; this keeps a database copy from holding a live token.
+            // Rows written before stay readable: Better Auth passes a
+            // token through as it is unless it looks encrypted, and no
+            // GitHub or Google token looks like that (they start `gho_`
+            // and `ya29.`).
+            encryptOAuthTokens: true,
         },
         emailAndPassword: {
             enabled: true,
@@ -652,10 +922,12 @@ export function authOptions(opts: CreateAuthOptions = {}): BetterAuthOptions {
         emailVerification: {
             sendOnSignUp: true,
             // Someone who signed up, missed the code and came back to sign in
-            // gets a fresh one automatically — so the 403 below is always
-            // actionable. The login form reads EMAIL_NOT_VERIFIED and forwards
-            // them to the verify screen, where that code is already waiting.
-            sendOnSignIn: true,
+            // with the right password gets a fresh one automatically — so the
+            // 403 is always actionable. The login form reads
+            // EMAIL_NOT_VERIFIED and forwards them to the verify screen, where
+            // that code is already waiting. Sent by `signInCodeMailHook`, not
+            // here, so the per-address cap is asked only after the password.
+            sendOnSignIn: false,
             // Verifying the code IS the sign-in. Without this, a user who just
             // proved mailbox control would be bounced to /login to retype the
             // password they entered ninety seconds ago — the dead end this
@@ -719,6 +991,7 @@ export function authOptions(opts: CreateAuthOptions = {}): BetterAuthOptions {
                 // assertNotSoleOwner). Runs before any row is deleted.
                 beforeDelete: async (user) => {
                     await assertNotSoleOwner(user.id);
+                    await assertNotStaff(user.id);
                     try {
                         await opts.onUserDeleting?.({ id: user.id });
                     } catch (error) {
@@ -744,6 +1017,10 @@ export function authOptions(opts: CreateAuthOptions = {}): BetterAuthOptions {
             google: {
                 clientId: process.env.AUTH_GOOGLE_ID ?? "",
                 clientSecret: process.env.AUTH_GOOGLE_SECRET ?? "",
+                // Sign-in asks for name, email and photo, and its token
+                // covers only those (GC-08): never the calendar access the
+                // same Google client was given for Google Calendar.
+                includeGrantedScopes: false,
             },
         },
         advanced: {

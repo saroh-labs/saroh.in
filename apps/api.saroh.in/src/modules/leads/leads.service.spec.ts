@@ -15,6 +15,8 @@ jest.mock("@saroh/database", () => {
     const contact = { findUnique: jest.fn(), upsert: jest.fn() };
     const stage = { findUnique: jest.fn() };
     const activity = {
+        // The list's last-contact read (DEC-277); empty unless a test sets it.
+        groupBy: jest.fn().mockResolvedValue([]),
         create: jest.fn(),
         findMany: jest.fn(),
         findUnique: jest.fn(),
@@ -51,6 +53,7 @@ import {
 } from "@nestjs/common";
 import { prisma } from "@saroh/database";
 
+import { LIST_LIMIT } from "../../common/store-list-query";
 import type { OrganizationContext } from "../../common/types/organization-context";
 import { PipelinesService } from "../pipelines/pipelines.service";
 import { LeadsService } from "./leads.service";
@@ -93,15 +96,55 @@ describe("LeadsService.list", () => {
 
         await service.list(ctx(), { pipelineId: "p_1", stageId: "s_1" });
 
-        expect(leadFindMany).toHaveBeenCalledWith({
-            where: {
-                organizationId: "org_1",
-                pipelineId: "p_1",
-                stageId: "s_1",
-            },
+        const where = {
+            organizationId: "org_1",
+            pipelineId: "p_1",
+            stageId: "s_1",
+        };
+        expect(leadFindMany).toHaveBeenNthCalledWith(1, {
+            where: { ...where, status: "OPEN" },
             orderBy: { createdAt: "desc" },
             include: { contact: true, stage: true },
+            take: LIST_LIMIT,
         });
+        expect(leadFindMany).toHaveBeenNthCalledWith(2, {
+            where: { ...where, status: { not: "OPEN" } },
+            orderBy: { createdAt: "desc" },
+            include: { contact: true, stage: true },
+            take: LIST_LIMIT,
+        });
+    });
+
+    it("holds at most LIST_LIMIT: open leads first, then the newest closed in what is left", async () => {
+        const service = makeService();
+        const at = (d: number) => new Date(Date.UTC(2026, 10, d));
+        leadFindMany
+            .mockResolvedValueOnce([
+                { id: "open_new", createdAt: at(20) },
+                { id: "open_old", createdAt: at(1) },
+            ])
+            .mockResolvedValueOnce([{ id: "won", createdAt: at(10) }]);
+
+        const rows = await service.list(ctx());
+
+        expect(leadFindMany.mock.calls[1][0].take).toBe(LIST_LIMIT - 2);
+        // Newest first across both reads.
+        expect(rows.map((r) => r.id)).toEqual(["open_new", "won", "open_old"]);
+    });
+
+    it("skips the closed read when the open leads fill the cap", async () => {
+        const service = makeService();
+        leadFindMany.mockResolvedValueOnce(
+            Array.from({ length: LIST_LIMIT }, (_, i) => ({
+                id: `l${i}`,
+                createdAt: new Date(0),
+            })),
+        );
+
+        const rows = await service.list(ctx());
+
+        expect(rows).toHaveLength(LIST_LIMIT);
+        expect(leadFindMany).toHaveBeenCalledTimes(1);
     });
 
     it("denies a MEMBER (lead:read is OWNER/ADMIN-only) before any I/O", async () => {
@@ -713,6 +756,7 @@ describe("LeadsService.listActivities", () => {
         expect(activityFindMany).toHaveBeenCalledWith({
             where: { leadId: "l_1", organizationId: "org_1" },
             orderBy: { createdAt: "desc" },
+            take: LIST_LIMIT,
         });
     });
 
@@ -741,6 +785,7 @@ describe("LeadsService.listOpenTasks", () => {
                 completedAt: null,
             },
             orderBy: [{ dueAt: "asc" }, { createdAt: "desc" }],
+            take: LIST_LIMIT,
         });
     });
 

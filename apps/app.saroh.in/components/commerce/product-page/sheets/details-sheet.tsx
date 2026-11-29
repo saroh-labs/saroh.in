@@ -1,5 +1,6 @@
 "use client";
 
+import { useProductSaved } from "@/components/commerce/quick-edits/quick-edits";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
     Form,
@@ -13,7 +14,6 @@ import {
 import { Input } from "@saroh/ui/input";
 import { Textarea } from "@saroh/ui/textarea";
 import { showError, showUndo } from "@saroh/ui/toast";
-import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 
@@ -34,6 +34,7 @@ import type { ProductDetail, ProductPatch } from "@/lib/products/service";
 import { OptionSelect } from "@saroh/ui/option-select";
 
 import { EXAMPLES } from "@/lib/edition";
+import { PRODUCT_STATUS_WORD } from "@/lib/products/status-word";
 import { QuickSheet } from "../quick-sheet";
 
 const schema = z.intersection(
@@ -95,7 +96,7 @@ export function DetailsSheet({
     storeId: string;
     categories: { id: string; name: string }[];
 }) {
-    const router = useRouter();
+    const saved = useProductSaved();
     const form = useForm<Values>({
         resolver: zodResolver(schema),
         values: valuesOf(product),
@@ -139,10 +140,10 @@ export function DetailsSheet({
             return;
         }
         onOpenChange(false);
-        router.refresh();
+        void saved();
         showUndo("Details saved.", async () => {
             const undo = await patchProduct(storeId, product.id, before);
-            router.refresh();
+            void saved();
             return undo;
         });
     }
@@ -177,12 +178,15 @@ export function DetailsSheet({
                                         options={[
                                             {
                                                 value: "PUBLISHED",
-                                                label: "Live",
+                                                label: PRODUCT_STATUS_WORD.PUBLISHED,
                                             },
-                                            { value: "DRAFT", label: "Draft" },
+                                            {
+                                                value: "DRAFT",
+                                                label: PRODUCT_STATUS_WORD.DRAFT,
+                                            },
                                             {
                                                 value: "ARCHIVED",
-                                                label: "Archived",
+                                                label: PRODUCT_STATUS_WORD.ARCHIVED,
                                             },
                                         ]}
                                     />
@@ -235,7 +239,7 @@ export function DetailsSheet({
                                         How to use or care for it
                                     </FormLabel>
                                     <ShopSwitch
-                                        field="How to use"
+                                        field="Care and use"
                                         checked={form.watch("showHowToUse")}
                                         onCheckedChange={(v) =>
                                             form.setValue("showHowToUse", v, {

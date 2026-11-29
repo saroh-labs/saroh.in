@@ -1,9 +1,9 @@
 "use client";
 
+import { IntentLink } from "@saroh/ui/intent-link";
 import { cn } from "@saroh/ui/lib/utils";
 import { showError, showSuccess } from "@saroh/ui/toast";
 import { Check, ChevronRight, FileText, Plus, Settings2 } from "lucide-react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { KeyboardEvent } from "react";
 import { useId, useRef, useState } from "react";
@@ -60,6 +60,7 @@ export function PagesPanel({
     flags,
     onClose,
     phone = false,
+    onPageSettings,
 }: {
     siteId: string;
     pages: SitePage[];
@@ -82,6 +83,11 @@ export function PagesPanel({
     onClose: () => void;
     /** In a phone's Pages sheet (DEC-185): each page with its address. */
     phone?: boolean;
+    /**
+     * With the Website area on (U5): open the page settings sheet, the same
+     * one as Website › Pages, instead of the settings drawn here.
+     */
+    onPageSettings?: (page: SitePage) => void;
 }) {
     const readOnly = useEditorReadOnly();
     const router = useRouter();
@@ -226,7 +232,7 @@ export function PagesPanel({
              */}
             {readOnly ? (
                 <div className="border-t p-[5px]">
-                    <Link
+                    <IntentLink
                         href={`/sites/${siteId}/posts`}
                         onClick={onClose}
                         className={cn(
@@ -240,7 +246,7 @@ export function PagesPanel({
                             aria-hidden
                             className="size-3.5 shrink-0 text-muted-foreground"
                         />
-                    </Link>
+                    </IntentLink>
                 </div>
             ) : (
                 <div className="border-t p-[5px]">
@@ -252,9 +258,14 @@ export function PagesPanel({
                                 : "Page settings"
                         }
                         open={open === "settings"}
-                        onToggle={() =>
-                            setOpen(open === "settings" ? "pages" : "settings")
-                        }
+                        onToggle={() => {
+                            if (onPageSettings && active) {
+                                onClose();
+                                onPageSettings(active);
+                                return;
+                            }
+                            setOpen(open === "settings" ? "pages" : "settings");
+                        }}
                         hint={
                             active && unseenBecause(active.id, flags)
                                 ? "Change path"

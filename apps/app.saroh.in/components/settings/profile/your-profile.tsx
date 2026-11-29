@@ -2,7 +2,12 @@ import { Button } from "@saroh/ui/button";
 import { cn } from "@saroh/ui/lib/utils";
 
 import { LeaveBusiness } from "@/components/organizations/team/leave-business";
-import type { AlertPreferencesRead } from "@/lib/notifications/preferences";
+import type {
+    AlertPreferences,
+    AlertPreferencesRead,
+} from "@/lib/notifications/preferences";
+
+import { StaffProfileFields } from "@/components/staff/profile-photo";
 
 import { AlertsGrid } from "./alerts-grid";
 import { UsageSharingCard } from "./usage-sharing-card";
@@ -32,7 +37,29 @@ export function YourProfile({
     alerts,
     leave = null,
     sharesUsage,
+    mine = null,
+    save,
 }: {
+    /**
+     * On React Query (DEC-259): the tab's business, and what each save
+     * puts back in the cache. Left out, each part saves as before.
+     */
+    save?: {
+        orgId: string;
+        alerts: (prefs: AlertPreferences) => void;
+        sharesUsage: (on: boolean) => void;
+        photo: () => void;
+    };
+    /**
+     * Your place on the diary, when you are on it: your photo and "About
+     * them", which show on the website's Our team and the calendar. Null
+     * when you are not on the diary or it couldn't be read: left out.
+     */
+    mine?: {
+        staffId: string;
+        photo: string | null;
+        about: string | null;
+    } | null;
     name: string;
     email: string;
     /** Your account on accounts.saroh.in. */
@@ -77,6 +104,17 @@ export function YourProfile({
                 aria-label="You"
                 className="overflow-hidden rounded-xl border border-border bg-card"
             >
+                {mine ? (
+                    <div className="border-b border-border/70 px-[18px] py-3.5">
+                        <StaffProfileFields
+                            staffId={mine.staffId}
+                            name={name}
+                            photo={mine.photo}
+                            about={mine.about}
+                            onSaved={save?.photo}
+                        />
+                    </div>
+                ) : null}
                 <dl>
                     {rows.map((row, i) => (
                         <div
@@ -120,15 +158,23 @@ export function YourProfile({
                     className="text-pretty border-t border-border/70 bg-muted/50 px-[18px] py-3 text-[12.5px] text-foreground/80"
                 >
                     These are your Saroh account&apos;s, the same in every
-                    business you belong to. They&apos;re changed on
-                    accounts.saroh.in.
+                    business you belong to. They&apos;re changed on{" "}
+                    {new URL(accountUrl).host}.
                 </p>
             </section>
 
-            <AlertsGrid read={alerts} />
+            <AlertsGrid
+                read={alerts}
+                save={save && { orgId: save.orgId, saved: save.alerts }}
+            />
 
             {sharesUsage === undefined ? null : (
-                <UsageSharingCard on={sharesUsage} />
+                <UsageSharingCard
+                    on={sharesUsage}
+                    save={
+                        save && { orgId: save.orgId, saved: save.sharesUsage }
+                    }
+                />
             )}
 
             {leave ? (

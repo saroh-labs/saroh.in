@@ -220,6 +220,30 @@ const input: CatalogInput = {
             },
         },
         {
+            id: "courses",
+            name: "Courses",
+            group: "selling",
+            pricing: "show",
+            what: "Courses with dated sessions that customers enrol in.",
+            cells: {
+                free: X("locked"),
+                grow: C("Included", "Courses"),
+                pro: C("Included", "Courses"),
+            },
+        },
+        {
+            id: "class-packs",
+            name: "Class packs",
+            group: "selling",
+            pricing: "show",
+            what: "Packs of classes customers buy once and use as they book.",
+            cells: {
+                free: X("locked"),
+                grow: C("Included", "Class packs"),
+                pro: C("Included", "Class packs"),
+            },
+        },
+        {
             id: "reviews",
             name: "Product reviews",
             group: "selling",
@@ -329,6 +353,22 @@ const input: CatalogInput = {
             },
         },
         {
+            // A cap on each person, not the business (DEC-233). Hidden from
+            // the pricing table; the published catalogue sets each plan's.
+            id: "google-accounts",
+            name: "Google accounts a person",
+            group: "team",
+            pricing: "hidden",
+            what: "How many Google accounts one person can connect for their calendar.",
+            // Off is one account (`accountsAllowed`); a plan that allows
+            // more says how many in the published catalogue.
+            cells: {
+                free: X("locked"),
+                grow: X("hidden"),
+                pro: X("hidden"),
+            },
+        },
+        {
             // Hidden from the pricing table until the workspace section and
             // the consent banner ship (#895, #896); the cells already gate
             // saving (DEC-108).
@@ -400,6 +440,21 @@ const input: CatalogInput = {
                 pro: C("100,000 questions a month", "", 100000, "month"),
             },
         },
+        // Saroh Social: locked on Free and on Grow until its add-on is
+        // bought, which brings Pro's allowance. Made up, high on Pro so no
+        // browser spec meets it.
+        {
+            id: "social",
+            name: "Saroh Social",
+            group: "usage",
+            pricing: "hidden",
+            what: "Saroh posts to your Instagram, Facebook Page and Threads, on time, and shows what each post brought.",
+            cells: {
+                free: X(),
+                grow: X(),
+                pro: C("100,000 posts a month", "", 100000, "month"),
+            },
+        },
         {
             id: "webhooks",
             name: "Webhooks",
@@ -434,6 +489,17 @@ const input: CatalogInput = {
             qty: 1,
             plans: ["grow"],
             max: 3,
+        },
+        {
+            id: "social-grow",
+            kind: "module",
+            module: "social",
+            name: "Saroh Social",
+            pricePaise: 9_900,
+            mode: "pack",
+            qty: 1,
+            plans: ["grow"],
+            max: 1,
         },
         {
             id: "member-pro",

@@ -12,9 +12,10 @@ import { enquirySubmittedEvent } from "../analytics/enquiry-event";
 import type { FieldType, FormField } from "../forms/dto";
 import { assertOrganizationOpen } from "../organizations/organization-lifecycle.gate";
 import { emitWebhook } from "../outbound-webhooks/emitter";
+import type { WindowLimiter } from "../rate-limits/shared-window";
+import { SharedRateLimiter } from "../rate-limits/shared-window";
 import { enqueueEnquiryReply } from "./enquiry-reply";
 import { fieldsFromSnapshot } from "./live-form-fields";
-import { FixedWindowRateLimiter } from "./rate-limiter";
 
 /** The result of a successful (or idempotently-replayed) submission. */
 export interface EnquiryResult {
@@ -82,7 +83,9 @@ export class EnquiryService {
         // Not a DI provider — a per-instance default; @Optional() stops Nest
         // trying to inject it so the default (and test overrides) apply.
         @Optional()
-        private readonly rateLimiter: FixedWindowRateLimiter = new FixedWindowRateLimiter(),
+        private readonly rateLimiter: WindowLimiter = new SharedRateLimiter(
+            "enquiry-submissions",
+        ),
     ) {}
 
     /**
@@ -100,12 +103,14 @@ export class EnquiryService {
      * @param data            raw field name → value map as submitted
      * @param idempotencyKey  optional client key to dedupe double-submits
      * @param ipHash          sha256 of the source IP (never the raw IP), for rate-limiting
+     * @param pagePath        the site page the form was on (DEC-235); kept only as a public page's path
      */
     async submit(
         formId: string,
         data: Record<string, unknown>,
         idempotencyKey: string | undefined,
         ipHash: string | undefined,
+        pagePath?: string,
     ): Promise<EnquiryResult> {
         // 1. Load the Form. The org is taken from HERE, never from the client.
         const form = await prisma.form.findUnique({ where: { id: formId } });
@@ -137,7 +142,7 @@ export class EnquiryService {
 
         // 4. Rate-limit per (form, hashed IP). Cheap per-instance abuse guard.
         if (ipHash) {
-            const allowed = this.rateLimiter.take(`${formId}:${ipHash}`);
+            const allowed = await this.rateLimiter.take(`${formId}:${ipHash}`);
             if (!allowed) {
                 throw new HttpException(
                     "Too many submissions. Wait a moment, then try again.",
@@ -248,6 +253,7 @@ export class EnquiryService {
                         formId,
                         leadId: lead.id,
                         submissionId: submission.id,
+                        pagePath,
                     }),
                 });
 

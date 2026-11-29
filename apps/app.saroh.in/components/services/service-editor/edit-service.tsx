@@ -8,11 +8,11 @@ import {
     DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from "@saroh/ui/dropdown-menu";
+import { IntentLink } from "@saroh/ui/intent-link";
 import { PageHeader } from "@saroh/ui/page-header";
 import { TextLink } from "@saroh/ui/text-link";
 import { showSuccess } from "@saroh/ui/toast";
 import { ChevronDown, MoreHorizontal } from "lucide-react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
@@ -30,10 +30,9 @@ import {
 } from "@/lib/price-history/words";
 import { archiveService } from "@/lib/services/actions";
 import { callName } from "@/lib/services/call-name";
-import type { Service } from "@/lib/services/service";
-import type { WhoFields } from "@/lib/services/service-cards";
-import { AVAILABILITY_HREF } from "@/lib/services/service-cards";
-import type { ServiceDraft } from "@/lib/services/service-editor";
+import type { WhoFields } from "@/lib/services/cards";
+import { AVAILABILITY_HREF } from "@/lib/services/cards";
+import type { ServiceDraft } from "@/lib/services/editor";
 import {
     businessModeFor,
     chargedAsSaved,
@@ -43,8 +42,8 @@ import {
     savedMessage,
     serviceFieldProblems,
     staffFor,
-} from "@/lib/services/service-editor";
-import type { Bookers } from "@/lib/services/service-form";
+} from "@/lib/services/editor";
+import type { Bookers } from "@/lib/services/form";
 import {
     bookersOf,
     freeTimeOf,
@@ -53,11 +52,13 @@ import {
     pauseLabel,
     takingLine,
     withSameName,
-} from "@/lib/services/service-form";
-import { hoursFromRules } from "@/lib/services/service-hours-draft";
-import type { PanelKey } from "@/lib/services/service-panels";
-import { editCards } from "@/lib/services/service-panels";
+} from "@/lib/services/form";
+import { hoursFromRules } from "@/lib/services/hours-draft";
+import type { PanelKey } from "@/lib/services/panels";
+import { editCards } from "@/lib/services/panels";
+import type { Service } from "@/lib/services/service";
 import { zoneShortName } from "@/lib/services/time-picker";
+import { useServiceSave } from "@/lib/services/use-services";
 import type { ConfirmResult } from "@saroh/ui/confirm-dialog";
 import { ConfirmDialog } from "@saroh/ui/confirm-dialog";
 
@@ -67,7 +68,7 @@ import type { EditorProps } from "./editor-props";
 import { BackToServices, SERVICES_HREF } from "./editor-props";
 import { Section } from "./fields";
 import { DESK, EditCards, PHONE } from "./service-rows";
-import { useServiceSave } from "./use-service-save";
+import { useServiceEditorSave } from "./use-service-save";
 import { WhoCanBookCard } from "./who-can-book";
 
 /** Where a service's bookings are listed. */
@@ -103,9 +104,11 @@ export function EditService(props: EditorProps & { service: Service }) {
         businessPriceMode = null,
         priceHistory,
         others = [],
+        meet = null,
         share = null,
     } = props;
     const router = useRouter();
+    const write = useServiceSave();
     const people = (staff ?? []).filter((p) => p.status === "ACTIVE");
     const hasStaff = people.length > 0;
     const [initial] = useState(() =>
@@ -116,7 +119,7 @@ export function EditService(props: EditorProps & { service: Service }) {
             hoursFromRules(rules ?? []),
         ),
     );
-    const store = useServiceSave({
+    const store = useServiceEditorSave({
         serviceId: service.id,
         initial,
         people,
@@ -206,12 +209,15 @@ export function EditService(props: EditorProps & { service: Service }) {
     }
 
     async function remove(): Promise<ConfirmResult> {
-        const res = await runAction(() => archiveService(service.id), {
-            quiet: true,
-        });
+        const res = await runAction(
+            () => archiveService(service.id, write.orgId),
+            { quiet: true },
+        );
         if (!res?.ok) return { ok: false, error: res ? res.error : UNREACHED };
         showSuccess("Service deleted.");
         router.push(SERVICES_HREF);
+        // Left behind: Services is marked stale, and the list reads it on arrival.
+        void write.saved({ read: false });
     }
 
     const cards = editCards({
@@ -243,9 +249,9 @@ export function EditService(props: EditorProps & { service: Service }) {
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-[300px] max-w-[90vw]">
                 <DropdownMenuItem asChild>
-                    <Link data-ph-unmask="" href={ALL_BOOKINGS_HREF}>
+                    <IntentLink data-ph-unmask="" href={ALL_BOOKINGS_HREF}>
                         See its bookings
-                    </Link>
+                    </IntentLink>
                 </DropdownMenuItem>
                 {canEdit ? (
                     <>
@@ -297,9 +303,9 @@ export function EditService(props: EditorProps & { service: Service }) {
                             />
                         ) : null}
                         <Button asChild variant="outline" className={DESK}>
-                            <Link href={ALL_BOOKINGS_HREF}>
+                            <IntentLink href={ALL_BOOKINGS_HREF}>
                                 See its bookings
-                            </Link>
+                            </IntentLink>
                         </Button>
                         {more}
                     </div>
@@ -397,6 +403,7 @@ export function EditService(props: EditorProps & { service: Service }) {
                         isSaved: true,
                         others,
                         selfId: service.id,
+                        meet,
                     }}
                     problemsOf={problemsOf}
                     onApply={(next) => apply(which, next)}

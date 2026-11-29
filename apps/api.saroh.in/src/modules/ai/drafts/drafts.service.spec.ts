@@ -23,6 +23,7 @@ import type { TargetState } from "./draft-targets";
 import { DRAFT_SPECS, postPreview } from "./draft-targets";
 import {
     changedSince,
+    DraftsService,
     endOfBusinessDay,
     fieldsOf,
     filled,
@@ -218,6 +219,8 @@ describe("a draft lasts until the end of the business's day", () => {
     });
 });
 
+const EMPTY = { name: "", updatedAt: null, fields: {} };
+
 describe("each write tool's draft", () => {
     it("covers exactly Ask AI's draft tools", () => {
         expect(Object.keys(DRAFT_SPECS).sort()).toEqual(
@@ -225,14 +228,30 @@ describe("each write tool's draft", () => {
         );
     });
 
-    it("creates have no Undo; edits name their record", () => {
+    it("creates have no Undo but a booking's; edits name their record", () => {
         for (const [name, spec] of Object.entries(DRAFT_SPECS)) {
             const create =
                 name.startsWith("create_") || name === "draft_blog_post";
             expect(!spec.targetOf).toBe(create);
             expect(!!spec.madeOf).toBe(create);
-            if (create) expect(spec.undo).toBeUndefined();
+            // A booking made from Ask AI is called off the app's way (AF 4).
+            if (create && name !== "create_booking") {
+                expect(spec.undo).toBeUndefined();
+            }
         }
+        expect(DRAFT_SPECS.create_booking.undo?.("b1", EMPTY, EMPTY)).toEqual({
+            bookingCancel: true,
+        });
+    });
+
+    it("several orders are one draft: their ids are its record, and each step comes back on Undo", () => {
+        const spec = DRAFT_SPECS.update_orders_status;
+        expect(
+            spec.targetOf?.({ order_ids: ["o1", "o2"], stage: "ready" }),
+        ).toBe("o1,o2");
+        expect(spec.undo?.("o1,o2", EMPTY, EMPTY)).toEqual({
+            orderStages: true,
+        });
     });
 
     it("a blog post shows a plain-text preview, cut at 400 characters", () => {
@@ -302,5 +321,203 @@ describe("each write tool's draft", () => {
         expect(
             DRAFT_SPECS.update_order_status.undo?.("o1", before, before),
         ).toEqual({ orderStage: true });
+    });
+});
+
+describe("edit_section's Undo (owner, 21 Nov)", () => {
+    it("puts back only the words the confirmed edit changed, in the draft", () => {
+        const before = state({ heading: "Old words", button_label: "Browse" });
+        const after = state({ heading: "New words", button_label: "Browse" });
+        const undo = DRAFT_SPECS.edit_section.undo?.("s1:p1:k1", before, after);
+        expect(undo).toEqual({
+            tool: "edit_section",
+            input: {
+                site_id: "s1",
+                page_id: "p1",
+                section_key: "k1",
+                heading: "Old words",
+            },
+        });
+        expect(DRAFT_SPECS.edit_section.kind).toBe("section");
+        expect(DRAFT_SPECS.edit_section.doneWords).toBe(
+            "Saved · goes live when you publish",
+        );
+    });
+});
+
+describe("place_image's draft (owner, 22 Nov): an image on a section or a post", () => {
+    const spec = DRAFT_SPECS.place_image;
+    const product = DRAFT_SPECS.place_product_photo;
+
+    it("names its place by what it is placed on", () => {
+        expect(
+            spec.targetOf?.({
+                target: "section",
+                site_id: "s1",
+                page_id: "p1",
+                section_key: "k1",
+            }),
+        ).toBe("section:s1:p1:k1");
+        expect(
+            spec.targetOf?.({
+                target: "post_cover",
+                site_id: "s1",
+                post_id: "po1",
+            }),
+        ).toBe("post:s1:po1");
+        expect(product.targetOf?.({ product_id: "pr1" })).toBe("product:pr1");
+        expect(spec.kind).toBe("image");
+        expect(product.kind).toBe("image");
+    });
+
+    it("is undone by taking the image off where there was none", () => {
+        const none = state({ photo: null });
+        const placed = state({ photo: "https://m.test/new.png" });
+        expect(spec.undo?.("section:s1:p1:k1", none, placed)).toEqual({
+            tool: "place_image",
+            input: {
+                target: "section",
+                site_id: "s1",
+                page_id: "p1",
+                section_key: "k1",
+                clear: true,
+            },
+        });
+        expect(spec.undo?.("post:s1:po1", none, placed)).toEqual({
+            tool: "place_image",
+            input: {
+                target: "post_cover",
+                site_id: "s1",
+                post_id: "po1",
+                clear: true,
+            },
+        });
+        expect(product.undo?.("product:pr1", none, placed)).toEqual({
+            tool: "place_product_photo",
+            input: { product_id: "pr1", clear: true },
+        });
+    });
+
+    it("puts the earlier photo back, whole, from what the draft kept", () => {
+        const image = {
+            src: "https://m.test/old.png",
+            alt: "Old",
+            width: 800,
+            focus: { x: 0.5, y: 0.5 },
+        };
+        const had = state(
+            { photo: image.src, alt: "Old" },
+            { restore: { image } },
+        );
+        const placed = state({ photo: "https://m.test/new.png" });
+        expect(spec.undo?.("section:s1:p1:k1", had, placed)).toEqual({
+            tool: "place_image",
+            input: {
+                target: "section",
+                site_id: "s1",
+                page_id: "p1",
+                section_key: "k1",
+                restore: image,
+            },
+        });
+        expect(
+            spec.undo?.(
+                "post:s1:po1",
+                state(
+                    { photo: "https://m.test/c.png" },
+                    { restore: { image: { src: "https://m.test/c.png" } } },
+                ),
+                placed,
+            ),
+        ).toMatchObject({
+            input: { restore: { src: "https://m.test/c.png" } },
+        });
+    });
+
+    it("a product's Undo takes the first off, which brings the earlier photo back", () => {
+        const had = state({ photo: "https://m.test/old.png" });
+        expect(
+            product.undo?.(
+                "product:pr1",
+                had,
+                state({ photo: "https://m.test/new.png" }),
+            ),
+        ).toEqual({
+            tool: "place_product_photo",
+            input: { product_id: "pr1", clear: true },
+        });
+    });
+
+    it("says, for a role that can't change it, what isn't theirs", () => {
+        expect(spec.notYoursWords).toBe(
+            "Changing the website isn't part of your role.",
+        );
+        expect(product.notYoursWords).toBe(
+            "Changing products isn't part of your role.",
+        );
+    });
+
+    it("shows the old photo and the new one as old → new on the card", () => {
+        const fields = fieldsOf(
+            state({ photo: null, alt: null }),
+            state({ photo: "https://m.test/new.png", alt: "Aisle" }),
+        );
+        expect(fields).toEqual([
+            {
+                field: "photo",
+                label: "Photo",
+                old: null,
+                new: "https://m.test/new.png",
+            },
+            { field: "alt", label: "Alt text", old: null, new: "Aisle" },
+        ]);
+    });
+});
+
+describe("no role to apply an image (board AIImgStates 7)", () => {
+    function service(allowed: boolean) {
+        const registry = { allows: jest.fn(() => allowed) };
+        const access = { ownerName: jest.fn().mockResolvedValue("Demo Owner") };
+        const drafts = new DraftsService(
+            registry as never,
+            {} as never,
+            access as never,
+            {} as never,
+            {} as never,
+            {} as never,
+        );
+        return { drafts, registry };
+    }
+    const asker = {
+        ctx: { organizationId: "org_1", userId: "u1", role: "MEMBER" },
+    } as never;
+    const turn = { conversationId: "c1", turnId: "t1" };
+
+    it.each([
+        ["place_image", "Changing the website isn't part of your role."],
+        ["place_product_photo", "Changing products isn't part of your role."],
+    ])("%s: no card, one message naming who can", async (name, words) => {
+        const { drafts } = service(false);
+        const run = await drafts.draft(
+            asker,
+            { name } as never,
+            { target: "post_cover" },
+            turn,
+        );
+        expect(run.card).toBeUndefined();
+        expect(run.output).toContain(
+            `"${words} Ask Demo Owner to put it on. This didn't use a question."`,
+        );
+    });
+
+    it("the model can't set Undo's own restore field", async () => {
+        const { drafts } = service(false);
+        const run = await drafts.draft(
+            asker,
+            { name: "place_image" } as never,
+            { restore: { src: "https://evil.test/x.png" } },
+            turn,
+        );
+        expect(run.output).not.toContain("evil.test");
     });
 });

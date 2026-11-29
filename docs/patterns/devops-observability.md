@@ -215,13 +215,20 @@ here when you add a `Map`, a cache or a timer that outlives a request.
   runs to its end; move it to Redis pub/sub before scaling. The stuck-turn
   sweep (`ai/usage/stuck-turns.ts`) runs on a timer in every replica, which
   is safe: one conditional update fails each row once.
+- **Shared in Redis** (`SharedRateLimiter`, 18 Nov 2026): the limits that
+  guard money, sends or outbound work (site codes, enquiries, contact,
+  reports, the waitlist, booking requests and holds, coupon tries, share
+  cards, public pay, shop checkout, the link preview, the WhatsApp code
+  ceiling, the per-person request ceiling). With `REDIS_URL` unset or Redis
+  failing they limit in process and say `rate_limit_open` at WARN.
 - **Per process, and N times looser with N replicas** (each also starts empty
-  on every deploy): every `FixedWindowRateLimiter` (public booking, enquiry,
-  payments, reviews, tools, shop reads, …), Better Auth's own sign-in and code
-  limits (its default memory store), the site-account email-change cap
+  on every deploy): the remaining `FixedWindowRateLimiter`s (shop and site
+  page reads, reviews, tools, …), Better Auth's own sign-in and code limits
+  (its default memory store; the durable per-address code cap covers
+  sign-up and code mails), the site-account email-change cap
   (`site-accounts/email-change.service.ts`) and the sign-in code failure
-  alert (`code-delivery.ts`). Acceptable at two replicas behind the Cloudflare
-  edge rules; move one to `LimitsService` (Redis) the day it's abused.
+  alert (`code-delivery.ts`). Move one to `SharedRateLimiter` the day it's
+  abused.
 
 ## Ask AI's alarms — **Current** (DEC-220, plan 2026-11-13-001 U8)
 
@@ -245,6 +252,34 @@ configured` (WARN) each run and do nothing else: set them in the
   console's Ask AI page. Lines: `ai_spend_alarm warned|halted month=…`,
   `ai_failure_alarm finished=… failed=…`, `ai_owner_alert email … for
 platformAdmin=…`, `ai_grant_end removed|failed request=…`.
+
+## Account phone codes on WhatsApp — **Current** (owner, 19 Nov 2026)
+
+Phone sign-in answers every number alike and sends the WhatsApp code after
+the answer (no number enumeration), so a send that fails tells nobody. The
+back end watches instead (`messaging/whatsapp-signin-health.ts`), counted in
+Redis per 15 minutes (per process without it), with numbers never logged:
+
+- `account_phone_whatsapp_failing failures=… sends=… window=15m top=…`
+  (ERROR): at least `WHATSAPP_FAILURES_MIN` (5) failures and
+  `WHATSAPP_FAILURES_PERCENT` (30) of sends in the window. A failure is a
+  provider refusal at send time or Meta's `failed` status on the webhook for
+  a sign-in message id (remembered a day, counted once). Platform owners are
+  emailed, at most once an hour.
+- `account_phone_whatsapp_account_error reason=…` (ERROR): any one failure
+  that stops every send (Meta's token, permission, account, payment,
+  registration or template codes, `ACCOUNT_LEVEL_CODES`, cited to Meta's
+  error code reference). Emailed once an hour per code.
+- `account_phone_whatsapp_template template=… status=…|quality=…`: Meta's
+  template webhooks for the configured sign-in template
+  (`MSG91_WHATSAPP_TEMPLATE`) only. PAUSED, DISABLED, REJECTED or quality
+  RED is ERROR and emailed once per change; other states are INFO, a
+  components change WARN. Every other template is ignored.
+- `account_phone_whatsapp_ceiling` (ERROR, `account-phone/whatsapp-ceiling.ts`):
+  the platform-wide cap on codes was crossed.
+- The admin console's Health board shows "WhatsApp sign-in codes": the last
+  hour's sends and failures and the last error code, failed past the
+  threshold.
 
 ## After a deploy — **Current** (#1192)
 

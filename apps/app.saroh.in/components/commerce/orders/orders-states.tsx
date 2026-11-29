@@ -10,8 +10,8 @@ import { PartialRead } from "@saroh/ui/failed-read";
 import { backTo, couldntLoad, nothingChanged } from "@saroh/ui/lib/state-copy";
 import { PageHeader } from "@saroh/ui/page-header";
 
+import { IntentLink } from "@saroh/ui/intent-link";
 import { Check, ListFilter, Receipt, RotateCcw, Search } from "lucide-react";
-import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { ShareLinkButton } from "@/components/shared/share-link/share-link-button";
@@ -43,12 +43,15 @@ export function OrdersHeading({
     count,
 }: {
     actions?: ReactNode;
-    /** "12 orders", every order the business has; nothing at none. */
-    count?: string;
+    /**
+     * "12 orders", every order the business has; nothing at none; a bar
+     * while the list is on its way.
+     */
+    count?: ReactNode;
 }) {
     return (
         <PageHeader
-            breadcrumb={["Sell", "Orders"]}
+            breadcrumb={["Orders"]}
             title="Orders"
             count={count}
             className="mb-3"
@@ -83,7 +86,7 @@ export function OrdersFailed({
                 reference={reference}
                 action={
                     <Button asChild variant="ghost" className="wk-press">
-                        <Link href="/">{backTo("Home")}</Link>
+                        <IntentLink href="/">{backTo("Home")}</IntentLink>
                     </Button>
                 }
             />
@@ -146,7 +149,7 @@ export function OrderLocked({ text }: { text: string }) {
                 description={text}
                 action={
                     <Button asChild variant="outline" className="wk-press mt-1">
-                        <Link href="/">Back to Home</Link>
+                        <IntentLink href="/">Back to Home</IntentLink>
                     </Button>
                 }
             />
@@ -166,8 +169,11 @@ export function OrdersEmpty({
     go,
     share = null,
     onNew,
+    everything = null,
 }: {
     query: OrdersQuery;
+    /** Every order the business has: none is the first run, in any view. */
+    everything?: number | null;
     storeName: string | null;
     /** The filter bar's words, to say which filters found nothing (B4). */
     options?: OrderFilterOptions | null;
@@ -186,7 +192,7 @@ export function OrdersEmpty({
      */
     onNew?: () => void;
 }) {
-    const copy = ordersEmptyCopy(query, storeName, options);
+    const copy = ordersEmptyCopy(query, storeName, options, everything);
     const offer = copy.kind === "first-run" ? share : null;
     const Icon =
         copy.kind === "search"
@@ -209,8 +215,16 @@ export function OrdersEmpty({
               : copy.action === "clear-since"
                 ? { label: "Show all orders", patch: { since: null } }
                 : copy.action === "show-all"
-                  ? { label: "Show all orders", patch: { tab: "all" as const } }
-                  : null;
+                  ? {
+                        label:
+                            copy.kind === "search"
+                                ? "Search every order"
+                                : "Show all orders",
+                        patch: { tab: "all" as const },
+                    }
+                  : copy.action === "show-open"
+                    ? { label: "Back to open orders", patch: { older: false } }
+                    : null;
     return (
         <EmptyState
             data-ph-mask=""

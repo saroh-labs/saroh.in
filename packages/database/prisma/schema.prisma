@@ -56,9 +56,16 @@ model User {
   phoneE164       String?   @unique
   phoneVerifiedAt DateTime?
 
+  // Businesses on Free this person may own beyond their one (DEC-227): an
+  // exception staff grant from the console, audited there. Zero for
+  // everyone else.
+  extraFreeBusinesses Int @default(0)
+
   // Relations
   stores       StoreOwner[] // Stores they own
   memberships  Membership[] // Organizations they belong to
+  // Post revisions they saved (editor redesign U17a).
+  postRevisionsSaved PostRevision[] @relation("PostRevisionSavedBy")
   storeMembers StoreMembers[] // Staff positions
 
   // Project-level access (S1-010): team memberships and direct project grants
@@ -141,6 +148,30 @@ model SignInEmailChange {
   @@index([newEmail])
 }
 
+// OwnerChangeRequest: Saroh staff asked to make someone an Owner of a
+// business, or to move or remove an Owner (review F3). It waits until a
+// second, different staff member confirms; only then does it apply.
+model OwnerChangeRequest {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  // The member it changes. Staff user ids below are not foreign keys: the
+  // record outlives a staff account.
+  userId            String
+  kind              String // "ROLE" | "REMOVE"
+  role              String? // the new role, for ROLE
+  fromRole          String
+  reason            String
+  requestedByUserId String
+  confirmedByUserId String?
+  confirmedAt       DateTime?
+
+  createdAt DateTime @default(now())
+
+  @@index([organizationId, confirmedAt])
+}
+
 // Organization: the sole tenant root (DEC-005 / ADR-001). Owns Stores and
 // carries Membership. Renamed from the former optional Workspace grouping.
 
@@ -171,6 +202,11 @@ model Organization {
   // it after that. Code reads it from here, never from the address a request
   // came through.
   edition Edition @default(INDIA)
+  // Set when it moved to Free (or gained an owner, or was restored) while an
+  // owner already owned as many Free businesses on its edition as they may
+  // (DEC-227): it keeps everything but its websites take no orders or
+  // bookings while that owner is still over. Null for every other business.
+  freeLimitPausedAt DateTime?
   // ISO 4217, chosen at setup by a Global business: its one currency. Null for
   // a business from before, whose currency comes from what it sells (DEC-030).
   currency String?
@@ -317,6 +353,12 @@ model Organization {
   // A site's QR codes and their daily scan counts.
   qrCodes              QrCode[]
   sharePosts           SharePost[]
+  // Saroh Social: channels, posts and their deliveries.
+  socialChannels       SocialChannel[]
+  socialConnectChoices SocialConnectChoice[]
+  socialPosts          SocialPost[]
+  socialDeliveries     SocialDelivery[]
+  socialRequests       SocialRequest[]
   // Ask AI (DEC-220): conversations, their usage, and the business's settings.
   aiConversations      AiConversation[]
   aiMessages           AiMessage[]
@@ -328,11 +370,20 @@ model Organization {
   aiRequests           AiRequest[]
   aiReports            AiReport[]
   siteLinks            SiteLink[]
+  siteRedirects        SiteRedirect[]
+  siteChangeApprovals  SiteChangeApproval[]
+  postRevisions        PostRevision[]
   siteDraftSnapshots   SiteDraftSnapshot[]
   siteReviewPageViews  SiteReviewPageView[]
   qrScanDays           QrScanDay[]
   // What customers reported about this business at saroh.in/customers.
   businessReports      BusinessReport[]
+  // Google Calendar (#1047, #1048): each person's connection, the calendars
+  // they chose, the events Saroh made and the busy times read.
+  googleCalendarConnections GoogleCalendarConnection[]
+  googleCalendarLinks       GoogleCalendarLink[]
+  googleCalendarEvents      GoogleCalendarEvent[]
+  googleCalendarBusy        GoogleCalendarBusy[]
 
   // Subdomain / custom-domain claims (S2-007). Each Domain is org-owned and its
   // `hostname` is globally unique, so a hostname maps to at most one org.
@@ -388,6 +439,7 @@ model Organization {
   // outbound messages, delivery records, per-contact channel consent, and the
   // new-lead automation rules (S6-003).
   communicationProviders CommunicationProvider[]
+  ownerChangeRequests    OwnerChangeRequest[]
   messages               Message[]
   deliveries             Delivery[]
   consents               Consent[]
@@ -681,6 +733,12 @@ model BusinessProfile {
   // home, and a business with a location customers visit shows that
   // instead. Read only while no such location has an address.
   siteShowsRegisteredAddress Boolean @default(false)
+
+  // Who may join a booking's Google Meet without knocking, for the whole
+  // business (DEC-233): RESTRICTED | TRUSTED | OPEN; a service or a booking
+  // may say otherwise. Null: RESTRICTED. CHECKed.
+  meetAccess String?
+
   // The registered address's place on Google Maps (DEC-128): what "Get
   // directions" opens on the website while that address is the one shown.
   // One canonical address on Google's own map hosts
@@ -759,6 +817,10 @@ model Membership {
 
   // The staff member this team member is on the diary as, if any (U3).
   staffMember StaffMember?
+
+  // Their Google accounts in this business (#1047): one a row, as many as
+  // the plan's `googleAccountsPerPerson` allows (DEC-233).
+  googleCalendarConnections GoogleCalendarConnection[]
 
   // Extra permissions for this one person, on top of their role (F17,
   // DEC-039). Action keys, like OrganizationRole.actions: unknown strings are
@@ -908,6 +970,14 @@ model OrganizationInvitation {
 }
 
 // ============================================================================
+/// Which media bucket a stored file is in (owner, 22 Nov 2026).
+enum MediaBucket {
+  /// The environment's main bucket (`R2_BUCKET`).
+  MAIN
+  /// Global businesses' own bucket (`R2_GLOBAL_BUCKET`).
+  GLOBAL
+}
+
 model Media {
   id             String       @id @default(cuid())
   organizationId String
@@ -919,6 +989,20 @@ model Media {
   filename    String
   purpose     String? // logical bucketing, e.g. product-image, avatar
   status      String  @default("PENDING") // PENDING → READY, or FAILED when the bytes are not what the type says
+
+  // Made in the merchant's browser at upload (DEC-246); null on an older
+  // upload, or one from the API, MCP or `upload_image`, kept as sent.
+  width       Int? // the stored (full) copy's size in pixels
+  height      Int?
+  placeholder String? // ThumbHash, base64, at most 64 characters
+  variants    Json? // the smaller WebP copies: [{ width, key, bytes }], narrowest first
+  // The copies' bytes together: the plan's storage counts sizeBytes + this.
+  variantBytes Int @default(0)
+
+  // The bucket it was written to (owner, 22 Nov 2026): a Global business's
+  // own once R2_GLOBAL_BUCKET is set, the main one before and for India.
+  // Every later read or delete goes there, never by the business's edition.
+  bucket MediaBucket @default(MAIN)
 
   uploadedByUserId String?
 
@@ -937,8 +1021,14 @@ model Media {
   siteIcons      Site[]            @relation("SiteIcon")
   // The posts the business made with it (Create post).
   sharePosts     SharePost[]       @relation("SharePostMedia")
+  // The pages that use it as their own share image.
+  pageShareImages Page[]           @relation("PageShareImage")
+  // The team members whose profile photo it is.
+  staffPhotos     StaffMember[]    @relation("StaffPhoto")
 
   @@index([organizationId])
+  // The sweep of uploads never confirmed (M-5, DEC-227).
+  @@index([status, createdAt])
 }
 
 // "Download your data" (owner, 9 Oct, DEC-120): one zip of a business's
@@ -960,6 +1050,8 @@ model DataExport {
 
   // Where the zip is, once READY; cleared when it expires.
   storageKey String?
+  // The bucket the zip went to: its business's edition's (owner, 22 Nov 2026).
+  bucket     MediaBucket @default(MAIN)
   sizeBytes  BigInt?
   // What it holds: rows per file, and media files put in or left out.
   counts     Json?
@@ -2400,12 +2492,72 @@ model Post {
   // Reviewers' notes on it (DEC-200 U8), not the public's `comments`.
   reviewNotes SiteComment[]
 
+  // The cover's description for people who can't see it, and the post's own
+  // Google title, Google text and share image (editor redesign U17a). Null
+  // falls back to the title, the short description and the cover.
+  imageAlt       String?
+  seoTitle       String?
+  seoDescription String?
+  shareImageUrl  String?
+
+  // Publish post › Later: when the `post.go_live` job puts the draft live,
+  // and who asked (it publishes as them). Cleared when it runs, is cancelled,
+  // or the post is published or taken off by hand.
+  scheduledAt       DateTime?
+  scheduledByUserId String?
+
+  // Links this post was live at before its link changed. Each forwards (308)
+  // to the current one while no live post holds it (page links do the same
+  // through SiteRedirect, KTD-3).
+  oldSlugs String[] @default([])
+
+  revisions PostRevision[]
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@unique([siteId, slug])
   @@index([siteId])
   @@index([authorId])
+}
+
+/**
+ * A post as it stood at one moment (editor redesign U17a): one an hour while
+ * it is being written, plus one for each named event (`reason`), for History
+ * and Compare. Restore makes one the draft. Appended, never updated.
+ * Approval (O7, not built) adds reasons `sent`/`approved`, with the request's
+ * words in `note`; the verdict itself is a SiteChangeApproval on `post:<id>`.
+ */
+model PostRevision {
+  id     String @id @default(cuid())
+  postId String
+  post   Post   @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  title          String
+  content        String  @db.Text
+  excerpt        String?
+  image          String?
+  imageAlt       String?
+  seoTitle       String?
+  seoDescription String?
+  shareImageUrl  String?
+  slug           String
+  categoryId     String?
+  authorId       String?
+
+  savedByUserId String?
+  savedBy       User?    @relation("PostRevisionSavedBy", fields: [savedByUserId], references: [id], onDelete: SetNull)
+  // autosave | published | restored | ask_ai | not_published (`post-revisions.ts`).
+  reason        String
+  // Why, in words: a schedule that didn't go live says why here.
+  note          String?
+  createdAt     DateTime @default(now())
+
+  @@index([postId, createdAt])
+  @@index([organizationId])
 }
 
 /**
@@ -2986,7 +3138,8 @@ model PlatformAdmin {
   id String @id @default(cuid())
 
   userId String @unique
-  user   User   @relation("PlatformAdminUser", fields: [userId], references: [id], onDelete: Cascade)
+  // Restrict: deleting a staff account must not erase its grant history (review B, A5).
+  user   User   @relation("PlatformAdminUser", fields: [userId], references: [id], onDelete: Restrict)
 
   roleAssignments PlatformAdminRoleAssignment[]
   accessSessions  AdminAccessSession[]
@@ -3518,6 +3671,10 @@ model AdminAuditEvent {
   reason         String?
   outcome        String
   correlationId  String?
+  // Where the request came from (review B1): address, browser, session.
+  ipAddress      String?
+  userAgent      String?
+  sessionId      String?
   // Optional because read events are not commands. Mutation events always set
   // this key so retries become transactionally idempotent.
   idempotencyKey String? @unique
@@ -3531,6 +3688,7 @@ model AdminAuditEvent {
   @@index([actorUserId, createdAt])
   @@index([organizationId, createdAt])
   @@index([targetType, targetId, createdAt])
+  @@index([sessionId])
 }
 
 // An operator's note on one Organization, written in the admin console and
@@ -4084,6 +4242,10 @@ model Site {
   // The site's QR codes: short links at `/q/<code>` on its Saroh address.
   qrCodes          QrCode[]
   siteLinks        SiteLink[]
+  // Old page links that forward to a page (page links forward, KTD-3).
+  redirects        SiteRedirect[]
+  // A reviewer's, admin's or owner's verdict on one change (DEC-226, U9).
+  changeApprovals  SiteChangeApproval[]
   // What Undo puts back after starter content was copied in (DEC-182).
   draftSnapshots   SiteDraftSnapshot[]
   // "Tell me when it's back" asked on this site (DEC-174 U23).
@@ -4094,6 +4256,13 @@ model Site {
   // succeed only for an approved test release, unless an owner overrides,
   // and the override is recorded. Only an owner turns it on or off.
   publishNeedsApproval Boolean        @default(false)
+
+  // Who last changed each part of the draft that has no row of its own to
+  // carry it (change units, website area U7): `{ "<unit key>": { userId, at } }`
+  // for site settings ("site:footer"), removed sections and deleted pages.
+  // Null = nothing stamped yet ("Earlier changes").
+  draftEditors Json?
+
   // Who may review this site (#276).
   reviewers            SiteReviewer[]
 
@@ -4190,6 +4359,24 @@ model Page {
   // it had.
   inMenu Boolean @default(true)
 
+  // The page's own Google title and text and share image (KTD-7). Draft like
+  // every page setting: they reach visitors with the next publish. Unset
+  // falls back to the site's.
+  seoTitle          String?
+  seoDescription    String?
+  // From the photo library, its address taken when chosen (as the site
+  // icon's is), or a pasted address with no library object behind it.
+  shareImageMediaId String?
+  shareImageMedia   Media?  @relation("PageShareImage", fields: [shareImageMediaId], references: [id], onDelete: SetNull)
+  shareImageUrl     String?
+  // "Show on Google" off: the page asks search engines not to list it.
+  noindex           Boolean @default(false)
+
+  // Who last changed this page's settings, and when (for "changed by" on
+  // the Publish sheet). A plain id, as `SiteLink.createdByUserId` is.
+  settingsEditedByUserId String?
+  settingsEditedAt       DateTime?
+
   @@unique([siteId, path])
   @@unique([siteId, kind], map: "Page_siteId_module_kind_key", where: raw("kind <> 'FREE'"))
   @@index([siteId])
@@ -4269,6 +4456,10 @@ model SiteComment {
   postId    String?
   post      Post?   @relation(fields: [postId], references: [id], onDelete: SetNull)
   postTitle String?
+
+  // The words on the page the note is pinned to, as they were when it was
+  // written (editor redesign U17a). Null: about the whole section or post.
+  quote String?
 
   @@index([siteId, resolvedAt])
   @@index([pageId, sectionKey])
@@ -4484,6 +4675,12 @@ model Section {
   // its copy in the draft, and is simply left OUT of the published snapshot.
   // That is what lets a merchant park a section without deleting the work.
   hidden Boolean @default(false)
+
+  // Who last changed this section's content, place or visibility, and when
+  // (change units, website area U7). Carried by `key` across the
+  // delete-and-recreate of every save; a plain id, as on `Page`.
+  lastEditedByUserId String?
+  lastEditedAt       DateTime?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -4770,6 +4967,69 @@ model SiteTrackingSettings {
 /// Insights › Where customers come from; any other `ref` a visit carries
 /// counts under its group with no label. Archived, never deleted, so the
 /// figures a label already counted keep their name.
+// How an old page link came to forward (KTD-3): AUTO when a published
+// page's link changed, OWN when the merchant added one (an old site's link).
+enum SiteRedirectSource {
+  AUTO
+  OWN
+}
+
+// An old page link that forwards to a page on the same site. Draft: rows
+// reach the site in the next publish's snapshot (`redirects`), never read
+// live. AUTO rows never expire (owner, O2); `removedAt` takes a row out of
+// the next publish and frees its old link.
+model SiteRedirect {
+  id     String @id @default(cuid())
+  siteId String
+  site   Site   @relation(fields: [siteId, organizationId], references: [id, organizationId], onDelete: Cascade)
+
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  fromPath String
+  toPath   String
+  source   SiteRedirectSource
+
+  createdByUserId String?
+  createdAt       DateTime  @default(now())
+  removedAt       DateTime?
+
+  // One forward per old link on a site among rows not removed.
+  @@unique([siteId, fromPath], map: "SiteRedirect_siteId_fromPath_live_key", where: raw("\"removedAt\" IS NULL"))
+  @@index([organizationId, siteId])
+}
+
+/**
+ * A verdict on one change waiting to go live (DEC-226, website area U9):
+ * a reviewer, an admin or the owner approves it, or asks for changes with a
+ * reason. Bound to the change unit's key and fingerprint (`change-units.ts`),
+ * so a later edit to that change voids it. Appended, never updated: the
+ * newest row for a key is its state.
+ */
+model SiteChangeApproval {
+  id     String @id @default(cuid())
+  siteId String
+  site   Site   @relation(fields: [siteId, organizationId], references: [id, organizationId], onDelete: Cascade)
+
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  // `section:<pageId>:<key>`, `page:<pageId>` or `site:<kind>`.
+  unitKey         String
+  // What the unit would publish when the verdict was given.
+  unitFingerprint String
+  byUserId        String
+  // APPROVED | CHANGES_REQUESTED
+  outcome         String
+  // What needs changing: required with CHANGES_REQUESTED.
+  reason          String?
+  createdAt       DateTime @default(now())
+
+  @@index([organizationId, siteId, createdAt])
+  // The newest verdict per unit, read for the units at hand (04 W3).
+  @@index([organizationId, siteId, unitKey, createdAt])
+}
+
 model SiteLink {
   id     String @id @default(cuid())
   siteId String
@@ -4889,6 +5149,241 @@ model QrScanDay {
 
   @@id([qrCodeId, day])
   @@index([organizationId])
+}
+
+// ============================================================================
+// SAROH SOCIAL (plan saroh-social 2026-11-18-001): Saroh posts for the
+// business to its Instagram, Facebook Page and Threads.
+// ============================================================================
+
+enum SocialChannelKind {
+  INSTAGRAM
+  FACEBOOK
+  THREADS
+}
+
+enum SocialChannelStatus {
+  CONNECTED
+  // A token Meta refused or revoked, or a Threads grant that ended: posts
+  // to it wait until someone reconnects.
+  NEEDS_ATTENTION
+}
+
+enum SocialPostStatus {
+  DRAFT
+  SCHEDULED
+  PUBLISHING
+  DONE
+  PARTLY_DONE
+  FAILED
+  CANCELLED
+}
+
+enum SocialDeliveryStatus {
+  WAITING
+  POSTING
+  POSTED
+  FAILED
+  // Saroh asked the platform to publish and didn't hear back: checked on
+  // the platform for the post's ref before anything is sent again.
+  UNKNOWN
+}
+
+/// One connected account of each kind per business (the unique is the
+/// "one of each" rule). The token is sealed to the row under
+/// SOCIAL_ENC_KEY and never leaves the API.
+model SocialChannel {
+  id String @id @default(cuid())
+
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  kind           SocialChannelKind
+  // The account Saroh posts as: the Instagram account, the Page, the
+  // Threads profile.
+  accountId      String
+  // Who signed in at Meta (the Threads user, or the Facebook user who
+  // chose the Page or the Instagram account): what Meta's deauthorize and
+  // data deletion callbacks name.
+  platformUserId String
+  // "@chaiandcrumb", or the Page's name.
+  handle         String
+  avatarUrl      String?
+  // Instagram only: the Facebook Page the account is linked to, whose
+  // (non-expiring) Page token Saroh posts with.
+  pageId         String?
+
+  tokenCiphertext String?
+  tokenIv         String?
+  tokenAuthTag    String?
+  tokenIssuedAt   DateTime?
+  // Null for a Page token (Facebook, Instagram), which doesn't expire.
+  tokenExpiresAt  DateTime?
+  // Threads only: when Meta's grant itself ends (90 days, extended by a
+  // refresh for a public profile).
+  grantExpiresAt  DateTime?
+
+  status          SocialChannelStatus @default(CONNECTED)
+  // Why it needs attention ("revoked", "expired", "grant-ended") and since when.
+  attentionReason String?
+  attentionAt     DateTime?
+
+  // The waiting `social.refresh` job, so a reconnect's chain replaces it.
+  refreshJobId String?
+
+  connectedByUserId String?
+  connectedAt       DateTime @default(now())
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  deliveries SocialDelivery[]
+
+  @@unique([organizationId, kind])
+  @@index([kind, platformUserId])
+}
+
+/// A Facebook sign-in that manages several Pages: the Pages and their
+/// tokens, sealed, for ten minutes while the person picks one.
+model SocialConnectChoice {
+  id String @id @default(cuid())
+
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  userId         String
+  kind           SocialChannelKind
+  platformUserId String
+
+  choicesCiphertext String
+  choicesIv         String
+  choicesAuthTag    String
+
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([organizationId, userId])
+}
+
+/// A post Saroh publishes: what it says and shows, and when. Each channel
+/// it goes to has its own delivery, which holds the result.
+model SocialPost {
+  id String @id @default(cuid())
+
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  createdByUserId String?
+
+  // What it is about: product | service | post | offer | book | review |
+  // own, and the item's slug or id (none for own words).
+  sourceKind String
+  sourceRef  String?
+  // The item's name as lists show it ("Mango cheesecake").
+  title      String  @default("")
+
+  // The picture: a Share card (card) or the business's own photo (photo).
+  picture   String  @default("card")
+  cardStyle String  @default("photo")
+  // post (4:5) or square (1:1).
+  size      String  @default("post")
+  headline  String?
+  mediaId   String?
+  // The JPEG Saroh drew and stored for Meta to fetch.
+  imageKey  String?
+  imageUrl  String?
+
+  caption  String @default("")
+  // A channel's own caption, by kind: { "THREADS": "…" }.
+  captions Json?
+  // Where the link goes on the business's own site, and its `ref`
+  // (`social-<letters>`), which the site's visits count.
+  linkPath String @default("/")
+  ref      String
+
+  status       SocialPostStatus @default(DRAFT)
+  publishAt    DateTime?
+  zone         String?
+  // The waiting `social.publish` job: a run of any other is a no-op.
+  publishJobId String?
+  // "Remove from Saroh" on a post that went out: hidden, still counted in
+  // its month (it was posted), never deleted from the platform.
+  removedAt    DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  deliveries SocialDelivery[]
+
+  @@unique([organizationId, ref])
+  @@index([organizationId, publishAt])
+  @@index([organizationId, status])
+}
+
+/// One post on one channel: its state and the platform's answer.
+model SocialDelivery {
+  id String @id @default(cuid())
+
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  postId String
+  post   SocialPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  kind      SocialChannelKind
+  // The channel it goes to; null once that channel is disconnected.
+  channelId String?
+  channel   SocialChannel?    @relation(fields: [channelId], references: [id], onDelete: SetNull)
+
+  status SocialDeliveryStatus @default(WAITING)
+
+  // Instagram and Threads: the container made, and how often its status
+  // was read.
+  containerId String?
+  checks      Int     @default(0)
+  attempts    Int     @default(0)
+
+  platformPostId String?
+  permalink      String?
+  // Why it didn't post, or why it waits: a code the screens word.
+  reason         String?
+  // A limit's: when the platform will take it again.
+  retryAfter     DateTime?
+  lastTriedAt    DateTime?
+  postedAt       DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([postId, kind])
+  @@index([channelId, status])
+  @@index([organizationId, status])
+}
+
+/// "Request more" at the monthly post limit: one a business a month.
+model SocialRequest {
+  id String @id @default(cuid())
+
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  userId    String
+  windowKey String
+  createdAt DateTime @default(now())
+
+  @@unique([organizationId, windowKey])
+}
+
+/// Meta's data deletion callback: what was deleted for whom, read by the
+/// public status page by its code. Names no business and no person.
+model SocialDeletion {
+  id String @id @default(cuid())
+
+  code     String            @unique
+  kind     SocialChannelKind
+  // How many connections were deleted with their tokens.
+  channels Int
+
+  createdAt DateTime @default(now())
 }
 
 /// A post the business wrote itself in Create post (#1378, plan
@@ -5026,6 +5521,9 @@ model Contact {
   lastName  String?
   phone     String?
   company   String?
+  // Their GSTIN, saved by them in their site account's details (R16). Copied
+  // onto an invoice when it is made; an issued one keeps what it had.
+  gstin     String?
 
   // Free-form provenance, e.g. "enquiry:form:<id>" — where this contact first
   // entered the CRM. Never a tenant boundary; informational only.
@@ -5526,6 +6024,13 @@ model Service {
   // (`Booking.locationType`).
   locationType String  @default("IN_PERSON")
   meetingUrl   String?
+  // Where an online booking's link comes from (#1048): MANUAL, the typed
+  // `meetingUrl` above; GOOGLE_MEET, a link of its own per booking, made
+  // on the Google Calendar of the person who takes it. CHECKed.
+  meetingLink  String  @default("MANUAL")
+  // Who may join its Meet links without knocking (DEC-233): RESTRICTED |
+  // TRUSTED | OPEN. Null: the business's. CHECKed.
+  meetAccess   String?
 
   availabilityRules AvailabilityRule[]
   bookings          Booking[]
@@ -5715,6 +6220,19 @@ model Booking {
   order       Order?  @relation(fields: [orderId], references: [id], onDelete: SetNull)
   visitNumber Int?
 
+  // This booking's own meeting link (#1048): a Google Meet link made for it
+  // alone. Null: the service's typed link in the snapshot, as before.
+  meetingUrl          String?
+  // Where this booking's link comes from, when chosen for it (DEC-233):
+  // GOOGLE_MEET (a Meet of its own, whatever the service says) or MANUAL
+  // (a link pasted into `meetingUrl`). Null: the service's. CHECKed.
+  meetingLink         String?
+  // Who may join its Meet without knocking: RESTRICTED | TRUSTED | OPEN.
+  // Null: the service's, then the business's. CHECKed.
+  meetAccess          String?
+  // The event Saroh keeps for it on the Google Calendar of whoever takes it.
+  googleCalendarEvent GoogleCalendarEvent?
+
   // A given idempotency key yields at most one booking per service.
   @@unique([serviceId, idempotencyKey])
   // One live booking per visit of a treatment (E9): two people booking
@@ -5762,6 +6280,17 @@ model StaffMember {
   status     String    @default("ACTIVE") // ACTIVE | ARCHIVED — archived take no new bookings
   archivedAt DateTime?
 
+  // "Show on Our team" (DEC-248): the person's name and role on a website's
+  // Our team page. Off until they, or an owner for them, switch it on.
+  showOnTeamPage Boolean @default(false)
+
+  // Their own face and a few words (23 Nov 2026): set by them, or by an
+  // owner or admin for them. The photo is a library image (purpose
+  // `staff-photo`); Our team, the diary and the booking page read both live.
+  photoMediaId String?
+  photoMedia   Media?  @relation("StaffPhoto", fields: [photoMediaId], references: [id], onDelete: SetNull)
+  about        String? @db.Text // at most 600 characters, held in the API
+
   services          StaffService[]
   hours             StaffHours[]
   timeOff           StaffTimeOff[]
@@ -5782,6 +6311,8 @@ model StaffMember {
   latestBookingMinutes Int? // the notice they need before a start
   gapMinutes           Int? // kept clear between their bookings
   ruleRequests         StaffRuleRequest[]
+  // Their busy times read from Google (#1047): they block slots.
+  googleCalendarBusy   GoogleCalendarBusy[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -6540,6 +7071,8 @@ model AnalyticsDailyAggregate {
 
   @@unique([organizationId, siteId, date, type, dimension, dimensionValue])
   @@index([organizationId, type, date])
+  // When a kind first counted by page: one probe, not every path row (04 W6).
+  @@index([organizationId, siteId, type, dimension, date])
 }
 
 /// Insights' "Not now" on a suggestion (DEC-171, #1087): one person put off
@@ -8707,7 +9240,12 @@ model PricingCoupon {
 
   // Taken off each month for `months` months (monthly), or off the first
   // yearly charge as `months` months' worth, capped at that charge (U16).
+  // Zero on a percent coupon.
   discountPaise   Int
+  // Or a whole percent (1-90) off the plan's monthly price before tax, the
+  // same way (owner, 18 Nov 2026); null: an amount coupon. One or the
+  // other (`PricingCoupon_amounts_positive`).
+  percentOff      Int?
   months          Int
   // Catalogue plan ids it applies to.
   planIds         String[]
@@ -8718,6 +9256,10 @@ model PricingCoupon {
   razorpayOfferId String?
 
   active         Boolean   @default(true)
+  // Taken off at checkout with no code typed (owner, 18 Nov 2026): at most
+  // one active, non-archived automatic coupon per edition and plan
+  // (`CouponsService`); a typed code wins over it.
+  automatic      Boolean   @default(false)
   maxRedemptions Int
   expiresAt      DateTime?
   archivedAt     DateTime?
@@ -9931,6 +10473,12 @@ model AiConversation {
   titleIv         String?
   titleAuthTag    String?
 
+  // The page it was started on ({ kind, label }, AF 9), sealed: a label can
+  // be a customer's name. None: about the whole business.
+  aboutCiphertext String?
+  aboutIv         String?
+  aboutAuthTag    String?
+
   lastMessageAt DateTime @default(now())
   createdAt     DateTime @default(now())
 
@@ -10235,4 +10783,129 @@ model AskAiDraft {
 
   @@index([organizationId, userId, createdAt])
   @@index([conversationId])
+}
+
+// ============================================================================
+// GOOGLE CALENDAR (#1047, #1048)
+// ============================================================================
+//
+// One person, in one business, connects their Google account through
+// Saroh's own consent (the API's, not sign-in's). Their bookings are copied
+// to the calendar they write to, and busy times on the calendars they check
+// block their slots. Every table is the business's, under RLS.
+
+// A person's Google connection in one business. Only the refresh token is
+// kept, sealed with CALENDAR_ENC_KEY (a DEC-214 ring: the key's id travels
+// in the ciphertext) and bound to this row; access tokens live in memory
+// for one job. A person may have several (one Google account a row,
+// DEC-233). Disconnecting drops the token and keeps the row as
+// DISCONNECTED with its event records, so the same account connected
+// again picks its events back up.
+model GoogleCalendarConnection {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  membershipId   String
+  membership     Membership   @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+
+  // The Google account it reaches, as Google said at consent.
+  googleEmail String
+
+  // The refresh token, sealed. Null once Google refused it (LAPSED).
+  tokenCiphertext String?
+  tokenIv         String?
+  tokenAuthTag    String?
+
+  // The scopes Google granted; a person may untick one at consent.
+  scopes String[] @default([])
+
+  // CONNECTED | LAPSED (Google refused the token: reconnect) |
+  // DISCONNECTED (the person stopped it: no token, events left as they
+  // were), CHECKed.
+  status   String    @default("CONNECTED")
+  lapsedAt DateTime?
+
+  // When busy times were last read; older than two hours reads as behind.
+  busyRefreshedAt DateTime?
+  // The last thing that went wrong, in words, never a token or an email.
+  lastError       String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  calendars GoogleCalendarLink[]
+  events    GoogleCalendarEvent[]
+  busy      GoogleCalendarBusy[]
+
+  @@unique([membershipId, googleEmail])
+  @@index([organizationId])
+}
+
+// A calendar the person chose: Saroh writes their bookings to the one
+// `writeTo` calendar, and reads busy times from every `checkBusy` one.
+model GoogleCalendarLink {
+  id             String                   @id @default(cuid())
+  organizationId String
+  organization   Organization             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  connectionId   String
+  connection     GoogleCalendarConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  calendarId String
+  name       String
+  writeTo    Boolean @default(false)
+  checkBusy  Boolean @default(false)
+
+  createdAt DateTime @default(now())
+
+  @@unique([connectionId, calendarId])
+  // One calendar to write to per connection.
+  @@unique([connectionId], map: "GoogleCalendarLink_one_write", where: raw("\"writeTo\""))
+  @@index([organizationId])
+}
+
+// The event Saroh made in Google for one booking, and its Meet link.
+model GoogleCalendarEvent {
+  id             String                   @id @default(cuid())
+  organizationId String
+  organization   Organization             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  bookingId      String                   @unique
+  booking        Booking                  @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  connectionId   String
+  connection     GoogleCalendarConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  calendarId String
+  eventId    String
+  meetUrl    String?
+  // Who may join the Meet without knocking (DEC-233): what Saroh last asked
+  // for, and what Google then said it is (a personal Gmail host may keep
+  // TRUSTED). RESTRICTED | TRUSTED | OPEN, CHECKed.
+  meetAccessAsked String?
+  meetAccess      String?
+  // The booking changed while its event sat on an account Saroh no longer
+  // reaches (disconnected or lapsed, DEC-233): the event in Google is out
+  // of date. Cleared once Saroh writes it again.
+  outOfDateAt     DateTime?
+  syncedAt   DateTime @default(now())
+
+  @@index([organizationId])
+  @@index([connectionId])
+}
+
+// A busy time read from Google for one person, replaced whole on each read.
+model GoogleCalendarBusy {
+  id             String                   @id @default(cuid())
+  organizationId String
+  organization   Organization             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  connectionId   String
+  connection     GoogleCalendarConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  // Whose slots it blocks: the connection's person on the diary.
+  staffId        String
+  staff          StaffMember              @relation(fields: [staffId], references: [id], onDelete: Cascade)
+
+  startAt DateTime
+  endAt   DateTime
+
+  @@index([organizationId])
+  @@index([connectionId])
+  @@index([staffId, startAt])
 }

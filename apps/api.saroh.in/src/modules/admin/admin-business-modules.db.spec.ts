@@ -52,6 +52,11 @@ jest.mock("../../common/guards/better-auth.guard", () => {
                     );
                 }
                 request.user = user;
+                // A fresh sign-in, as the admin guard asks (review A2).
+                (request as { session?: unknown }).session = {
+                    id: `sess-${String(id)}`,
+                    createdAt: new Date(),
+                };
                 return true;
             }
         },
@@ -84,6 +89,7 @@ import {
     PLAN_LIMITS_OFF_NOTE,
 } from "./admin-business-modules.service";
 import { AdminLifecycleService } from "./admin-lifecycle.service";
+import { AdminMediaService } from "./admin-media.service";
 import { AdminOrganizationViewService } from "./admin-organization-view.service";
 import { AdminOrganizationsController } from "./admin-organizations.controller";
 import { AdminOrganizationsService } from "./admin-organizations.service";
@@ -203,6 +209,7 @@ beforeAll(async () => {
             { provide: AdminLifecycleService, useValue: {} },
             { provide: AdminOverridesService, useValue: {} },
             { provide: AdminSiteTrackersService, useValue: {} },
+            { provide: AdminMediaService, useValue: {} },
         ],
     }).compile();
     app = moduleRef.createNestApplication({ logger: false });

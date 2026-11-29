@@ -1,17 +1,15 @@
+import { IntentLink } from "@saroh/ui/intent-link";
 import { ArrowLeft } from "lucide-react";
-import Link from "next/link";
 
+import type { MeetSetup } from "@/components/services/service-fields/where-field";
 import type { PlanLock } from "@/lib/billing/access";
 import type { GstPriceMode } from "@/lib/gst/price-mode";
 import type { PriceHistoryPage } from "@/lib/price-history/words";
+import type { ServicePerson } from "@/lib/services/queries";
 import type { AvailabilityRule, Service } from "@/lib/services/service";
 import type { ServiceUsage } from "@/lib/services/usage";
 import type { ShareSetup } from "@/lib/share-item/share";
-import type {
-    BookingPaymentView,
-    StaffView,
-    WeeklyRange,
-} from "@/lib/staff/types";
+import type { BookingPaymentView, WeeklyRange } from "@/lib/staff/types";
 
 /** What the Service Editor is handed, new or saved. */
 export interface EditorProps {
@@ -36,7 +34,7 @@ export interface EditorProps {
     /** Null when the service's own hours couldn't be read. */
     rules: AvailabilityRule[] | null;
     /** Null when the people on the diary couldn't be read. */
-    staff: StaffView[] | null;
+    staff: ServicePerson[] | null;
     /** Null when the bookings couldn't be counted. */
     usage: ServiceUsage | null;
     /** The business's currency. */
@@ -68,6 +66,8 @@ export interface EditorProps {
      * read. Null or left out when either isn't live: no Share button.
      */
     share?: { setup: ShareSetup; bookUrl: string } | null;
+    /** Google Meet per booking, when Google Calendar is on here (DEC-233). */
+    meet?: MeetSetup | null;
 }
 
 export const SERVICES_HREF = "/services";
@@ -75,12 +75,12 @@ export const SERVICES_HREF = "/services";
 /** "‹ Services", over the page's title. */
 export function BackToServices() {
     return (
-        <Link
+        <IntentLink
             href={SERVICES_HREF}
             className="mb-2 inline-flex items-center gap-1 rounded-sm text-[12.5px] text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring coarse:min-h-11"
         >
             <ArrowLeft aria-hidden className="size-3.5" />
             Services
-        </Link>
+        </IntentLink>
     );
 }

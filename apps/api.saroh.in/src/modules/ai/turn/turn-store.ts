@@ -34,6 +34,8 @@ export interface TurnFinish {
     card?: { kind: string; data: Record<string, unknown> };
     /** Reads' cards shown under the answer, kept with it. */
     cards?: { kind: string; data: Record<string, unknown> }[];
+    /** The next steps under the answer, kept with it. */
+    next?: { label: string; text: string }[];
     outcome: AiTurnOutcome;
     counted: boolean;
     stopped: boolean;
@@ -79,8 +81,21 @@ export class TurnStore {
         ctx: OrganizationContext,
         data: Omit<TurnConversation, "id" | "organizationId">,
         firstQuestion?: string,
+        /** The page it was started on (AF 9), sealed: a label can be a name. */
+        about?: { kind: string; label: string },
     ): Promise<TurnConversation> {
         const id = randomUUID();
+        const where = {
+            organizationId: ctx.organizationId,
+            conversationId: id,
+            rowId: id,
+        };
+        const sealedAbout = about
+            ? sealAiText(
+                  JSON.stringify({ kind: about.kind, label: about.label }),
+                  { ...where, field: "about" },
+              )
+            : null;
         const title = firstQuestion ? conversationTitle(firstQuestion) : "";
         const sealed = title
             ? sealAiText(title, {
@@ -102,6 +117,13 @@ export class TurnStore {
                               titleCiphertext: sealed.ciphertext,
                               titleIv: sealed.iv,
                               titleAuthTag: sealed.authTag,
+                          }
+                        : {}),
+                    ...(sealedAbout
+                        ? {
+                              aboutCiphertext: sealedAbout.ciphertext,
+                              aboutIv: sealedAbout.iv,
+                              aboutAuthTag: sealedAbout.authTag,
                           }
                         : {}),
                 },
@@ -138,8 +160,12 @@ export class TurnStore {
             const history: AiMessage[] = [];
             let question: string | null = null;
             for (const m of messages) {
-                if (m.role === "USER") question = m.text;
-                else if (m.role === "ASSISTANT" && question && m.text) {
+                if (m.role === "USER") {
+                    // Earlier images are not sent again: the model is told they were there.
+                    question = m.images?.length
+                        ? `${m.text}\n(From Saroh, not the person: ${m.images.length} image${m.images.length === 1 ? " was" : "s were"} attached to this message earlier and ${m.images.length === 1 ? "isn't" : "aren't"} shown again.)`
+                        : m.text;
+                } else if (m.role === "ASSISTANT" && question && m.text) {
                     history.push(
                         { role: "user", text: question },
                         { role: "assistant", text: m.text },
@@ -225,6 +251,8 @@ export class TurnStore {
         question: string,
         now: Date,
         admit?: TurnAdmit,
+        /** The media ids sent with it, kept with the question (never bytes). */
+        images: readonly string[] = [],
     ): Promise<AskAiRefusal | null> {
         return asBusiness(ctx.organizationId, () =>
             prisma.$transaction(async (tx) => {
@@ -257,7 +285,10 @@ export class TurnStore {
                 }
                 const messageId = randomUUID();
                 const body = sealMessageBody(
-                    { text: question },
+                    {
+                        text: question,
+                        ...(images.length ? { images: [...images] } : {}),
+                    },
                     {
                         organizationId: ctx.organizationId,
                         conversationId: conversation.id,
@@ -301,6 +332,7 @@ export class TurnStore {
                     text: f.text,
                     ...(f.card ? { card: f.card } : {}),
                     ...(f.cards?.length ? { cards: f.cards } : {}),
+                    ...(f.next?.length ? { next: f.next } : {}),
                 },
                 {
                     organizationId: ctx.organizationId,

@@ -22,6 +22,9 @@ describe("module map (KTD-8)", () => {
             "subscriptions",
         ]);
         expect(catalogueModulesFor("APPOINTMENTS")).toEqual(["bookings"]);
+        // Paid plans only, each its own switch row (05-P-02).
+        expect(catalogueModulesFor("COURSES")).toEqual(["courses"]);
+        expect(catalogueModulesFor("CLASS_PACKS")).toEqual(["class-packs"]);
         // A registry module no row sits under is not the catalogue's to lock.
         expect(catalogueModulesFor("CRM")).toEqual([]);
     });
@@ -51,10 +54,12 @@ describe("module map (KTD-8)", () => {
         expect(MODULE_MAP.invoicing.registry).toBeNull();
         expect(catalogueModulesFor("COMMUNICATIONS")).toEqual([]);
         // A merchant's own trackers (DEC-108) are a switch under no module.
+        // Missing reads as off: the page never renders them (closed on doubt).
         expect(MODULE_MAP["site-trackers"]).toEqual({
             registry: null,
             limitKey: null,
             legacyEntitlementKey: null,
+            missingReads: "locked",
         });
         expect(catalogueModulesFor("WEBSITE")).not.toContain("site-trackers");
         // A branded QR code is a switch under no module, as trackers are.
@@ -62,6 +67,7 @@ describe("module map (KTD-8)", () => {
             registry: null,
             limitKey: null,
             legacyEntitlementKey: null,
+            missingReads: "open",
         });
         expect(catalogueModulesFor("WEBSITE")).not.toContain("qr-branding");
     });
@@ -72,14 +78,22 @@ describe("module map (KTD-8)", () => {
             limitKey: "variantsPerProduct",
             legacyEntitlementKey: null,
             within: "product",
+            missingReads: "open",
         });
         expect(limitWithin("variants")).toBe("product");
         // Under no registry module: the row never decides whether Commerce is on.
         expect(catalogueModulesFor("COMMERCE")).not.toContain("variants");
-        // Every other limit is a count across the business.
+        // Every other limit but Google accounts (a cap on each person,
+        // DEC-233) is a count across the business.
         for (const [id, e] of Object.entries(MODULE_MAP)) {
-            if (id !== "variants") expect(e.within).toBeUndefined();
+            if (id !== "variants" && id !== "google-accounts") {
+                expect(e.within).toBeUndefined();
+            }
         }
+        expect(limitWithin("google-accounts")).toBe("person");
+        expect(MODULE_MAP["google-accounts"].limitKey).toBe(
+            "googleAccountsPerPerson",
+        );
         expect(limitWithin("products")).toBeNull();
         expect(limitWithin("toString")).toBeNull();
     });

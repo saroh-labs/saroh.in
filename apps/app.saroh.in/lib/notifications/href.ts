@@ -28,12 +28,14 @@ export type NoticeKind =
     | "domain"
     | "providers"
     | "team"
+    | "profile"
     | "hours"
     | "plan"
     | "products"
     | "customer-request"
     | "member"
-    | "developers";
+    | "developers"
+    | "social";
 
 export interface NoticeTarget {
     kind: NoticeKind;
@@ -73,8 +75,10 @@ const HREF: Record<NoticeKind, (id: string | null, type: string) => string> = {
     // Your own domain is in the site's settings.
     domain: (id) =>
         id ? `/sites/${encodeURIComponent(id)}/settings` : "/sites",
-    providers: () => "/settings/providers",
+    providers: () => "/settings/integrations",
     team: () => "/settings/people",
+    // Someone set your photo: Your profile, where you change or remove it.
+    profile: () => "/settings/profile",
     // A booking rules request, or its answer (#1038): Hours and time off,
     // on the person it is about when the row names them.
     hours: (id) =>
@@ -93,6 +97,9 @@ const HREF: Record<NoticeKind, (id: string | null, type: string) => string> = {
     member: (id) => (id ? personHref(id, "sub") : "/billing/subscriptions"),
     // A webhook endpoint Saroh switched off after repeated failures (U13).
     developers: () => "/settings/developers/webhooks",
+    // Saroh Social: a channel to reconnect, or a post that didn't go out.
+    social: (_id, type) =>
+        type === "social.attention" ? "/social?tab=channels" : "/social",
 };
 
 function isKind(kind: string): kind is NoticeKind {
@@ -112,6 +119,7 @@ const KIND_OF_PREFIX: Partial<Record<string, NoticeKind>> = {
     plan: "plan",
     catalogue: "products",
     member: "member",
+    social: "social",
 };
 
 /** The kind and record a notification opens, however the API said it. */

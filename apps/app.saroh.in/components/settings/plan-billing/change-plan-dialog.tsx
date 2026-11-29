@@ -1,6 +1,7 @@
 "use client";
 
 import { formatDate, viewerTimeZone } from "@/lib/format/datetime";
+import { NO_REFUNDS_LINE } from "@saroh/pricing-catalog";
 import { Button } from "@saroh/ui/button";
 import {
     Dialog,
@@ -15,7 +16,6 @@ import { Notice } from "@saroh/ui/notice";
 import { Skeleton } from "@saroh/ui/skeleton";
 import { showError, showSuccess } from "@saroh/ui/toast";
 import { LoaderCircle } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 
 import { ViewerDate } from "@/components/shared/dates/viewer-date";
@@ -34,6 +34,7 @@ import {
 import { openRazorpayWindow } from "@/lib/saroh-billing/razorpay-window";
 
 import { runAction } from "@/lib/api/run-action";
+import { afterSettingsSave } from "@/lib/query/invalidate";
 import { ChangeBillingProfileSheet } from "./billing-profile-sheets";
 import type {
     DetailErrors,
@@ -125,16 +126,16 @@ export function ChangePlanDialog({
     /** The coupon couldn't be used: the Coupon card shows why. */
     onCouponRefused: (error: string) => void;
     onClose: () => void;
-    /**
-     * A change was made, or a payment for one started: where to show how
-     * it stands. Left out, the page it was opened on is read again.
-     */
-    onChanged?: () => void;
+    /** A change was made, or a payment for one started: where to show how it stands. */
+    onChanged: () => void;
     /** The address the browser's Back returns to from the provider's page. */
     returnTo?: string;
 }) {
-    const router = useRouter();
-    const changed = onChanged ?? (() => router.refresh());
+    // A new plan changes the rail's locks and the plan banners.
+    const changed = () => {
+        afterSettingsSave();
+        onChanged();
+    };
     // Paying: hidden while Razorpay's window is up (a dialog over it would
     // trap its focus), then back to say it's confirming.
     const [paying, setPaying] = useState<"no" | "away" | "confirming">("no");
@@ -227,6 +228,9 @@ export function ChangePlanDialog({
         quoting.state === "ready" && summary?.confirm
             ? endingAddonsNote(quoting.quote, { currentPlan })
             : null;
+    // An offer withheld because it was had with another business (DEC-227).
+    const offerNotes =
+        quoting.state === "ready" ? (quoting.quote.offerNotes ?? []) : [];
 
     // Who Saroh bills (17 Oct 2026): what the business is missing must be
     // given before the payment opens; the rest is optional.
@@ -315,7 +319,7 @@ export function ChangePlanDialog({
                     if (state !== "waiting") {
                         setPaying("no");
                         onClose();
-                        onChanged?.();
+                        onChanged();
                     }
                     return;
                 }
@@ -467,6 +471,17 @@ export function ChangePlanDialog({
                                     {l.label}
                                 </dt>
                                 <dd className="m-0 text-right font-medium tabular-nums">
+                                    {l.was ? (
+                                        <s className="mr-1.5 font-normal text-muted-foreground">
+                                            <span
+                                                data-ph-unmask=""
+                                                className="sr-only"
+                                            >
+                                                Regular price{" "}
+                                            </span>
+                                            {l.was}
+                                        </s>
+                                    ) : null}
                                     {l.iso ? (
                                         <ViewerDate iso={l.iso} />
                                     ) : (
@@ -476,6 +491,26 @@ export function ChangePlanDialog({
                             </div>
                         ))}
                     </dl>
+                ) : null}
+
+                {offerNotes.map((note) => (
+                    <p
+                        key={note}
+                        role="note"
+                        className="text-pretty text-[12.5px] text-foreground/80"
+                    >
+                        {note}
+                    </p>
+                ))}
+                {quoting.state === "ready" &&
+                summary?.toPayment &&
+                quoting.quote.cycle === "year" ? (
+                    <p
+                        role="note"
+                        className="text-pretty text-[12.5px] text-foreground/80"
+                    >
+                        {NO_REFUNDS_LINE}
+                    </p>
                 ) : null}
 
                 {endingAddons ? (

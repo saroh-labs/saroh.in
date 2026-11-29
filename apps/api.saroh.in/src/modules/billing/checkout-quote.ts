@@ -1,8 +1,9 @@
-import type { BillingCycle, CatalogTax } from "@saroh/pricing-catalog";
+import type { BillingCycle, Catalog, CatalogTax } from "@saroh/pricing-catalog";
 import {
     addMonthsUtc,
     AUTOPAY_CHARGES_DEFAULT,
     CATALOG_PLAN_KEY_PREFIX,
+    regularYearlyPaise,
     taxPaise,
     withTaxPaise,
 } from "@saroh/pricing-catalog";
@@ -116,10 +117,15 @@ export interface QuoteSubscription {
     plan: QuotePlanRow;
 }
 
-/** A coupon, as much as the rule needs: off a month, for so many months. */
+/**
+ * A coupon, as much as the rule needs: off a month, for so many months.
+ * A percent coupon (`percentOff`, `discountPaise` 0) takes that percent of
+ * the plan's monthly price instead (`couponMonthPaise`).
+ */
 export interface QuoteCoupon {
     discountPaise: number;
     months: number;
+    percentOff?: number | null;
 }
 
 export interface ChangeQuote {
@@ -176,9 +182,33 @@ export interface ChangeQuote {
      */
     payNowTotalPaise: number;
     mandateCheck: MandateCheck;
+    /**
+     * The regular yearly price before tax, struck beside `pricePaise`, when
+     * the target is a yearly row charged at its plan's yearly offer
+     * (DEC-239); null or absent otherwise.
+     */
+    regularPricePaise?: number | null;
 }
 
 const YEAR_MONTHS = 12;
+
+/**
+ * The regular yearly price a yearly row's offer is struck against
+ * (DEC-239): set only when the row is yearly, its plan has a yearly offer
+ * on that version, and the row is charged below the regular price.
+ * Null otherwise. While it is set, the automatic launch coupon is skipped.
+ */
+export function yearlyOfferRegular(
+    catalog: Pick<Catalog, "yearly" | "plans"> | null,
+    planId: string,
+    target: Pick<QuotePlanRow, "interval" | "priceCents">,
+): number | null {
+    const plan = catalog?.plans.find((p) => p.id === planId);
+    if (!catalog || !plan || target.interval !== "year") return null;
+    if (plan.yearlyOfferPaise === undefined) return null;
+    const regular = regularYearlyPaise(catalog, plan);
+    return regular > target.priceCents ? regular : null;
+}
 
 /** The period's start, from its end: one cycle back, clamped to month end. */
 export function periodStart(end: Date, cycle: BillingCycle): Date {
@@ -219,19 +249,33 @@ export function prorateDifferencePaise(input: {
 }
 
 /**
+ * What a coupon takes off a month, before tax: its amount, or its percent
+ * of the plan's monthly price, rounded half up to the paisa in whole
+ * numbers (no float touches money).
+ */
+export function couponMonthPaise(
+    coupon: QuoteCoupon,
+    monthlyPaise: number,
+): number {
+    return coupon.percentOff
+        ? Math.floor((monthlyPaise * coupon.percentOff + 50) / 100)
+        : coupon.discountPaise;
+}
+
+/**
  * A coupon's discount on a plan's charge: monthly, its discount (no more than
  * the charge) off each of its months; yearly, that many months' worth once,
- * off the first yearly charge, no more than the charge.
+ * off the first yearly charge, no more than the charge. `monthlyPaise` is
+ * what the plan costs a month, a percent coupon's base; unset, the charge.
  */
 export function couponDiscount(
     coupon: QuoteCoupon,
     pricePaise: number,
     cycle: BillingCycle,
+    monthlyPaise = pricePaise,
 ): { discountPaise: number; discountCharges: number } {
-    const off =
-        cycle === "year"
-            ? coupon.discountPaise * coupon.months
-            : coupon.discountPaise;
+    const month = couponMonthPaise(coupon, monthlyPaise);
+    const off = cycle === "year" ? month * coupon.months : month;
     const discountPaise = Math.max(0, Math.min(off, pricePaise));
     if (discountPaise === 0) return { discountPaise: 0, discountCharges: 0 };
     return {
@@ -248,7 +292,15 @@ export function quoteChange(input: QuoteInput): ChangeQuote {
     const price = input.target.priceCents;
     const off =
         input.coupon && COUPON_KINDS.includes(base.kind)
-            ? couponDiscount(input.coupon, price, cycle)
+            ? couponDiscount(
+                  input.coupon,
+                  price,
+                  cycle,
+                  cycle === "year"
+                      ? (input.targetMonthlyPaise ??
+                            Math.ceil(price / YEAR_MONTHS))
+                      : price,
+              )
             : { discountPaise: 0, discountCharges: 0 };
     const first = price - off.discountPaise;
     const firstTotal = withTaxPaise(input.tax ?? "gst", first);
@@ -271,6 +323,7 @@ export function quoteChange(input: QuoteInput): ChangeQuote {
     return {
         ...base,
         ...off,
+        regularPricePaise: input.regularPaise ?? null,
         firstChargePaise: first,
         firstChargeGstPaise: taxPaise(input.tax ?? "gst", first),
         firstChargeTotalPaise: firstTotal,
@@ -324,12 +377,14 @@ export interface QuoteInput {
     /**
      * What the target's plan costs a month before GST, when the target is
      * its yearly row: a change in the first month is a move up by what the
-     * plans cost a month (DEC-159). Unset, a yearly price is read as a
-     * twelfth of itself.
+     * plans cost a month (DEC-159), and a percent coupon is a percent of it.
+     * Unset, a yearly price is read as a twelfth of itself.
      */
     targetMonthlyPaise?: number;
     /** A coupon to apply, already checked as usable (the service's job). */
     coupon?: QuoteCoupon | null;
+    /** `yearlyOfferRegular` for the target: shown struck, never charged. */
+    regularPaise?: number | null;
 }
 
 type BaseQuote = Omit<

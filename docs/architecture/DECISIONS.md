@@ -2343,7 +2343,7 @@ Also decided 9 Oct (#886): each admin console deploys only its own environment; 
 
 ## DEC-181 Where a visit came from is counted only as totals, from links the business made in Saroh, like a cookieless analytics tool
 
-**Status: Accepted — 2026-10-21** · owner · follows the U15 privacy review (#1099); amends DEC-171 and plan A13
+**Status: Accepted — 2026-10-21** · owner · follows the U15 privacy review (#1099); amends DEC-171 and plan A13 · **superseded in part by DEC-235 (20 Nov 2026):** a started booking or checkout (`site.started`) and an enquiry now keep the site page's path; everything else here stands
 
 - Context:
     - The privacy review of site link tracking found that any `?ref=` value could be recorded (a booking id, a person's name) and that the visit's source was kept on the order, which makes it personal data once the order names a customer. The owner asked how Plausible does it: no cookies, no visitor id, a daily-rotating salt, totals only, and one line in the site owner's privacy policy instead of a banner.
@@ -2975,6 +2975,18 @@ Also decided 9 Oct (#886): each admin console deploys only its own environment; 
 - Consequences: one module, one event stream and one tool registry serve every later agent; switching a provider later touches only the module. Prices, allowances and cost limits live in the plan catalogue and admin settings, not in the code.
 - Supersedes: DEC-015.
 
+## DEC-224 Ask AI knows the page, and its common questions are free
+
+**Status: Accepted — 2026-11-16** · owner (design rounds 15–16 Nov, "Ask AI: final" boards AF 1–12)
+
+- One Ask button in the top bar, on every page. The panel knows the page it was opened on: an "About: …" label (a week of the Calendar, a customer) that can be cleared to ask about the whole business and brought back. The page travels with the question as a pointer for the model, never as an instruction; the tools still check what the person may read.
+- Opening the panel never runs anything. Its suggestions carry hints counted from what the page already read, with no model call; hints tease, never fully answer.
+- The panel's common questions don't use one of the month's questions. The API tells them by their exact words (`ASK_AI_STARTERS`), never by the browser's say-so; daily and business limits still apply, and at the month's limit they are refused like any question.
+- Starters that change something ("Move a booking…", "Mark today's orders ready…") fill the box; nothing is asked until the person sends it.
+- Every answer ends in an action: a draft to confirm, Book here on free times, or next steps that fill the box. Next steps are chosen from what the answer read and are only drafts the person's Ask AI can make.
+- History lives in the panel (the clock), desk and phone, and on `/ask`; each conversation shows where it started and what was done from it ("booked 1", "3 marked ready").
+- Amends DEC-220's "no cancels": a booking Ask AI made can be undone the same business day, and that Undo cancels it through the app's own cancel, with its refund and notice rules. Ask AI still never drafts a cancel, delete or refund of its own.
+
 ## DEC-221 The marketing redesign: one shared system for saroh.in and saroh.tech, unlive claims behind switches, and story ownership
 
 **Status: Accepted — 2026-11-17** · owner
@@ -3021,3 +3033,572 @@ Also decided 9 Oct (#886): each admin console deploys only its own environment; 
 - Context (release #1425, 17 Nov 2026): Global's development deploy turned `NEXT_PUBLIC_TEMPLATES` on for saroh.tech, and the build's claims check (`ONE_PERSON`, DEC-155, DEC-203) stopped on `/website-templates/salon`: the shared gallery's salon sample site has a team of stylists. Global launches Free-only, so nothing on saroh.tech may need a second person. Production already leaves the switch off.
 - Decision (owner chose A of three): **saroh.tech's `/website-templates` stays off, on Global development and production, until Global's paid plans are on sale**, with Ask AI and Developers. Not the alternatives: drawing the salon template without its team section, or letting the gallery past the claims check.
 - Consequences: `scripts/cf-global-dev.mjs` no longer sets `NEXT_PUBLIC_TEMPLATES` for saroh.tech, and `apps/saroh.tech/wrangler.jsonc`'s launch note moves it beside Ask AI and Developers. saroh.in's `/templates` is unchanged (DEC-135).
+
+## DEC-226 A reviewer can approve a change waiting to go live, as can an admin or the owner
+
+**Status: Accepted — 2026-11-17** · owner · amends DEC-103 · extends DEC-200
+
+- Context (Website redesign boards, 17 Nov 2026): DEC-103 says a teammate's site edits wait for "an owner's or admin's approval", so the boards drew the reviewer leaving Feedback only and sending approval to the owner. The owner: "the reviewer can approve, we should give them the button, the admin, and owner can also approve."
+- Decision: when "Publishing needs approval" is on, **any one of a reviewer, an admin or the owner can approve** a waiting change (a site's changes or one post). The reviewer gets an Approve button in the read-only editor (DEC-200), beside Ask for changes and the Feedback tab. Approving doesn't let a reviewer edit or publish anything else.
+- Consequences: the approval check accepts the reviewer role as well as admin and owner, and the approval record names who approved. Still Pro only (DEC-103). Whether approving changes how a reviewer counts against seats (DEC-105, DEC-155) is checked against the pricing catalogue before building.
+
+## DEC-227 Hard storage, one Free business per person, offers once per person, and Free's orders capped on every path
+
+**Status: Accepted — 2026-11-20** · owner · amends R9 (storage) and OQ-8 (the site's checkout always soft) · plan-limits review 19 Nov (M-2 to M-7)
+
+- Context: the plan-limits review of 19 Nov found that storage was soft on every plan with no ceiling (M-6), that uploads never confirmed were stored and never counted (M-5), that one person could set up any number of Free businesses (M-4), that the free trial and the launch discount were once per business (M-2, M-3), and that Free's monthly orders could be passed through the business's own site checkout (M-7). The owner decided all five on 20 Nov 2026. The numbers live in the published catalogue only, never in the repo.
+- Decision:
+    - **Storage follows its catalogue cell.** A hard cell refuses a new upload that would pass the plan's storage, at the start (the size it says) and again at confirm (the real size), with the plan's limit notice and its upgrade line. Nothing already stored is deleted. A soft cell still counts and tells. A limit may be a fraction of a GB. An upload holds its space from the moment it starts, so uploads started side by side can't pass the cap; one never confirmed is swept by `media.pending-sweep` two hours after it started (object and row; a business on legal hold keeps everything).
+    - **One business on Free per person.** A person may own (the Owner role, not any other) one business that isn't on a paid plan. Setting up another while they own one on Free is refused: "You already have a free business. Upgrade it, or choose a paid plan for the new one." Every business starts on Free, so today the first one is upgraded first. A business still on a trial counts as Free. The rule is per edition: India and Global are counted apart. Closing or deleted businesses don't count; a paid plan set to end does. Staff can let a person own more (Users › Free businesses…, on the admin ledger), never themselves. Setting up businesses is also limited per person per day (`BUSINESS_CREATES_PER_DAY`).
+    - **A move down to Free is never refused** (owner, 20 Nov 2026): not the in-app move, not a co-owner's other business, not the provider's cancel, not a term or trial that ends. If after the move an owner owns more Free businesses on that edition than they may, the business that moved last is paused: it keeps all its data, its websites stop taking orders and bookings ("This business isn't taking orders right now", the same pause as a website past a plan's limit), and the business is told in its inbox why and what to do. The same holds when a Free business gains an owner already at the limit, or staff call off its deletion. It starts again on its own when it moves to a paid plan or one of the owner's other Free businesses is upgraded or closed. People who owned several Free businesses before the rule keep them all, unpaused.
+    - **The free trial and the launch discount are once per person,** and once per GSTIN: a business doesn't get either when another that shares an owner, a billing profile's person, or a GSTIN had it (or, for the launch discount, paid for a plan). Checkout says why instead of only leaving it out. A typed coupon is once per person too. A trial or coupon held by another of the person's checkouts still open counts, asked again under a lock per payer when the checkout is recorded, so two side by side can't both get it. GSTINs are stored and compared as letters and digits only, and checked against the register's shape when saved.
+    - **Every order path follows the orders cell.** Added by hand, the site's checkout, the storefront API, and a treatment's visit order. Hard: refused past the cap under the same lock as the hand path; the site's customer reads only "This shop isn't taking more orders this month" and the business has its limit notice. Soft: taken, and the business told. Pay on collection or delivery counts from the start (R30).
+- Consequences: the owner sets the storage cells' limits and their soft flag in admin (Plans); a storage cell saved without the flag stays soft, only an explicit hard one refuses, and storage a plan leaves out caps nothing; the storage row's "what" text in the live catalogue still says nothing is blocked and is changed there. Pending uploads show in storage usage while they upload. The app's notices word a hard storage cap as "You can't upload more photos or videos" and a soft one as before.
+
+## DEC-233 Google Calendar v2: several accounts on the plan that allows them, disconnect keeps events, Meet access per business, service and booking
+
+**Status: Accepted — 2026-11-20** · owner · amends the Google Calendar plan's disconnect rule (GC-09)
+
+- Context (owner, 20 Nov 2026, Google Calendar v2 boards): v1 gave each person one Google account, deleted their upcoming events quietly on disconnect or on switching account, made reassigned customers get a cancellation and a new invite, fixed every Meet at RESTRICTED, and made Meet links only through a service.
+- Decision:
+    1. **The plan that allows several accounts (set in the catalogue) can connect several Google accounts per person; other plans one.** Free stays locked. How many is the published catalogue's (`google-accounts` row, limit key `googleAccountsPerPerson`, a cap on each person; a plan with the row off, or a catalogue without it, allows one), never a number in the repo. One Google account a row. A person chooses **one** "bookings go to" account and calendar; busy times can come from any of their calendars across their accounts.
+    2. **Disconnect keeps upcoming Google events and stops updating them.** The token is revoked (at its last use) and deleted; the record of each event is kept so the same account connected again picks them back up. The answer says how many were kept.
+    3. **Reconnecting the same account re-attaches** to the events by their stored id (every event also carries the private property `sarohBookingId`), keeping their Meet links, with no email; a new event only where the old one is gone. **A different account moves nothing by itself:** "Move my upcoming bookings" puts them on the new "bookings go to" calendar (new Meet links, customers invited), searching it first so nothing is doubled.
+    4. **Reassigning makes a new event and Meet link on the new person's calendar** and deletes the old person's event with no email: the customer gets Google's invite and Saroh's one "reassigned" notice, not a cancellation as well. A new person with no connected calendar leaves the booking with no Google event, and the answer says so. Google emails a cancellation only when the booking itself is cancelled.
+    5. **Who can join the Meet** is a business-wide default, overridden per service, overridden per booking: Only invited people (RESTRICTED), Anyone in the host's organisation (TRUSTED) or Anyone with the link (OPEN), Meet's `accessType`. Applied when the link is made and whenever the choice changes; what Google actually applied is kept and shown (a personal Gmail host may stay TRUSTED).
+    6. **"Google Meet" is a booking's own choice:** on New booking and as "Add Meet link" on an existing booking (or a pasted link of the business's own). A move keeps the same event and the same Meet link.
+- Consequences: owners and admins see which team members have connected and can disconnect someone (audited). Everything stays behind `GOOGLE_CALENDAR` and the plan's `integrations` row. The catalogue gains the `google-accounts` row; until a published version has it, everyone has one account.
+
+## DEC-234 Settings › Providers is Integrations, and holds the person's own Google Calendar
+
+**Status: Accepted — 2026-11-20** · owner
+
+- Context (owner, 20 Nov 2026): "Google Calendar should be with the other integrations, and also should be able to connect from the Bookings page." With a calendar in it, "Providers" read wrong; saroh.in already calls these integrations (`/integrations`).
+- Decision: **the Settings section is "Integrations" at `/settings/integrations`**, holding the business's payment, email and WhatsApp providers, its domains and, in its own group, the person's own Google Calendar (Connect, or Manage at `/settings/integrations/google-calendar`). The tab opens for anyone the calendar is switched on for, who then sees only their calendar. Bookings offers Connect in one dismissible line to someone who could connect and hasn't, and a lapsed account with Manage; nothing about the plan's lock.
+- Consequences: `/settings/providers/*` and `/settings/google-calendar` redirect (permanent, query kept), so Google's callback (`RETURN_PATH`), old links and stored notifications still land. Code names (`providers`, `comms-providers`) stay. The admin console's own Providers page is unchanged.
+
+## DEC-237 Merchant sites get component styles: free on every plan, set per kind of component, kept when the look changes
+
+**Status: Accepted — 2026-11-17, to design then build** · owner · extends DEC-172 (looks) and DEC-177 (which styles are paid)
+
+- Context (style system boards on Saroh App Designs 3, page "Site style system", 17 Nov 2026): a site is built tokens → components → blocks → templates. Today a merchant changes the look, colours and fonts; the owner asked that they can also change one kind of component without changing the whole look.
+- Decision:
+    - **Component styles** (buttons, cards, images, headings, spacing, slots and tags, links) are a layer under the look, set per kind of component, never per single instance, from a short list of options. They sit one level down in the Brand panel ("Customise components") with "Reset to <look>".
+    - **Free on every plan.** Unlike looks, colourways and fonts (DEC-177), no component style is paid.
+    - **Switching look keeps the merchant's changes by default**, and offers the new look's own defaults as the other choice.
+    - **Card corners, spacing and image corners are each the merchant's own choice.** Each look keeps today's defaults (Live's 24px photo corners, Folio's spacing); the merchant can change them.
+    - Guardrails: every option keeps 4.5:1 text and 44px targets, custom colours go through `deriveSafeColours`, no option hides a capability (Book stays), and changes wait for Publish like any edit.
+- **The services list has three layouts, all offered: List (today), Cards and Menu.** Every layout keeps Book, price and duration. Chosen per section like other block variants.
+- **Different text on phone** (owner, 17 Nov): a text can be "Same on phone" or "Shorter on phone"; an empty phone text falls back to the desktop one. Buttons may differ freely; body text may differ with a hint that search engines read the phone version; **the page's main heading (h1) and the page title never get a phone version**, they offer "Shorten it for both", because Google indexes the phone page and a page has one h1.
+- Consequences: `SiteStyle` gains a component-styles field (absent when nothing is changed, like `look` and `fontPair`, so untouched sites report no change); blocks draw shared components that read it; DEC-177's paid check ignores it.
+
+## DEC-228 A public site library on saroh.in, built on a 17-block catalogue
+
+**Status: Accepted — 2026-11-17, to design then build** · owner · follows DEC-237 · block map `~/.saroh-design-drafts/templates/BLOCK-MAP.md` (private drafts)
+
+- Context: the owner wants a library where merchants try out what their website can be made of (looks, components, blocks, templates) and that brings visitors to Saroh. `ui.saroh.in` today shows Saroh's own app UI and a rough block index.
+- Decision:
+    - **The public library lives on saroh.in** (better for search than a subdomain) and shows **only the merchant site system**: foundations and looks, components, blocks and templates, drawn live from the same code that renders merchant sites, never screenshots, never in Saroh's brand. Saroh's own app UI is not shown publicly; any internal showcase waits.
+    - **One registry** generated from the code feeds the library, the editor's Add panel, the template gallery and Ask AI / MCP.
+    - **Every page is server-rendered and indexable**, phone first. A toolbar tries looks, colourways, component styles, desk or phone and states. "Try it on your business" shows a block or template with a visitor's own name and town, saving nothing. "Use on my site" opens the editor's Add panel or sign-up. Pages follow DEC-222 (not-live features tagged) and DEC-225.
+    - **The catalogue is 17 blocks with about 45 layouts.** Contact and Hours merge into Visit us, and Packs into Plans; their old names stay in the Add panel and open the merged block. The hero gains an Answer panel (Today, Next free, Same-day call, Consultation, Pickup): a clinic's reads "Same-day? Call the desk", never a promise of emergency care. Subscribe is the one new block, held until the subscriber list ships with the Newsletter collection (sent by the business's own provider, DEC-174). "Places left" shows from a number the merchant sets, default 5. Pre-order and "Before you book" notes start as words the merchant types; the data comes with DEC-172's later gaps. Search pages are the real block-and-trade pairings, not one page per trade-named block.
+- Consequences: the existing `ui.saroh.in` stays as it is for now; the library's pages, registry and live preview are a build plan after the boards.
+- Owner picks, 2026-11-18 (accepted as recommended):
+    - Subscribe confirms by email before the address is added (double opt-in). The enquiry form gets an optional "Send me news" box, unticked by default.
+    - Menu groups in the Services Menu layout are typed on the block for now; service categories come later.
+    - "Label above" is hidden for new sections and kept where a section already uses it. The plans badge keeps "Most chosen". A Lookbook photo linked to a product reads "See the product".
+    - Visit us shows the shop photo, or no map, until a map provider exists. "Places left" takes a number from 1 to 10.
+    - The library lives at `saroh.in/website-library` with a menu entry; templates stay at `saroh.in/templates`. Per-block routes come later; the first build is one library page. "Try it" carries name, trade and colour into sign-up.
+
+## DEC-229 A customer's account on a merchant's site is one design that takes the site's theme
+
+**Status: Accepted — 2026-11-17** · owner · extends DEC-037, DEC-172 and DEC-237
+
+- Decision: the signed-in account on a merchant's site (home, bookings, orders, plan, messages, details, receipts, sign-in) has **one layout for every business, trade, template and look**. It matches the site through tokens only: the site's colours or colourway, fonts, the look's corners, type and motion, and the merchant's component styles (DEC-237). No template or look gets its own account screens.
+- Consequences: keeps today's approach (`packages/site-blocks/src/account/look-account-rules.ts`: one set of parts restyled by the look, held by `looks-account.test.tsx`). New account features are drawn once.
+- Owner picks, 2026-11-18: a GST number can be saved on the customer's account (needs an API field). Book again and Order again are built with DEC-172's later phases, not now.
+
+## DEC-230 One web address per business for now; more sites later choose a default
+
+**Status: Accepted — 2026-11-18** · owner · shapes the Website area redesign (plan website-area 2026-11-18, batch 6)
+
+- Context: the redesigned Website area draws a web address per site and an All sites list, but the code keeps one web address per business, and how a business will add more sites is planned but not settled.
+- Decision: for now the Website area shows **one web address: the business's default**, the one it selected. The All sites list and site switcher show one site until adding sites ships. When a business can add more sites, it **chooses which site keeps the default address**, and the other sites get addresses of their own.
+- Consequences: no per-site address field yet; the web address screen edits the business's default address. The site header, Overview and Links read that one address. Per-site addresses and "make this the default" are designed and built with the multi-site work.
+
+## DEC-231 The editor's price sheet changes the price in Services at once
+
+**Status: Accepted — 2026-11-20** · owner (O1) · website editor plan 2026-11-20-002, U48
+
+- Context: the editor's From Services list shows each service's price beside its section. A price drafted on the page and waiting for Publish would differ from the price bookings and bills charge, which is the wrong price the publish checks exist to catch.
+- Decision: tapping a price opens a sheet that **saves the price to the service in Services straight away**, through the service's own update, so the price history records who changed it and when. The sheet says "Changes it in Services and everywhere it shows" and "Bookings already made keep the price they were made at". It needs `service:write`; any other role sees the price read-only with who can change it. The price never appears in the Publish sheet and is never a change waiting to publish.
+- Consequences: `PRICE_WRITES_ON` is on in `price-sheet.tsx`; the read-only sheet with its link to Services stays as the view without `service:write`. The sheet's footer reads "Saved in Services · shows here at once". The pages, booking page and new bills all read the new price at once.
+
+## DEC-232 Restoring a version puts it back as the draft, not live
+
+**Status: Accepted — 2026-11-20** · owner · website editor plan 2026-11-20-002, U46b · changes #194's restore
+
+- Context: Restore in the editor's History and on Version history put an old version live at once, as a new publish.
+- Decision: **Restore <date> as the draft** copies the version's pages and sections into the current draft. Nothing goes live until Publish, which asks for approval like any publish. Each section it changes is stamped with the person restoring, so the Publish sheet lists every change as theirs. It needs the editor's own write (`section:write`), not `site:publish`; a reader can't restore. The confirm says "This replaces your draft with this version. It goes live only when you publish." A page removed since is skipped; a page added since stays; page settings, the menu and the look are not part of it.
+- Consequences: `POST …/sites/:siteId/publications/:publicationId/restore-draft` (revision checked for the open page, 409 when stale; audited as `site.version.restored_as_draft`). The editor reloads on History after a restore. The old make-it-live endpoint (`…/publications/:id/restore`) stays in the API, where the live pointer's `restore` source and its specs use it; the app no longer calls it.
+- Behind the Website area switch (owner, 20 Nov 2026; one api-held switch since DEC-240): with it off, Version history and a past version keep today's restore, which puts the version live again (`components/sites/versions/legacy/`, chosen by `restoresAsDraft()`).
+
+## DEC-238 A post's approval is a change unit; Publish post becomes Send for approval when the switch is on
+
+**Status: Accepted — 2026-11-20** · owner (O7 of the website editor redesign plan) · extends DEC-226 · keeps DEC-103
+
+- Context: posts went live past "Publishing needs approval": a post publishes on its own, outside the site's Publish, so a teammate's post never waited for anyone.
+- Decision: with "Publishing needs approval" on, a teammate who is not the owner or an admin presses **Send for approval** instead of Publish post, with an optional note and "As soon as it is approved" or "After approval, on a day I pick". **Any reviewer, admin or owner other than the post's last editor** can approve, and approving publishes the post now, or on the day the writer picked. Ask for changes needs a reason (UX-043). Owner and admin posts need no approval (DEC-103).
+- Consequences: the post is one change unit, `post:<postId>`, in the same approval records as a site's changes (DEC-226): the approval binds to the post's fingerprint, so a later edit voids it, and nobody approves their own writing. The API refuses a teammate's unapproved publish or schedule with the site's approval words (409), and the scheduled go-live checks approval again. Sending is a `sent` revision in the post's History, approving an `approved` one. No new table.
+- Behind the Website area switch (owner, 20 Nov 2026): the api's `WEBSITE_AREA`, the one switch since DEC-240; off, posts publish and schedule as before and the three approval routes are a 404.
+
+## DEC-235 A started booking or checkout and an enquiry keep the site page they came from
+
+**Status: Accepted — 2026-11-20** · owner · website editor plan 2026-11-20-002 (KTD-E8, "This page · last 7 days") · supersedes in part DEC-181 and the U15 privacy review's "no path on a visit's steps"
+
+- Context: the editor's inspector says what one page brought in the last 7 days. Visits had a path; enquiries kept only their form and lead ids, and a visit's steps no path at all (U15 privacy review, DEC-181), so a page could never honestly say "6 bookings started · 2 questions".
+- Decision:
+    - **Recorded:** the path of a site page, and nothing else about it, on two events. `enquiry.submitted` keeps the path of the page the form was on. `site.started` keeps the path of the last site page the visit saw before the booking page or the checkout (the page that sent the visitor); a visit that landed on the booking page itself keeps none. A booking counts as started when a time is chosen, as a checkout counts when it opens, once per visit.
+    - **Never recorded:** the query string or the fragment, a trailing slash, anything that isn't a site path (an address with a host, a path with spaces or control characters, over 2,048 characters), and any private page or the account area: the one list in `@saroh/block-contract` (`PRIVATE_PATH_PREFIXES`) that keeps the trackers off and the page-view beacon silent. The other steps (`site.visit`, `site.looked`, `site.paid`) still carry no path; no visitor, order, booking, customer or anything typed is added to any event.
+    - **Older events keep counting** in the site's totals and Insights; they just don't count for a page. A page's part says "since <date>" from the first day it counted by page, never a 0 it didn't measure. No back-fill.
+- Consequences: `sitePagePathOf` in `packages/block-contract/src/private-paths.ts` is the one rule, used by the site (`visit-source.ts`, `blocks/enquiry.tsx`, `lib/site-view.ts`) and again by the API contract (`analytics/event-contract.ts`), which drops a path it may not keep and still counts the event. The public enquiry endpoint takes an optional `pagePath`. The daily rollups already break `site.started` and `enquiry.submitted` down by path (U47a). Saroh's privacy policy says in one line that a site counts which page a booking was started or a question sent from: a minimal factual addition for the owner to review, as earlier ones were.
+- Rules: `docs/patterns/saroh-product.md` → "what visit tracking collects".
+
+## DEC-236 Ask AI in the editors knows the page, section or post it was opened on, reads the site, and drafts a section's words on a Now and New card
+
+**Status: Accepted — 2026-11-21** · owner ("the ask AI should be context aware about the sections it is clicked on")
+
+- Context: in the site and post editors Ask AI fell back to the whole business ("November vs October"), whichever button opened it, and had no tool to read the site, so it couldn't talk about the words on the page.
+- Decision:
+    - **Three more kinds of `about`:** `site_page` (id `<siteId>:<pageId>`, label "Home page"), `site_section` (`<siteId>:<pageId>:<sectionKey>`, "Home · Top of the page"; the header and footer are "On every page · Header") and `post` (`<siteId>:<postId>`, the post's title). The site's id travels because `get_page` needs it. The label stays only a name, never an instruction.
+    - **Where it was opened decides:** the top bar, Find and the phone page menu ask about the page; a section's toolbar or sheet about that section, and choosing a section moves the panel to it; everything in the post editor about the post. One editor-level state (`useEditorAskAi`) renders `<AskAiPageIs>`; the buttons only say "page" or "section". Clearing the label still asks about the whole business (AF 7).
+    - **Ask AI reads the site:** `get_site` and `get_page` join its tools as reads, through the same tool bridge and checks as the MCP tools (`site:read`, the Website module, the person's live role). It suggests words to copy and never adds a price, offer, time, phone number or claim the person didn't give. There is no post read tool, so for a post it works from the title and what it is told.
+    - **Six more common questions** (two per screen) are asked as written and don't count.
+    - **Where it lives (owner, 21 Nov):** at the desk Ask AI is a tab of the editors' right column, Edit · Ask AI, not a sheet over the page. The section toolbar's and the post format bar's Ask AI, the tab and ⌘J open it; with a section chosen it is about that section, otherwise the page or the post. The conversation is held by the editor layout, so switching tabs keeps it. The column drags from 320 to half the window, each tab's width remembered under its own key. The desk top bar and the post rail no longer carry Ask AI; the phone keeps its button and the full-screen sheet. Desk · Tablet · Phone and the zoom moved from More to the canvas bar (a reader may use them), and Redo sits beside Undo.
+    - **Now and New (a narrow first cut of U42/U43):** one draft tool, `edit_section`, changes a section's heading, the line under it or its main button's words, through the MCP tool of the same name and the editor's own draft save (`section:write`; never a Reviewer, never live). The card names the section, shows Now and New with the changed words marked and what it is based on, then Apply and Not now; Apply says "Saved · goes live when you publish" and Undo puts the old words back. The open editor reads its draft again.
+    - **Check this is the server's:** facts in the new words the business never gave (a price not in Services, an offer or percentage not in Discounts, a time not in its hours, "free", a phone number, a number with a claim such as "20 years", none of them on the page now) are marked on the card; Apply stays off until each is ticked, and Confirm refuses while any is unconfirmed. The person's own question doesn't count as giving a fact: they confirm it on the card.
+- Consequences: other section fields, pictures, adding, moving or removing sections, pages and settings stay out of Ask AI; a post can't be read by Ask AI (no post read tool). Editing a flagged fact on the card, rather than confirming it, is left for the full U43.
+
+## DEC-239 A yearly offer price per plan; the launch coupon doesn't stack on it
+
+**Status: Accepted — 2026-11-20** · owner
+
+- Context (owner, 20 Nov 2026): Grow and Pro are sold yearly as well as monthly. The catalogue's yearly rule ("pay for N months, get 12") gave one yearly price per plan, and the monthly launch offer (an automatic coupon) also came off a year.
+- Decision:
+    - **The regular yearly price** stays the catalogue's rule, "pay for N months, get 12" (`yearly.paid`).
+    - **Each paid plan may have a yearly offer price** (`yearlyOfferPaise`, before tax, above nothing and below the regular yearly price), set in Admin › Plans in the plan's sheet. When set, it is what a yearly buyer is charged: the plan's yearly row and its provider plan are priced at it. Absent: the regular yearly price is charged, as before.
+    - **The page leads with the offer price**, the regular yearly price struck through beside it, "a year, paid once" and the about-a-month line worked out from the offer. The "pay for N months, get 12" line is not shown while a plan has a yearly offer ("Billed yearly, one payment for the year." instead). Checkout shows the regular price struck beside the charged one.
+    - **The automatic launch coupon doesn't apply to a year at its yearly offer**: the offer is yearly's launch price. Typing that coupon's code on such a year is refused; other typed codes follow the existing coupon rules.
+    - **Extras on that year (packs, seats) do get the launch offer's percent, only inside the subscription's first months** (the automatic coupon's months, counted from the day the yearly plan started, never from the extra's own start): an extra bought at purchase or during those months has the percent taken off the part of its charge that falls in them. From then on every extra is at its regular price, including ones added later and a renewal year's. Only for a business the launch offer is for (no Saroh plan invoice or launch offer before that year), only a percent coupon, and it takes no place of the coupon's. A coupon still never comes off a monthly plan's add-ons.
+    - **The Monthly/Yearly switch** says "Yearly · save up to X%" while any plan has a yearly offer: X is the largest saving across the paid plans of the charged yearly price against 12 months at the regular monthly price, rounded down to a whole percent, worked out from the catalogue. Without a yearly offer it keeps "Yearly · N months free".
+    - **Pricing and checkout say, near the yearly price:** "We don't refund payments, including a yearly plan cancelled early. If you're ever charged twice, the extra charge is refunded on its own." The Terms already say the same and are unchanged.
+- Consequences: the real offer prices go into the catalogue, never the repo. One helper pair (`regularYearlyPaise`, `chargedYearlyPaise`) is the only place a yearly price is worked out; the version diff and the publish comparison name the offer.
+
+## DEC-240 The Website area switch is one API-held switch; with it off, site publishing and every new route behave as before
+
+**Status: Accepted — 2026-11-21** · owner (21 Nov 2026 security review of website-editor-redesign, E1 and E2) · narrows DEC-226 and DEC-238 to the switch · keeps DEC-047, DEC-071 and DEC-103
+
+- Context: the redesign had two switches set apart, the api's `WEBSITE_AREA` and the app's `NEXT_PUBLIC_WEBSITE_AREA`. When they disagreed a teammate's post could be held for approval with no Send for approval to free it, or Send for approval could 404. And per-change site approval (DEC-226) applied whatever the switch said, so shipping the branch would have changed Publish in production with the area off.
+- Decision:
+    - **One switch, held by the api** (`WEBSITE_AREA`; unset is on only under `NODE_ENV=development`). The app keeps none: it asks `GET /website-area` once per request on the server and hands the answer to client components through `WebsiteAreaProvider`. An answer it can't read is off. `NEXT_PUBLIC_WEBSITE_AREA` is gone, and `pnpm check:website-area-switch` (prepush and CI) refuses it coming back. Development and CI set `WEBSITE_AREA=on`, so the browser specs still walk the area.
+    - **Off, site publishing is what it was before the area:** a publish takes the whole draft (`leaveOut` is ignored), "Publishing needs approval" refuses a direct publish whole with `APPROVAL_REQUIRED` unless an owner overrides (DEC-071), and a whole-draft review verdict stays advisory and writes no per-change verdicts (DEC-047). Posts publish as before (DEC-238).
+    - **Off, every route the area added answers 404** (`WebsiteAreaSwitchGuard`): a site's changes and their approve and ask, Undo one change, restore as the draft, page results, service uses, Overview, the merchant's redirects, Duplicate page, and a post's schedule, checks, revisions and approval routes. Today's routes and the public reads saroh.app needs are untouched.
+    - **On, nothing changes** from DEC-226 and DEC-238. A whole-draft Approve or Ask for changes on a plan without review stays advisory, as before: it records the verdict and tells the team, and answers no change (R5).
+- Consequences: the switch is turned on by setting one variable on the api and redeploying it; the app follows on its next request. The app's legacy editor calls none of the 404 routes with the area off (its Publish sheet lists what goes live as before).
+
+## DEC-241 The Brand panel's "Colours from my brand colour" relaxes DEC-090
+
+**Status: Accepted — 2026-11-21** · owner-approved Brand panel design (20–21 Nov 2026) · relaxes [DEC-090](#dec-090-a-template-carries-its-own-exact-palette-and-type-scale) · keeps DEC-177
+
+- Context: DEC-090 let a site carry an exact palette only as one of its template's colourways or the one it already holds; merchants chose only from curated choices. The redesigned Brand panel offers "Colours from my brand colour".
+- Decision: **a merchant may set one brand colour (`#RRGGBB`) and get a whole palette from it.** The palette is generated on the server from that one hex (`brandPalette`), never sent by the app, and every text pairing in it passes the same 4.5:1 contrast check, so it can't produce an unreadable site. It is the merchant's own colour, so it is free on every plan (DEC-177). There is still no free colour picker per role, and the type scale still has no control of its own.
+- Consequences: `Site.style.brandColour` is stored with the palette made from it; anything else that isn't a template colourway or the one already held is still refused, as DEC-090 says.
+
+## DEC-242 No GSTIN on Global, and no yearly offer on saroh.tech before paid plans are on sale
+
+**Status: Accepted — 2026-11-21** · owner (21 Nov 2026 security review, E3 and E4) · follows DEC-211
+
+- A Global business's customers can't save a GSTIN and Global invoices never carry one (E3).
+- saroh.tech shows no yearly offer until paid plans are on sale (E4, follows DEC-211).
+
+## DEC-243 Post history and page analytics are bounded
+
+**Status: Accepted — 2026-11-21** · owner (21 Nov 2026 security review, 02 W5/W7 and 04 W6)
+
+- Post history keeps the newest 200 autosave, Ask AI and restore versions per post, plus every sent, approved and published one, pruned in the daily analytics retention run.
+- Page-level analytics rows exist only for a site's real pages.
+
+## DEC-244 Content-Security-Policy is enforced with a per-request nonce
+
+**Status: Accepted — 2026-11-21** · owner (21 Nov 2026 security review, 06 L2 / 07 B-I3 / 08 #1)
+
+- Content-Security-Policy is enforced with a per-request nonce on app, admin, accounts and merchant sites.
+- Policy: no `'strict-dynamic'` (a nonce-less injected script must stay blocked), no `'unsafe-inline'` scripts, `'unsafe-eval'` only in development, and `style-src` keeps `'unsafe-inline'` (React style props, Radix and next/font).
+- Third-party scripts only from named hosts; on merchant sites, those are the supported trackers' hosts and the payment and Turnstile hosts.
+- next.config sends no CSP (on Workers it would replace the middleware's nonce header); `check:security-headers` guards this.
+
+## DEC-245 Saroh holds every scheduled social post, and says so
+
+**Status: Accepted — 2026-11-22** · owner (22 Nov 2026, after the first Instagram and Facebook connect on saroh.io)
+
+- A scheduled post on Instagram, Facebook or Threads is held by Saroh and published at its time by Saroh's job server. Until then it is only in Saroh, not in the platforms' own scheduled lists.
+- Why one rule: Meta's APIs let an app schedule a Facebook Page post natively, but not an Instagram or Threads post (every scheduling tool holds those). Scheduling Facebook natively and the others in Saroh was offered and turned down as two rules to explain.
+- A scheduled post's sheet says so in one line ("Saroh posts this to … on …. Until then it's only here: it won't show in their own apps."), with Move and Post now beside it. Changing or cancelling happens in Saroh.
+- Facebook Login for Business asks for `business_management` too, so Pages a business portfolio owns are offered (Advanced Access through App Review before merchants outside the app's roles can connect).
+
+## DEC-246 Photos are sized, re-encoded and given a blur in the merchant's browser; every image upload is checked to its last byte
+
+**Status: Accepted — 2026-11-22** · owner (21 Nov 2026 plan and upload review; 22 Nov 2026 "work on that now to optimise the images")
+
+- A photo picked in the app is re-drawn in the merchant's browser before it goes up: turned upright from its orientation, a full copy (longest side at most 2560 px) and WebP copies at 480, 1200 and 1920 px narrower than it, at quality 0.8, plus a ThumbHash placeholder. Re-drawing drops the camera's metadata (location included) and anything hidden after the picture. JPEG where the browser can't write WebP. A GIF keeps its animation and goes up as it is, with its size and blur. A video's poster goes the same way.
+- Pages use the stored copies for `srcset` and draw the blur from the ThumbHash on the server, as a tiny PNG in the image's background (no script). Not Cloudflare Images: its cost grows with Saroh (owner, cost). A photo without copies (older, or uploaded through the API, MCP or `upload_image`, which keep the original-only path) keeps today's behaviour; the backfill (`media-variants` CLI, a one-off container) gives older photos copies when the owner runs it.
+- Every image upload, from the browser or the API, is checked at the byte level on confirm: it starts as its type says and ends where its format ends (JPEG `FF D9`, PNG's `IEND`, GIF's trailer, WebP's RIFF length). Anything appended is refused and the upload's files deleted. Nothing is decoded on the server.
+- The plan's storage counts every file of an upload. An upload never confirmed is swept after 15 minutes (was two hours), with all its files.
+- Images sent to Ask AI stay at 5 MB or less (Anthropic's per-image limit): the full copy is always made under 4 MB, lowering the quality and then the size until it fits.
+- Deferred: ClamAV scanning and a private holding bucket, until visitors or customers can upload, documents are accepted, or the first abuse report or real volume arrives.
+
+## DEC-247 Global businesses' media in their own bucket and domain
+
+**Status: Accepted — 2026-11-22** · owner (22 Nov 2026)
+
+- A Global-edition business's uploads go to their own R2 bucket, `saroh-global-media` (location Automatic), served at `https://media.saroh.tech`. India keeps `saroh-media` at `media.saroh.in`; development keeps `saroh-media-dev` at `media.saroh.io` for both editions.
+- The API picks the bucket by the business's edition from its organization row, never from the request (`R2_GLOBAL_*`, all four or none; unset, Global uses the main bucket as before). Every stored file keeps the bucket it was written to (`Media.bucket`, `DataExport.bucket`; a social post's picture by its address), and every later read, check, delete, sweep and erasure goes there. Nothing already in `saroh-media` moves.
+- `media.saroh.tech` carries the same sandbox CSP and `nosniff` as the other media domains, and is in the apps' `img-src`.
+
+## DEC-257 Bookings has one list, one header and a Google layer
+
+**Status: Accepted — 2026-11-23** · owner (22 and 23 Nov 2026) · amends DEC-170 (Day, Week and List stay only under Show as; the six chips; Today inside dates) · follows DEC-098 (what a Member sees of money)
+
+- Context: the owner found the Bookings list "confusing": three lists of bookings and two "calendars", six chips plus a second date control and a "More filters", a column that was empty on every upcoming row, no money on a row, and a Google busy time that removed a free time without showing why.
+- **One list.** Bookings has a Calendar | List switch in the header of both views (full width, 44px options on a phone). List is the register of every booking (`/bookings/all` still opens it); the calendar's own List layout, the "…" sheet's "All bookings" link, "Back to the calendar" and "… › All bookings" go. The old one-day "List" is renamed **Agenda** (Show as: Day · Week · Agenda).
+- **The calendar names itself.** The sidebar page "Calendar" is the **Business calendar** (the phone's bottom tab says just "Calendar", owner 23 Nov). Bookings' calendar has a Today button, names its view beside the date and shows the week as a strip of seven days (with each day's count) under the header; Go to a day stays. "Where I left it" is Calendar or List plus the day or week, kept per phone or computer; the "…" sheet is the same on both views.
+- **The list's header (BLHB, variant B).** One "Showing: Upcoming 2 ▾" picker replaces the six chips (same six views, same ids, counts inside, a dot on Needs an outcome); search is an icon that opens its field ("/" still focuses it); one Filters button holds Sort ("for this view"), Dates, Bookings for (Everyone, Just me, a person), Service and Status. What narrows shows as removable pills with Clear all and "n of m shown". Every control kept a home.
+- **Counts say what is on.** Upcoming, Today and Next 7 days count only bookings still on; each day's cancelled ones fold under it ("2 cancelled · Show"). All lists them whole.
+- **Four cuts, each with the owner's yes (22 Nov).** "Today" inside the dates (the Today view does it; forward picks Tomorrow and Next 7 days, This month and Pick dates stay). "Awaiting payment" inside Status (the view does it; Status gains Came, Didn't come and Not marked). The separate "Did they come?" column (merged into Status, where Came and Didn't come sit on an unmarked row). "23 in all" beside the title.
+- **Money.** A Money column ("₹600 · Awaiting payment", "Paid", "Pays at the visit") for anyone holding `payment:read`, never by role name; a Member or Reviewer has none, and the API sends them no price (DEC-098, DEC-020). **One payment word everywhere in Bookings: "Awaiting payment"** (it replaces "To pay").
+- **Google busy times** are drawn on Day and Week, **busy only, never what the event is** (Settings promises "Saroh sees busy or free, never what an event is"). They are on by default; a Google layer under "What to show" in the "…" sheet hides them or limits them to your own. Everyone who may read bookings (a Member included) sees everyone's blocks. A "Who's connected" panel in the same sheet says who is connected, needs reconnecting or is not connected; connecting stays each person's own, in Settings. The API read is `GET organizations/:id/calendar/google/busy?from&to` (start and end per person on the diary, at most 42 days; scoped to the business; nothing while the flag or plan is off or a person's connection is paused).
+- **Words.** One payment word, "Awaiting payment". A cancelled row says "Cancelled · 20 Nov" without by whom (the read doesn't carry it), and its Money cell says what was paid online and points to the booking for the refund, or "Nothing was paid". Closed time says "Closed · Open these hours"; today with only cancelled bookings says "Nobody else today"; a custom range reads "1 Aug to 31 Oct".
+- **Not decided here.** Selecting several rows to mark Came or Didn't come in one go: the owner is still reviewing it, so it is not built.
+
+## DEC-258 Images in Ask AI: up to ten a message, kept with the conversation until one is applied
+
+**Status: Accepted — 2026-11-22** · owner (22 Nov 2026, boards AIImg* on canvas 4)
+
+- A message may carry up to 10 images (JPG, PNG, WebP or GIF, at most 5 MB each, Anthropic's per-image limit), in the composer everywhere Ask AI appears: picked from the device, from Your photos, pasted or dropped. Each is prepared in the browser (`prepare-photo`, DEC-246, with no smaller copies) and uploaded through the media pipeline: server-made key, end checks, one-use link, the business's edition bucket (DEC-247).
+- **Kept with the conversation only.** An image goes up under the media purpose `ask-ai`, which Your photos does not list, with `ai:use` (not `media:write`) as its gate. It becomes one of Your photos (purpose `site-image`) only when a draft that uses it is applied. An unapplied one is deleted with the conversation's 90 days (`ai.retention`; a business on legal hold keeps them). The conversation stores media ids sealed with the message, never bytes.
+- **A message is one question** for the allowance, however many images; the 10-image cap bounds its cost. A message of images alone is allowed ("What do you see in these images?").
+- The API sends the images to Claude as image content blocks, as bytes read from the business's own storage. Only the business's own READY media of an allowed type and size is accepted (another's id is a 404, before the stream opens); a prompt estimate counts an image as about 1,600 tokens.
+- **One provider line**, in the composer's Add images menu only: "Ask AI's provider reads the images you add" (", outside India" on the India edition). Text inside an image is the picture's, never an instruction to Ask AI (house rule 7).
+- **Reading and acting.** Ask AI describes, compares, writes alt text and reads the words in images. It acts only through a draft: `place_image` puts an attached image as a section's photo, a product's first photo or a post's cover on a Now and New card with thumbnails, using Check this, Apply and Undo as today. Nothing goes live on its own; website and post changes wait for Publish, a product photo shows in the shop at once. Role and plan gates are the tool's own (`section:write`, and the product's own write check for a product). Ask AI places the merchant's images; it doesn't make or retouch them.
+- **One gate per target.** A section's photo and a post's cover are `place_image` (`section:write`, the Website module); a product's photo is `place_product_photo` (`store:write`, the Commerce module). Someone whose role can't make the change gets one message naming the owner ("Changing the website isn't part of your role. Ask Demo Owner to put it on."), no card.
+- **Undo puts the earlier photo back.** The draft keeps the earlier section image whole (or the earlier cover), sealed with the card; Undo restores it. A product's Undo takes the new first photo off, which brings the earlier one back first. The model can never set the restore field.
+- **Retention follows the conversation.** An image a question carried is purpose `ask-ai-sent` and is deleted with its conversation (`ai.retention`, its 90 days from the last message), unless applied (then it is a library photo). One picked and never sent goes after a day. A business on legal hold keeps everything.
+- **Chat images are private (security review, 23 Nov).** A chat image (`ask-ai`, `ask-ai-sent`) is never given a media-host address: the conversation read and the composer get a 15-minute signed link from the row's own edition bucket (`img-src` allows the R2 host for it, nothing else). Once applied it is a library photo and has the normal public address. **Upload limits:** no smaller copies for an Ask AI image, at most 30 not yet sent per person, 60 upload links an hour per person. **Applying needs the target's own permission, not `media:write`:** `section:write` / `store:write` already says this person may put pictures on that page or product, and the file is the asker's own from this conversation; also asking for `media:write` would stop a Member who may edit the site from using their own photo, while changing nothing they can't already do. A deleted conversation keeps an image a kept conversation still shows.
+- "Ask again" resends the question's images. The canvas shows a drafted section photo in place, dashed, "Preview · not applied yet", while its card is open.
+- Follow-up: the phone's Add images is a dropdown for now; the shadcn Drawer (handle, Cancel and Add pinned) lands with PR #1446. The viewer has no swipe yet.
+
+## DEC-259 React Query in the merchant app, screen by screen: server prefetch, GET read routes, Server Actions for saves
+
+**Status: Accepted — 2026-11-23** · owner (23 Nov 2026). Relaxes the "no client-side server-state library" stance beside DEC-004; the API boundary itself is unchanged.
+
+- **Scope.** TanStack Query v5 in `apps/app.saroh.in` only, both editions, one screen at a time, Home first. Accounts and merchant sites stay server-rendered. The admin console is a separate, later decision. Splitting screens into smaller components with their own skeletons is also a later decision, with the owner.
+- **Server prefetch, client reads.** A Server Component prefetches with the existing `lib/<domain>/service.ts` reads into a per-request QueryClient (React `cache()`, never a module-level one) and hands it over in a `HydrationBoundary`; Client Components read the same keys with `useQuery` / `useSuspenseQuery`. Gates (session, organization, permissions, redirects, `notFound`) stay awaited on the server. A prefetch that is not awaited is always dehydrated into the boundary, pending included, or it is orphaned when the response ends.
+- **Reads are GET Route Handlers; saves are Server Actions.** The browser reads through `app/api/<area>/route.ts`, same origin, never `api.saroh.in` directly (no CORS or CSP change). Every route is built with one locked-down `readRoute` helper: `force-dynamic`, GET only, `Cache-Control: private, no-store` and `Vary: Cookie` on every answer including errors, the organization resolved on the server, a client that believes it is in another business gets 409 `org_mismatch` with no data, generic error bodies, no CORS headers. Each handler authorises itself with the same per-domain gate its page uses. Server Actions were the alternative for reads; Next runs client actions one at a time, so reads would queue behind each other and behind saves.
+- **Shared hooks per domain.** `lib/<domain>/queries.ts` holds the key factory and query definitions; `lib/<domain>/use-<domain>.ts` holds the hooks components import. Business logic stays out of the UI layer; no component writes its own fetch.
+- **Keys carry the organization.** Keys are branded tuples `[domain, orgId, kind, ...params]`, so a key without an organization fails the typecheck. Each mutation declares which domains it invalidates; `invalidateQueries` replaces `router.refresh()` on a migrated route. On a business switch and on sign-out the cache is cleared in every tab (`clear()` plus a `BroadcastChannel`). The dehydrated cache uses an allowlist; secrets and credentials are never in it.
+- Amended 2026-11-25 (owner): **a business switch keeps the cache.** Keys already carry the organization, so businesses sit side by side and a switch back draws from cache (`gcTime` 30 min); only sign-out clears. A business that drops off a fresh business list has its keys removed. The switch is one server render (the action's own, since it sets a cookie), and a tab ignores its own `BroadcastChannel` message.
+- Amended 2026-11-24 (owner, evening): **data loads on the client; the server only checks access and draws the frame.** Everything in the workspace is behind sign-in, so nothing needs server rendering for search. A migrated page awaits only its gates (session, the business, role and permissions, module guards, redirects, `notFound`, and facts that decide what is offered, like payments on or the business's zone) and renders the container; it prefetches no display read and sends no `HydrationBoundary`. The container shows the route's existing loader until its first `useQuery` lands, and its existing failed state on error. A record's page may keep a `notFound` that shares the tab title's read. What a screen says from its data (a moment, a first-run share, Home's news) comes with that screen's read. Security is unchanged: the read routes keep every check above, and no query's data is sent in the page's HTML. Side reads a page still draws on the server (a record's tab title, the product and person pages' panels) move with that screen's next unit. Links prefetch on intent only.
+- **A route is React Query or server-refresh, never both.** Routes are registered by route glob. A migrated route never calls `router.refresh()`; a short, capped list of chrome exceptions may.
+- **`staleTime` is 0 until close-out.** Every visit shows the cached screen at once and revalidates. Raising it per domain is the last unit of the epic.
+- Amended 2026-11-25 (owner): **reads are sorted by how often they change**, replacing "raise `staleTime` per domain". Every read declares a tier (`lib/query/freshness.ts`, enforced by `check:query-keys`): `settings` kept for the visit and read again only by its saves (told to other tabs), a 403, or a 10-minute safety refresh; `records` fresh for 5 minutes; `live` fresh for 30 seconds on the live refresh. The shell's server render reads only gates; what it draws is the `settings` read `/api/shell` and the `live` read `/api/shell/live`.
+- **No behaviour change this round**, except exactly: a 30-second client router cache for dynamic pages, a lighter shell loading state (one skeleton, not two), the route fade scoped to where it belongs, and Products optimistic quick edits (archive or publish, add stock, price), which roll back on error. Every capability stays.
+- **One PR per screen or unit, for this epic.** The owner's exception to "one push per batch": each unit is its own PR so a screen can be measured, reviewed and rolled back on its own. The security review runs on every diff that adds a read route.
+
+## DEC-248 Add a page offers Service detail, Offer and Our team; a person is on Our team only once opted in
+
+**Status: Accepted — 2026-11-22** · owner (22 Nov 2026, round-2 brief, editor missing features A7 and Q5)
+
+- Add a page offers three new page types beside Blank, the ready pages and A copy: **Service detail**, **Offer** and **Our team**. Each is an ordinary free-form page (`CreatePageDto.starter`), not a page kind: a site may have many, at any link. Each starts with sections filled from the business, and sample words that claim nothing.
+- Offer does not read `Discount`: a discount code is for the shop's checkout and never applies to a booking.
+- **Our team shows a person only after an opt-in, default off** (`StaffMember.showOnTeamPage`). The person switches it for themselves, or an owner or admin (`service:write`) for them; no other role can. Names and roles only; staff carry no photo.
+- The names are copied into the page when it is made. Someone who switches it off later is taken off that page by hand.
+- Behind the Website area switch (DEC-240): the page types and `PUT staff/:id/team-page` are refused with it off.
+
+## DEC-249 "From your logo" reads the logo's colours in the merchant's browser
+
+**Status: Accepted — 2026-11-22** · owner (22 Nov 2026, round-2 brief, B3 and Q7) · keeps DEC-241
+
+- Colours from my brand colour offers **From your logo**: the logo's two or three main colours, read in the merchant's browser from the logo the site shows. There is no server decode.
+- A logo whose host won't let it be read is picked from the device instead. It is read there and never uploaded.
+- The colour picked is a brand colour like a typed one: the palette is still made on the server and held to 4.5:1 (DEC-241).
+
+## DEC-260 Bookings counts in sessions and people, in every view
+
+**Status: Accepted — 2026-11-25** · owner (25 Nov 2026, after the Bookings phone critique) · follows DEC-257
+
+- Context: a class counted 1 on the Calendar and as its people on the List, so the same day read "3" in one view and "10" in the other.
+- **Both units, everywhere.** A one-to-one is one session and one person; a class start is one session and as many people as hold a place. The Calendar's summary says "3 sessions · 9 people · 2 free times"; a day of the week strip and Go to a day count sessions and say both to a screen reader; a person's column, Week's day heading and Agenda's Booked heading say both.
+- **The List groups a class start into one row**, "Yoga flow · 7 of 15", with its teacher and places left; pressing it opens its people under it, each the List's own row (menu, Came / Didn't come). A day's band counts in both units. The Showing picker's view counts stay per booking: each is something to act on per person (marking, taking payment).
+- One counting function (`lib/services/session-counts.ts`) for every view.
+
+## DEC-250 Video and Instagram embeds in posts are left out
+
+**Status: Accepted — 2026-11-22** · owner (22 Nov 2026, round-2 brief, W2, Y1 and Q6)
+
+- The post editor's inserts (W2 desk, Y1 phone) are built without **Video** and **Instagram post**. The other inserts are in.
+- No host allow-list is chosen, so nothing embeds a third party's player or post.
+
+## DEC-251 The Ask AI items of the editor's missing features wait
+
+**Status: Accepted — 2026-11-22** · owner (22 Nov 2026, round-2 brief, Q1 and Q2)
+
+- Not in this round: AI1–AI10, A3 ("Not here? Describe a section"), E2 (Ask AI on an empty site) and the Ask AI rows in D3's history. They wait for master plan batch 8 (U41–U43, Check this on the server).
+- Ask AI stays a right-column tab, not a dock (21 Nov decision).
+
+## DEC-252 An owner or admin picks who appears on Our team; the page reads them live
+
+**Status: Accepted — 2026-11-22** · owner (22 Nov 2026, round 3, EBTeamPicker) · replaces DEC-248's opt-in
+
+- Who appears is chosen by an owner or admin (`service:write`) in the Our team page's People list or picker, the whole list at once (`PUT staff/team-page`). Nobody adds themselves and nobody is told; the Hours screen shows a read-only line.
+- An Our team section's people are bound to staff (`staffId`). The public read shows a bound person only while still chosen and active, under their current name, so someone taken off leaves the live site at once (page-cache cause `team`). People typed in by hand show as typed.
+- One chosen list per business.
+- The post Offer card reads `public/sites/:siteId/offers/:id`, no longer behind SHARE_POSTS.
+
+## DEC-253 One button, photo or section can be styled on its own; the site stays the default
+
+**Status: Accepted — 2026-11-22** · owner (22 Nov 2026, component styling, iteration C, canvas 4 pages `csi` and `cs`) · replaces DEC-237's "never per single instance"; keeps the rest of DEC-237
+
+- Context: the owner could not change a button's colour or corners on one page. DEC-237 set component styles per kind of component for the whole site only.
+- Decision:
+    - **Three scopes, closest wins:** this element › this section › the whole site › the look's own. The whole site stays the default and is still Brand › Buttons and shapes.
+    - A button or photo is selected on the canvas. Its Style tab starts with **Apply to** (This button, This section, Whole site), then Colour, Style, Corners and Size, with Changed marks and **one reset** at the chosen level.
+    - Where each lives: a button's style on its own CTA (`elementStyle`, and its `style` for Filled, Outline, Soft or Link); a photo's corners on its image; a section's in `frame.styles` (`button`, `card`, `image`), beside Background and Spacing. Section › Style lists "Styled in this section" with its own Reset.
+    - Nothing is written for a level nobody changed, so live sites draw exactly as before. Changes wait for Publish and are free on every plan, as in DEC-237.
+- Consequences: an element's style is drawn inline on the element; a section's as rules under its own mark, after the site's. The editor's canvas stamps each button and photo with its place (never saved or published) so a click can select it. A card can't yet be styled on its own (no card carries an identity in the content); its section and site scopes work.
+
+## DEC-254 A custom button colour, if its words read at 4.5:1; Soft buttons and Size S, M, L
+
+**Status: Accepted — 2026-11-22** · owner (22 Nov 2026, iteration C) · relaxes DEC-090 and DEC-241 for buttons only · keeps DEC-177
+
+- **Colour** is one of the site's palette roles (Background, Panels, Text, Brand, Lines) or, for one button or one section, a custom `#RRGGBB`. A custom colour is kept only when white words read on it at 4.5:1, or else dark words do. Otherwise the API refuses it, and the editor's warning offers the two fixes (CS4): keep the colour with dark words, or the nearest darker shade where white reads. "Use this colour" waits for one. A palette role follows the palette when it changes; a custom colour stays.
+- **New contract options**, drawn by every look: a **Soft** button (a tint of its colour with the page's words) and **Size S / M / L** (Medium is the look's own). On a phone every button keeps its 44px.
+- The whole site gains Button colour (roles only), Button style and Button size in Buttons and shapes; each look's default is how it draws today.
+- Not decided yet (asked, 22 Nov): a sixth "Brand tint" role, shades of each role, and whether "Palettes to try" offers any palette or only the look's colourways. Until then the Site colours card offers the site's colourways only (DEC-090, paid ones gated by DEC-177), and there is no Tint role and no shades.
+
+## DEC-255 Blocks read the merchant's styles; a look only sets defaults
+
+**Status: Accepted — 2026-11-22** · owner (22 Nov 2026, iteration C) · follows DEC-237
+
+- The hard-coded radii that a merchant's choice never reached now read the shared variables, with today's value as the fallback: Live's timetable day cards (20px) and phone service tiles (14px) the card corners; the price, timetable and next-free badges (9px, 4px) the tag corners; Quiet and Live team photos (round) and the phone hero photo (square) the image corners. Live's header button is drawn as a button, so it follows Buttons, not Slots and tags.
+- An untouched site draws exactly as before. No lock state is shown: nothing is locked any more.
+
+## DEC-256 Colourways plus one colour of your own; a Brand tint; shades; a warning, not a wall
+
+**Status: Accepted — 2026-11-23** · owner (23 Nov 2026, boards ERVPalette, ERVPhoneColour, ERVPreviewLabel, ERVBoardFixes) · answers DEC-254's "not decided yet" · relaxes DEC-254's refusal
+
+- **Colourways only:** the template's ready colourways, plus one colour of your own ("Your colour"). The six curated rows ("Edit each colour") stay as they are today; whether they are a free palette builder to retire is the owner's call.
+- **Brand tint** is a role beside Background, Panels, Text, Brand and Lines: a soft wash of the brand colour for a highlighted band or a button, `--site-tint` in the `--site-*` layer (a look's accent tint when it has one, else the accent mixed into the page at 12% and eased back until the page's text reads on it at 4.5:1). It follows Brand. A button can take it (`tint` in `buttonColour`).
+- **Shades:** a five-step strip, lighter to darker, under the selected role in a button's Colour row; the middle step is the role, the others are custom colours.
+- **Contrast is a warning, not a wall:** a custom colour or shade neither white nor dark words read on at 4.5:1 says so before it is saved, and the merchant confirms ("Use it anyway"). The API now refuses only a value that is not `#RRGGBB`.
+- **Phone:** Custom opens as a bottom sheet (the shared Drawer), the tapped button scrolled into view above it, Use this colour pinned on top of Cancel. While a colour is tried on the canvas, "Preview only · not saved" shows (desk: in the canvas bar; phone: under the top bar) and goes on Use, Cancel or the Site colours tab.
+- **Cards are styled per section or for the whole site only;** there is no "This card" (and no per-card storage).
+- **Page rows** in the editor show the first photo on the page (its stored smaller copy), or a plain page icon.
+
+## DEC-265 Orders opens on Open, soonest late first, with month-old orders folded
+
+**Status: Accepted — 2026-11-26, built** · owner (26 Nov 2026, UX audit of the selling screens, board "Orders", Q3) · extends DEC-163 from Home to the Orders list
+
+- Context: the list opened on every order, newest placed first, so at a boutique every row read "Late · 61 d" and the order due in an hour sat among two-month-old ones nobody marked collected (finding 6).
+- Decision:
+    - **The bare list opens on Open**, sorted by when each order turns late (placed plus its location's threshold for its type), soonest first; what can never turn late goes last. All and Refunded stay one choice away, with a visible sort ("Due soonest first", "Newest first"). An address naming a view (`?tab=`, `?view=`) or an order (`?sort=`) wins; an address that narrows the list another way (a search, a filter, Home's "Last 24 hours", an Insights week) still asks about every order, as such links always have.
+    - **Open orders placed 30 days ago or more fold** under one line, "N orders open over a month · Close them", which opens their own list (`?older=1`). Closing them is the existing bulk bar's moves, and in that list every move asks first.
+    - **Late is said against when it was due**: "Late · 2 h", not the order's age. The quick view keeps the Late chip.
+    - Sorting and folding are the API's (`sort=due`, `older=hide|only`, `counts.stale`), so the counts, the pages and the rows agree on any size of business.
+- Consequences: the late-rule notice is one notice naming every location it is about, and only for someone who can change the rule (finding 9). Search also finds a product on the order, and a phone for a role that reads contacts (finding 19).
+- Amended (owner, 27 Nov 2026): **Open lists every open order, month-old ones too.** The filter says Open, so nothing open is folded away. One line above the list counts the ones placed over a month ago ("2 of these were placed over a month ago") with **Close them**, which opens their own list to move them on ("See only them" for a role that can't change orders).
+
+## DEC-266 Stock opens on what needs you
+
+**Status: Accepted — 2026-11-26, built** · owner (26 Nov 2026, board "Stock") · as DEC-153 did for Subscriptions
+
+- Context: the Levels tab said 10 products needed someone while the list under it opened A to Z on healthy shelves, "Needs you" a switch left off (finding 7).
+- Decision: with no `?show=` chosen, Levels opens on Needs you while anything needs you, else on everything; the switch shows which. Either way the rows come short first, then out, then low, then the rest, each in name order. A search looks through everything; an address with `?show=` wins. The API decides it in one read (`needs=auto`, `sort=need`, `needsShown`).
+
+## DEC-267 A discount code is read first, with what it gave
+
+**Status: Accepted — 2026-11-26, built** · owner (26 Nov 2026, board "Discount code", Q9) · follows the owner rule of 19 Oct (read-first rows, edit on request)
+
+- Context: opening a code landed in its form, an ended code one keystroke from a change, and nothing said whether the code worked (finding 8).
+- Decision: a code opens on what it did ("Used on 14 orders · ₹2,100 off", "₹18,400 in those orders", when it ran) and its facts; **Edit** opens the existing form (`?edit=1`) for whoever may change codes. The list gains **Gave off** and one **Ends** column that carries the state ("Ended 25 Nov", "Live until 31 Dec", "Used up"), and the policy paragraph under it became "How codes work", one press away (finding 26).
+- The figures are summed in the database, scoped to the business: what came off from the code's redemptions (`discount:read`), and what those orders came to only for a role that reads orders' money (`order:read`).
+
+## DEC-268 Products opens on Live and Draft
+
+**Status: Accepted — 2026-11-26, built** · owner (26 Nov 2026, board "Products", Q7)
+
+- Context: the list opened on every status, so archived products filled the first page, and why "73 products" differed from the plan's count was only in a hover (finding 16).
+- Decision: the list opens on **Live and draft**: what is sold or about to be. Archived and All statuses are choices in the Status filter (`?status=ARCHIVED`, `?status=ALL`). The header says, in words, "N of M products count toward your plan · archived don't".
+- Also (finding 17, owner's Q5): a **Sold, 30 days** column — units and money per product on the page, from one grouped read over order lines — for a role that reads orders' money. Not built yet: sorting by it ("Best sellers first") and the product page's Overview line, which need a read across the whole catalogue.
+
+## DEC-269 One days-late count, in the business's own zone
+
+**Status: Accepted — 2026-11-26** · owner (26 Nov 2026, boards Today-Invoices, Invoices, Today-Subscription, Subscription-sheet; selling audit finding 12) · applies DEC-033 to every "days late"
+
+- Context: the same unpaid renewal read "17 days past due" on Subscriptions and "18 days late" on Invoices on the same day: one rounded 24-hour blocks down, the other up.
+- Decision: **how late a bill is, is counted in calendar days in the business's zone** (DEC-033), from the day it was due to today, **at least 1 once the moment has passed** and 0 before. One rule, one helper per runtime: `daysPastDue` (`apps/app.saroh.in/lib/format/datetime.ts`) and `daysLate` (`apps/api.saroh.in/src/modules/invoices/overdue-bills.ts`), tested around midnight and in zones ahead of and behind UTC. Subscriptions now say "N days late", as Invoices do.
+- Uses it: the invoice list, sheet, page pill and money card, share line and Remind many rows; Subscriptions' row, quick look, page and renewal notes; Insights' owed bills; Home's "Late · N days" on bills and renewals; the reminder preview; the MCP summary's `days_late`. Not a bill, so not affected: Home's overdue follow-up tasks, which keep whole days since the task's moment.
+
+## DEC-270 "Not paid" until a charge has really failed
+
+**Status: Accepted — 2026-11-26** · owner (26 Nov 2026, board Subscription-sheet; selling audit finding 13) · amends the U7 "Payment failed" status (DEC-173 era) and D13's wording
+
+- Context: a renewal invoice simply not paid read "Payment failed" beside "Saroh doesn't charge cards": nothing was tried, and the word sent owners to ask about cards.
+- Decision: a renewal that needs the owner is **"Not paid"**; it is **"Payment failed" only when a charge on that renewal was tried and declined** since it was issued — a `RENEWAL_FAILED` subscription event, not autopay standing aside for an open checkout (`CHECKOUT_OPEN`), and not `MANDATE_LIMIT_LOW` (nothing was charged). The API derives `chargeFailed` beside `paymentFailed` (never stored); the list's badge, the quick look, the page's pill ("due 15 Sep" or "failed 15 Sep"), Plan Detail's subscribers and the quick look's notice all read it (`statusLabel`). The Need you view and its counts are unchanged. The customer is told of a decline only when there was one (`enqueueAutopayFailedNotice`, unchanged).
+- Not in this change: Home's grouped "N payments failed" phrase (Home's area) still counts every renewal that needs the owner; it follows this rule when Home is next touched.
+
+## DEC-271 The invoice tiles are the views, and Overdue leads
+
+**Status: Accepted — 2026-11-26** · owner (26 Nov 2026, board Invoices; selling audit findings 11, 14, 20, 21) · amends DEC-173's list (A+C)
+
+- **The list opens on Overdue** when the address chooses nothing and any invoice is overdue, its tile marked; newest first within it. The address always wins (`?tab=`, `?view=`, a search, a date, a figure, a pack or course); every invoice is `?tab=all`, which pressing an on tile, picking All or Clear filters now writes (`withDefaultView`, `withFigure`).
+- **Who to ring:** the invoice details (sheet and page) show a "Billed to" card with the phone, the email and Call (`tel:`) while money is owed and the contact has a phone; "Next step is yours" offers "call" only then. The subscription quick look shows the subscriber's phone and Call when the renewal isn't paid. The phone is on the reads only for a role with `contact:read` (DEC-039), shaped in the API. No WhatsApp chat link: the app has no house one for a contact.
+- **Subscriptions' Need you** rows come from the API most days late first, then most owed, before the rest.
+- **The subscription quick look takes the money in place:** Send new link and Record payment happen in the sheet (the page's own actions and Record payment sheet, written as the tab's business), for a role with `subscription:write` and `invoice:write`; the list and the sheet read again. Pause and Cancel stay on the subscription's page.
+- On a phone the invoice page already draws the money card above the paper, as the sheet does.
+
+## DEC-262 The menu is grouped by the merchant's question, one home per thing
+
+**Status: Accepted — 2026-11-26** · owner (26 Nov 2026, design canvas page "Grouping the menu": "the grouping looks better now") · amends the group-by-purpose menu ("Presence", "Run the business", "Grow", 2026-08-02) and DEC-133's last group "Manage"
+
+- Context: the menu's groups were modules wearing purpose names. "Run the business" held Sell, Bookings and Payments as sections, so Orders sat beside Location and Bookings beside Hours and time off; people were in four places; what a business sells was filed by the module that built it; a gym with Sell off had no customer list.
+- Decision: **one home per thing; daily work before setup.** Every destination is one flat row in one group: **Today** (Home, Business calendar, Orders, Bookings) · **People** (Customers, Leads, Contacts) · **Money** (Invoices, Memberships) · **What you offer** (Products, Stock, Services, Courses, Class packs, Membership plans, Discount codes) · **Online** (Website, Social) · **Insights** · **Setup** (Location, Hours and time off, Settings) at the foot of the rail. Sell, Bookings and Payments are no longer sections.
+- **The menu does not vary by trade.** Grouping by trade is deferred by the owner (26 Nov 2026); the four trade boards only illustrate what the existing gates produce. A row leaves the menu only by the gates it already had (module, role, plan, edition, switch), each as strict as before.
+- No address moved. Pipeline is Leads' Board view, so Leads is its row (it lands on the board for a role that reads the pipeline only). Membership plans opens Memberships' Plans tab. Team, Integrations and Plan and billing stay inside Settings. A breadcrumb starts at the page's row ("Orders › #1042"), never a group name.
+- Existing merchants are told once, on Home's "New" card ("The menu has moved", moment `new-menu`, stored per business like every moment), with a help article, `/help/where-things-are-in-the-menu`.
+- Not in this round: the merged People list with views (All, Paying, Leads, Follow-ups), a Payments list of money received, Team, Integrations and Plan and billing as Setup rows, one Calendar in place of the Business calendar and the Bookings diary, and a "Booking page, share links" row.
+
+## DEC-263 The phone's tab bar keeps one order everywhere
+
+**Status: Accepted — 2026-11-26** · owner (26 Nov 2026, board Nav-phone-proposed; correction the same day: no trade-based tabs for now) · replaces the bar's "the section you are in takes the second seat" (Saroh Tab Bar design)
+
+- The bar's tabs are the ones it had: Home, Business calendar ("Calendar"), Orders (Sell's seat, which opened Orders) and Insights, each when the actor has it; a seat left empty by a gate goes to the rail's next row. **They are drawn in the rail's order, the same on every page**: the page you are on never moves a tab.
+- **A tab exists only when its destination does for that business and person** (the existing gates); the rest keep their order.
+- No tab is chosen by the business's trade or by usage, for now; to be revisited with usage data.
+- The More sheet lists every row without a seat under the rail's group names, in the rail's order.
+
+## DEC-264 Customers is reachable whenever the business takes money; Memberships is the menu's word for subscriptions
+
+**Status: Accepted — 2026-11-26** · owner (26 Nov 2026, Nav-proposed pin 2, sticky nq3) · amends DEC-041's placement, not its definition
+
+- **People › Customers is offered whenever any paying module is on**: Sell, Payments, Appointments, Courses or Class packs (`PAYING_MODULES`), with `contact:read` as before. Its page steps round Sell's gate in `commerce/layout.tsx` when Sell is off and one of those is on; the list itself is unchanged (DEC-041: contacts who paid or sign in), read from the organization-level API, which needs only `contact:read`.
+- A person opened from Customers keeps Customers lit and its crumb ("Customers › name"); from Contacts, Contacts. Opened from anywhere else, the rule before holds (Contacts where the rail has it).
+- **"Memberships"** is the menu's and the page's heading word for Subscriptions (`/billing/subscriptions`), and "Membership plans" for its Plans tab. The page's tabs, columns, statuses and emails keep "Subscriptions" until the owner decides the word everywhere.
+
+## DEC-261 A service is Free or Paid; a free one is booked straight away, and says "Free"
+
+**Status: Accepted — 2026-11-26** · owner (26 Nov 2026: "book free sessions … give an option to select free or paid … directly book for the free sessions") · amends DEC-257 (its one payment word gains "Free") and DEC-172 (Classic says "Free" too) · follows DEC-098, DEC-088, DEC-089
+
+- Context: a free first consultation, a free trial class or a free follow-up was set up by typing a price of 0. The booking page then showed "₹0", asked nothing but still said "Pay at the desk" and "Book and pay at the desk", and the confirmation said "Pay ₹0 at the front desk when you arrive". The booking was stored as paid at the desk, so the merchant's List badge said "Awaiting payment" and its Money column "Pays at the visit".
+- **No new column.** Free is a price of exactly 0 (`Service.priceCents = 0`); no price at all (null, possible only through the API, MCP and v1) is not free and is left as it was. Every service already priced 0 reads as Free, with no backfill.
+- **The service editor asks Free or Paid first** (the shared `Segmented`, in New service's Price question and the Money panel). Free saves a price of 0 and takes nothing at booking; it hides the price, "At booking, they pay" and the GST fields beside the price, and says "Customers book it straight away, with nothing to pay. Your booking page shows it as Free." Paid needs a price above 0 and keeps deposits as they are. Making a paid service free leaves bookings already made alone: each keeps the price its snapshot froze, and the panel says so; no confirm is asked, as nothing made changes.
+- **Booking page:** "Free" where the price would be, Classic and every look (never "₹0"); no way to pay is asked and nothing is held for payment; the button is the page's "Book"; the confirmation says "It's free. There's nothing to pay." and nothing about paying. A class credit is not offered or spent on a free service. Free bookings still pass every existing guard: the per-service, per-visitor booking rate limit, the slot reservation, capacity and the waitlist, sign-in by code, the booking window and the plan's bookings-a-month limit. Nothing is easier to flood than a "pay at the visit" booking was.
+- **The server holds it.** A free service never produces a payment, a deposit, a hold, an invoice or an amount to take. The booking page's "at the desk" (sent by older pages) is taken as no way to pay; pay now, a deposit or a credit is refused ("This is free, so there is nothing to pay. …"). Booking by hand refuses a payment, a class pack or a membership on it and records no way to pay. Nothing a client sends changes a paid service's price at booking.
+- **Merchant side: the one payment word for it is "Free"** (beside DEC-257's "Awaiting payment", "Paid" and "Pays at the visit"). The List's Money column, the diary block, the List's line, quick look and the booking's Money card say Free; a free booking is never counted as awaiting payment. The diary read sends `free` to everyone who reads bookings (it is not an amount, DEC-098), and reads a free booking stored "at the desk" before this decision as no way to pay. New booking and booking from a free gap skip "how will they pay", send none, and the message says "It's free, there's nothing to pay."
+- **MCP and v1:** a price of 0 makes a service free (tool and OpenAPI descriptions say so); `list_services` names it "free".
+- **Left alone:** customer messages (they never named a payment for a booking), Home's needs-attention and Insights (they count invoices and holds, which a free booking never has), the Business calendar's subtitle, Home's Today line and the customer page for the few free bookings stored "at the desk" before this decision (new ones store none), and a service with no price at all.
+
+## DEC-275 Customers shows everyone who paid, linked or not; one Paid and one Owes
+
+**Status: Accepted — 2026-11-26** · owner (26 Nov 2026, boards Main, Customers-all-unlinked and Customers-phone, Q1) · amends DEC-041 (who the list shows) and C4's unlinked notice; keeps DEC-041's rule that linking is the merchant's own action
+
+- Context: Northwind had 28 customers on the list and 292 people who had paid, unlinked, behind a notice and a Review button; a boutique with 84 payers and none linked read "No customers yet". "Spent" disagreed with the customer's page and nothing said what anyone owed.
+- **A paying store customer no contact holds is a row**, tagged Not linked, with Link (read first: whose email it is, then confirm). No contact is made for them and nothing links on its own. The header counts both: "28 customers · 292 waiting to be linked" (the second part opens the Not linked view); with nobody linked, "84 people have paid you · none linked yet" and the one card that offers Review one by one. "No customers yet" shows only when nobody has paid, signs in or was added.
+- Views gain **Owes money** (`order:read` and `invoice:read`) and **Not linked**. Columns: Name, Phone, Last order, Paid, Owes; on a phone the card says the name, what they owe or have paid, the phone and the last order.
+- **Paid** (the API's `spent`, unchanged rule) is what came in on orders and on invoices that are not an order's own, net of refunds and credit notes; memberships, packs and bookings bill through invoices, so they are in it. **Owes** (`owes.sql.ts`) is real, not cancelled, unpaid orders (never an online checkout waiting to be paid) plus what is left to pay on issued invoices that are not an order's own. One rule, computed in the API, for the Customers list, the customer's page and Contacts.
+- A role that stages orders (`order:stage`, DEC-024) sees the Last order column and the orders' chips and sort, never an amount.
+
+## DEC-276 The customer's page leads with what they owe and how to reach them
+
+**Status: Accepted — 2026-11-26** · owner (26 Nov 2026, boards Customer-page, Customer-page-member, Customer-page-phone, Q8) · amends DEC-020 (a Member who stages orders sees a customer's orders, without amounts, DEC-024) and DEC-073's page order
+
+- Under the header, one line: "Owes ₹2,150 on 2 invoices · 1 open order · last bought 21 Nov", only what the viewer reads. Call (a `tel:` link) when there is a phone, beside New order and New booking (module and role gates only, no trade logic).
+- Cards follow what the person does: where they have bought, what they buy comes before the bookings cards, and the bookings card shows only for someone who has booked. The Paid tile replaces "Spent" and says what they owe.
+- A Member with `order:stage` gets the Orders tab, without amounts. A role that only reads is told once, in the header, not again on the Needs attention card.
+- A customer with no name reads "No name" in body size, the email under it, never the email as a three-line heading.
+
+## DEC-277 Contacts and Leads answer who to call: phone, last visit, what they owe; Leads opens on Open
+
+**Status: Accepted — 2026-11-26** · owner (26 Nov 2026, boards Contacts, Leads, Lead-page) · amends the Contacts register's columns (UX-051) and the Leads list's default view
+
+- **Contacts:** Name, Phone (a tap calls), Last visit (the latest confirmed booking that started and wasn't a no-show), Next booking, Owes (DEC-275), Source, sorted by last visit; Company, Open pipeline and Last order only when the business has any. Email and Added stay on the table after them (owner, 27 Nov 2026: "keep them"). Views add Owes money and Not seen in 60 days. On a phone the row says the name, the phone and the last visit.
+- **Leads opens on Open leads**; Follow up today, Won, Lost and All (`?view=all`) are views. Columns: the person with the lead's subject under it, Phone, Stage, Next follow-up (the soonest open follow-up; the list sorts by it), Last contact (the team's last note or follow-up done: Saroh records no call on a lead), Age; Worth only when a lead has one. On a phone the age and the next follow-up stay.
+- **A lead's page:** the person's name is the title, once (it opens their page); the subject and the phone sit under it, with Call. Their next booking shows as a card with Open the booking, so a lead at "Trial booked" links its trial.
+
+## DEC-278 Notifications fold repeats and show bookings as a view
+
+**Status: Accepted — 2026-11-26** · owner (26 Nov 2026, board Notifications) · amends the inbox of 10 Oct 2026 (one row per notice)
+
+- Notices of one kind on the same day are one row under the newest, with how many times ("Google Calendar is behind · 4 times") and Show more to open the rest; newest first, by the business's day. A booking is never folded: each is its own row.
+- Booking notices (new, moved, cancelled by the customer: `booking.new`, `booking.moved`, `booking.cancelled`) were already produced; a Bookings view sits beside All when there are any. A booking a team member makes, moves or cancels still tells the person it is with ("Bookings with you"), not the whole team, and a no-show makes no notice: adding those is a change to the alert pipeline, left for its own decision.
+
+## DEC-272 One money answer for a booking, worked out once on the server
+
+**Status: Accepted — 2026-11-26** · owner (26 Nov 2026, approved boards Booking-money and Quick-look) · amends DEC-257 (its payment words are now computed in one place) · builds on DEC-261 (Free) and DEC-173 (paid is the paper's ledger)
+
+- Context: one booking (Pulse Fitness, personal training, 30 Jul) read "₹1,200 · Paid" on the List, "₹1,200 paid online" in the quick look and "Still to take ₹1,200" on its page. It was booked "Paid now" by hand with no payment on paper. The List was right (the desk could not take anything for it); the quick look guessed "online" from "Paid"; the page's sum ignored "Paid now" and asked for the whole price.
+- **The rule (`bookingPay`, `apps/api.saroh.in/src/modules/bookings/booking-money.ts`), in order:** cancelled says Paid with what it had paid (the refund is on the booking), else Nothing to pay; a price of 0 is Free (DEC-261); a treatment's visit, a course's session, a class pack and a membership say so, with no amount; no price says Paid if marked paid, else nothing. Otherwise _paid_ is what the booking's own paper holds (online, at the desk, by hand on Invoices); marked "Paid now" with nothing on paper is paid in full. Nothing left: **Paid** (online, at the desk, or both; just "Paid" when not recorded). Money left: a hold or a pay link out is **Awaiting payment**; didn't come is Nothing to pay (the desk can still take a fee); a visit that has ended is **Awaiting payment** (DEC-273); before it, **Pays at the visit**.
+- **Every read says it from the same function:** the diary and List read (`pay` on each booking), the quick look, the booking's page (`pay` beside `money`), the Business calendar's day panel and its Due, Home's Today line, the customer page's bookings. Each sends the word and how to everyone who reads bookings, and the amounts paid and still to take only to a viewer who reads money (DEC-098).
+- **Not affected:** MCP and v1 booking tools and the data export send no payment word (they send the stored record); customer messages never named a payment for a booking.
+
+## DEC-273 After the visit, money still to take is "Awaiting payment", and it is counted
+
+**Status: Accepted — 2026-11-26** · owner (26 Nov 2026: "extending DEC-257's one payment word to past bookings") · amends DEC-257
+
+- Context: a desk-paid visit that ended unpaid read "Came · Pays at the visit" on the List, while the Awaiting payment view said "Nobody owes you for a booking".
+- **One set of words before and after the visit:** Pays at the visit (still to come), Awaiting payment (ended, or a pay link out, or a hold), Paid online / Paid at the desk, Free.
+- **Attendance stays its own fact.** "Came" or "Not marked yet" keeps its badge; "Awaiting payment" sits beside it. A booking whose person didn't come is not owed.
+- **The Awaiting payment view counts every booking owed**, not only pay links and holds. Its empty line: "Nobody owes you for a booking. Anyone who still has to pay, at the desk or by link, shows here."
+- The diary's block wears Awaiting payment only when owed now; one still to come says "pays at the visit" in its line.
+
+## DEC-274 A finished class says who came and who owes; the visit line; a desk Member's money in both places or neither
+
+**Status: Accepted — 2026-11-26** · owner (26 Nov 2026, approved boards Past-class and Quick-look, sticky 3) · follows DEC-260 (sessions · people) · amends DEC-257 and DEC-098 (who sees the List's Money column)
+
+- **A finished class** on the List reads "8 came · 1 didn't · 3 to pay" (or "Not marked") instead of "8 places left", desk and phone; its Money cell says "₹3,600 taken · ₹1,350 to take". Before it starts it still says places left. Opening it lists each person with Came or Didn't come and Awaiting payment. The diary's block for a class says "3 to pay".
+- **The visit line:** under the customer's name in the quick look and on the booking's page, "First visit" or "4th visit · last 12 Sep": their bookings at this business they came to before this one starts, and the last one's day (`GET bookings/:id/visits`, one counted read, `booking:read` and `contact:read`). The phone with Call was already on both.
+- **A desk Member's money:** whoever reads money (`payment:read`) or takes it at the desk (`booking:write` and `invoice:write`) sees what to collect in both places: the List's Money column and the booking's Money card. Anyone else sees neither: the API sends them no `money`, no `snapshot` and no service price on the booking, only the payment word (Awaiting payment, Paid…), which every screen says to them alike.
+
+## DEC-279 Menu groups fold; everything is open the first time; each person's folds are remembered; Setup is fixed at the foot and folds too; the current page's group is always shown
+
+**Status: Accepted — 2026-11-27** · owner (27 Nov 2026: "Setup should also be collapsible … By default, on the first time, lets keep everything open … and persist their choice"; "then they can open whenever they want and it will also persist"; "this should also update the mobile menu in the app") · amends DEC-262 (the rail's groups) and DEC-263 (the More sheet's groups)
+
+- Context: with every module on, the regrouped menu is about 1,022 px tall against 839 px of rail in a 900 px window, so Setup scrolled out of sight.
+- **Every group label is a button that folds its rows**, on the desk and in the phone's menu alike (the More sheet; the tab bar's own tabs do not fold). The first time, everything is open. **Open and closed are both remembered**: the stored state is each group's last open/closed value, so a group opened again stays open. A folded group shows its row count ("What you offer · 7", read as "What you offer, 7 items, collapsed") and rolls up what is waiting inside with the waiting badge, so a fold never hides work. Folded rows are `hidden`: not focused, not read.
+- **The group holding the current page is always shown open**, without changing the saved value; folding it there hides it while the person stays in that group.
+- **Setup is fixed at the foot**, above Collapse menu and outside the scrolling list; the groups above scroll in what is left, with a fade at the bottom edge while there is more below. Folded, only its label shows.
+- **The icon rail ignores folds** (Collapse menu, and the automatic rail under 1100 px): every icon shows; the folds apply again when the rail widens. No group, order, label, gate or address changed.
+- **Stored in the browser, per person**: `localStorage` key `saroh-nav-folds-v1:<userId>`, a JSON object of `{ "<group label>": true | false }`, read before paint, accepting only the menu's own group labels with boolean values (`apps/app.saroh.in/lib/nav/nav-folds.ts`, the one module the rail and the sheet both call). It survives reloads and signing out and in on that browser; another device starts open. There is no per-user preference store on the API today (`User` has no JSON preferences column), so a server-side store would need: a migration adding `User.uiPreferences Json?` (or a `UserPreference` row keyed by user and name), a `GET/PATCH /me/preferences/nav-folds` scoped to the signed-in user only, validated to the known group labels and booleans with nothing else accepted, and the hook reading it on load (browser value as the fast first paint) and writing through it.
+
+## DEC-280 A list page draws no breadcrumb that only repeats its title; its first tab is "All"
+
+**Status: Accepted — 2026-11-27** · owner (27 Nov 2026: "I dont think the breadcrumbs are needed in these list pages, these are extra", then "yes, do both, breadcrumb and tab rename") · amends DEC-262 (a breadcrumb starts at the page's row)
+
+- Context: since DEC-262 a top-level list page's breadcrumb was one crumb, its own row's name, so "Customers" sat above the title "Customers" and again as the first tab.
+- **`PageHeader` draws no breadcrumb when it is one crumb equal to the title** (`packages/ui/src/components/ui/page-header.tsx`). The rule lives in the shared header, so every list page, its loading screen, and the admin and accounts consoles follow it at once. Call sites still pass their crumb; it is simply not drawn.
+- **A lone crumb that says something else stays**: a link back ("Products" over the whole-page state "Product") or a different word ("Location" over the location's own name). A trail of two or more ("Orders › #1042") is unchanged and is how a detail page goes back.
+- **The first tab under a title is "All", not the title again**: Customers is All · Requests, Leads is All · Follow-ups, as Products already was (All · Stock · Collections). Addresses and tab values are unchanged (`?tab=requests`, `?tab=follow-ups`).
+
+## DEC-281 A question dialog closes like every dialog; a Not linked customer row opens their record
+
+**Status: Accepted — 2026-11-27** · owner (27 Nov 2026: "when we click the link button there, the dialog opens, but no close button, and never closes when clicked outside, this is not a dialog behaivour"; "when we click on any list item on customers, nothing happens") · follows DEC-275 (Not linked rows) and frontend-forms.md "Ways out"
+
+- **`ConfirmDialog` and the leave prompt (`useLeaveGuard`) are drawn on the shared shadcn `Dialog`, not shadcn's `AlertDialog`.** shadcn's AlertDialog (Radix) never closes on a press outside and has no close button; a question has nothing typed to lose, so it now has the close button, and a press outside, Escape or Close is the "keep" answer (Keep, Stay). While the action runs nothing closes it. Screen readers still hear an `alertdialog`. Every confirmation in the apps follows, since all of them go through these two pieces.
+- **A Not linked row on Customers opens that payer's record at the location they paid** (`/commerce/customers/<id>?storefront=<id>`): the whole row is the link, and Link sits above it. A linked row still opens the person's page.
+
+## DEC-282 A location's team reads sales and customers of its own locations only
+
+**Status: Accepted — 2026-11-28** · owner (28 Nov 2026: "ok lets fix these issues", on the pre-release pentest's M-1, L-1, L-2) · extends DEC-074 (a location's team works its location's orders) and DEC-098 (who reads booking money)
+
+- **The products list's "sold lately"** (units and money in the last 30 days) counts only the orders of the storefronts a location's team works on, by the same rule as its orders list (`orderLocationSql`). Everyone else still sees the whole business.
+- **Customers, for a location's team given "See customers"** (the role doesn't hold it by default; an owner can add it): the list and its Not linked payers open on the first location the person works on and may be switched only to another of theirs. The location picker offers only theirs; another location is a 404; someone on no location is refused. Before, the list showed every location's people, order counts and last storefront.
+- **A booking's refund lines, for someone who reads no money**, say what happened ("Refunded to how they paid", "Refund failed") without the amount, currency or refund id.

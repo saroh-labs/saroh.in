@@ -7,11 +7,14 @@ import {
     createSiteFromTemplateTool,
     deletePageTool,
     editPageTool,
+    editSectionTool,
     getPageTool,
     getPublishRequestTool,
     getSiteTool,
     listSectionTypesTool,
     listTemplatesTool,
+    placeImageTool,
+    placeProductPhotoTool,
     previewPublishTool,
     removeSectionTool,
     restoreSiteDraftTool,
@@ -21,7 +24,6 @@ import {
 } from "@saroh/api-contract";
 import type { SectionType } from "@saroh/block-contract";
 import {
-    BLOCK_META,
     blockExample,
     getSectionContract,
     latestContractVersion,
@@ -30,7 +32,6 @@ import {
 } from "@saroh/block-contract";
 import type { PageKind } from "@saroh/database";
 import { Prisma, prisma } from "@saroh/database";
-import type { ObjectStorage } from "@saroh/object-storage";
 import { DEFAULT_MAX_UPLOAD_BYTES } from "@saroh/object-storage";
 import type { TemplateFit } from "@saroh/templates";
 import {
@@ -45,13 +46,13 @@ import { appBaseOf } from "../../../common/app-url";
 import { strictFetch } from "../../../common/net/ssrf";
 import type { OrganizationContext } from "../../../common/types/organization-context";
 import { isModuleKey, MODULE_BY_KEY } from "../../capabilities/module-registry";
+import { PostsService } from "../../content/posts.service";
 import { FeatureFlagService } from "../../feature-flags/feature-flags.service";
 import { FlagKey } from "../../feature-flags/flags";
 import { JobHandlerRegistry } from "../../jobs/job-handler.registry";
 import type { JobQueue } from "../../jobs/job-queue.port";
 import { JOB_QUEUE } from "../../jobs/job-queue.port";
 import { MediaService } from "../../media/media.service";
-import { OBJECT_STORAGE } from "../../media/object-storage.provider";
 import { IMAGE_TOO_BIG_MESSAGE } from "../../media/upload-checks";
 import { organizationKind } from "../../organizations/organization-kind";
 import { authorize } from "../../organizations/organization-policy";
@@ -59,7 +60,10 @@ import {
     tradeOtherRead,
     tradeRead,
 } from "../../organizations/organization-trade";
+import { ProductAccess } from "../../products/product-access";
+import { ProductImagesService } from "../../products/product-images.service";
 import { pageList } from "../../public-api/v1-support";
+import { changedKeys, stampDraftEditors } from "../../sites/draft-editors";
 import { lockSite } from "../../sites/live-pointer";
 import { MODULE_PAGE_DEFAULTS } from "../../sites/page-kinds";
 import { approvalApplies } from "../../sites/publish-approval";
@@ -97,6 +101,9 @@ import {
     ToolError,
 } from "../tool-registry";
 import { quoteUntrusted, untrusted } from "../untrusted";
+import { sectionTypeListing } from "./section-types";
+import type { SectionWordField } from "./section-words";
+import { SECTION_WORD_FIELDS, withWords } from "./section-words";
 import type { SiteFromTemplatePayload } from "./site-from-template.job";
 import {
     describeSiteJob,
@@ -141,9 +148,13 @@ export interface SiteToolDeps {
     sites: SitesService;
     previews: SitePreviewLinksService;
     media: MediaService;
-    storage: ObjectStorage;
     restorePoints: RestorePointService;
     queue: Pick<JobQueue, "enqueue">;
+    /** place_image's product photo (optional: tests that don't place one leave them out). */
+    productImages?: ProductImagesService;
+    productAccess?: ProductAccess;
+    /** place_image's post cover goes through the post's own save (revision, paused check). */
+    posts?: Pick<PostsService, "update">;
     /** The SSRF-guarded fetch; tests stand in a server. */
     fetchImage?: typeof strictFetch;
     /** The clock publish requests expire by; tests move it. */
@@ -480,22 +491,11 @@ export function siteTools(d: SiteToolDeps): McpTool[] {
         module: "WEBSITE",
         hints: READ_ONLY,
         run({ type }) {
-            const types = SECTION_TYPES.map((t) => ({
-                type: t,
-                label: BLOCK_META[t].label,
-                description: BLOCK_META[t].description,
-                variants: BLOCK_META[t].variants.map((v) => v.id),
-            }));
+            const { types, families, text } = sectionTypeListing();
             if (!type) {
                 return Promise.resolve({
-                    text: [
-                        `${types.length} section types. Call again with type for one type's fields and an example.`,
-                        ...types.map(
-                            (t) =>
-                                `- ${t.type} (${t.label}): ${t.description} Variants: ${t.variants.join(", ")}.`,
-                        ),
-                    ].join("\n"),
-                    data: { types, schema: null, example: null },
+                    text,
+                    data: { types, families, schema: null, example: null },
                 });
             }
             if (!(SECTION_TYPES as readonly string[]).includes(type)) {
@@ -525,7 +525,14 @@ export function siteTools(d: SiteToolDeps): McpTool[] {
                 ]
                     .filter(Boolean)
                     .join("\n"),
-                data: { types: one, schema, example },
+                data: {
+                    types: one,
+                    families: families.filter((f) =>
+                        f.layouts.some((l) => l.type === type),
+                    ),
+                    schema,
+                    example,
+                },
             });
         },
     });
@@ -573,7 +580,9 @@ export function siteTools(d: SiteToolDeps): McpTool[] {
                 };
             });
             const text = [
-                `Page ${quoteUntrusted("title", page.title)} at ${page.path} (page_id ${page_id}): ${views.length} sections, top to bottom.`,
+                // Said which copy it is (editor audit, 21 Nov): the draft the
+                // person is editing, never the live page.
+                `Page ${quoteUntrusted("title", page.title)} at ${page.path} (page_id ${page_id}), its draft as saved now (the version being edited, which may differ from the live site): ${views.length} sections, top to bottom.`,
                 ...views.map(
                     (v) =>
                         `- section_key ${v.section_key}: ${v.type}${v.hidden ? " (hidden)" : ""}. ${v.content ? quoteUntrusted("content", v.content.text) : "Content cut for size: call get_page with this section_key."}`,
@@ -845,6 +854,288 @@ export function siteTools(d: SiteToolDeps): McpTool[] {
         },
     });
 
+    const editSection = defineTool({
+        name: "edit_section",
+        title: "Change a section's words",
+        description:
+            "Use this when the person wants one section's heading, the line under it (subheading) or its main button's words changed on their website draft. Text only; take section_key from get_page and never add a price, offer, time, phone number or claim the person didn't give. Don't use it to add, move or hide sections: use edit_page. Example: edit_section with a hero's section_key and heading \"Packaging that arrives in one piece\".",
+        contract: editSectionTool,
+        capability: "section:write",
+        module: "WEBSITE",
+        hints: WRITE,
+        async run(input, call: McpCall) {
+            const { site_id, page_id, section_key } = input;
+            const words = Object.fromEntries(
+                SECTION_WORD_FIELDS.flatMap((f) =>
+                    input[f] === undefined ? [] : [[f, input[f]]],
+                ),
+            ) as Partial<Record<SectionWordField, string>>;
+            const out = await saveSections(call, site_id, page_id, (list) => {
+                const s = list.find((x) => x.key === section_key);
+                if (!s) {
+                    throw new ToolError(
+                        `There is no section ${section_key} on this page.`,
+                        "Call get_page for the page's section_key values.",
+                    );
+                }
+                // An old contract's content moves to the newest first, as
+                // edit_page and the editor do when they touch a section.
+                const lifted = liftToLatest(
+                    s.type,
+                    s.contractVersion,
+                    (s.content ?? {}) as Record<string, unknown>,
+                );
+                const next = withWords(lifted.content, words);
+                if (next.missing.length) {
+                    throw new ToolError(
+                        `This ${s.type} section has no ${next.missing.join(" or ").replace(/_/g, " ")}.`,
+                        "Change only the words get_page shows for it.",
+                    );
+                }
+                s.contractVersion = lifted.version;
+                s.content = next.content;
+                return [`changed the words of section ${section_key}`];
+            });
+            return {
+                text: [
+                    `Changed the draft of page ${page_id}: ${out.changed.join("; ")}. ${DRAFT_ONLY}`,
+                    linksText(out.links),
+                ].join("\n"),
+                data: {
+                    site_id,
+                    page_id,
+                    changed: out.changed,
+                    links: out.links,
+                },
+                activity: {
+                    target: revisionsTarget(site_id, {
+                        [page_id]: out.revision,
+                    }),
+                    summary: "Changed a section's words in the website draft.",
+                },
+            };
+        },
+    });
+
+    /** A READY image of the business's, for an image tool: its address and sizes. */
+    async function readyImage(orgId: string, mediaId: string) {
+        const file = await d.media.readyObject(orgId, mediaId);
+        if (!file.contentType.startsWith("image/") || !file.url) {
+            throw new ToolError(
+                "That isn't an image Saroh can show.",
+                "Use one of the images the person attached.",
+            );
+        }
+        return { ...file, url: file.url };
+    }
+
+    /** `clear` and `restore` are Ask AI's Undo; a key or an AI app never sets them (L2). */
+    function onlyForUndo(call: McpCall, used: unknown): void {
+        if (used && call.connection.kind !== "app") {
+            throw new ToolError(
+                "That option isn't available here.",
+                "Call it again with media_id and no other change.",
+            );
+        }
+    }
+
+    const placeImage = defineTool({
+        name: "place_image",
+        title: "Set an image on a section or a post",
+        description:
+            "Use this when the person has attached an image and wants it used as a website section's photo (a hero's, a text block's) or as a blog post's cover. media_id is the attached image's, from the note after their message. Put an alt text that says what the picture shows. It is only drafted; the person applies it. Never use it to make or change a picture. For a product's photo use place_product_photo. Example: place_image with target \"section\", site_id, page_id, section_key and media_id.",
+        contract: placeImageTool,
+        capability: "section:write",
+        module: "WEBSITE",
+        hints: WRITE,
+        async run(input, call: McpCall) {
+            const { ctx } = call;
+            const orgId = ctx.organizationId;
+            const { site_id, media_id, restore } = input;
+            onlyForUndo(call, input.clear === true || restore !== undefined);
+            if (!input.clear && !restore && !media_id) {
+                throw new ToolError(
+                    "media_id is needed.",
+                    "Use the media_id of one of the images the person attached.",
+                );
+            }
+            const missing = (what: string) =>
+                new ToolError(
+                    `${what} ${what.includes(" and ") ? "are" : "is"} needed for target ${input.target}.`,
+                    "Take them from the page the person has open, or from get_page.",
+                );
+            const file = media_id ? await readyImage(orgId, media_id) : null;
+            // What the section's photo becomes: the new one, or (Undo) the earlier.
+            const image = file
+                ? {
+                      src: file.url,
+                      alt: input.alt ?? "",
+                      ...(file.width && file.height
+                          ? { width: file.width, height: file.height }
+                          : {}),
+                      ...(file.placeholder
+                          ? { placeholder: file.placeholder }
+                          : {}),
+                      ...(file.widths.length ? { widths: file.widths } : {}),
+                  }
+                : restore
+                  ? { ...restore, alt: restore.alt ?? "" }
+                  : null;
+            let activity: { target: string; summary: string };
+            let where: string;
+            if (input.target === "section") {
+                const { page_id, section_key } = input;
+                if (!page_id || !section_key) {
+                    throw missing("page_id and section_key");
+                }
+                const out = await saveSections(
+                    call,
+                    site_id,
+                    page_id,
+                    (list) => {
+                        const s = list.find((x) => x.key === section_key);
+                        if (!s) {
+                            throw new ToolError(
+                                `There is no section ${section_key} on this page.`,
+                                "Call get_page for the page's section_key values.",
+                            );
+                        }
+                        const lifted = liftToLatest(
+                            s.type,
+                            s.contractVersion,
+                            (s.content ?? {}) as Record<string, unknown>,
+                        );
+                        const content = { ...lifted.content };
+                        if (image) content.image = image;
+                        else delete content.image;
+                        s.contractVersion = lifted.version;
+                        s.content = content;
+                        return [
+                            image
+                                ? `put the photo on section ${section_key}`
+                                : `took the photo off section ${section_key}`,
+                        ];
+                    },
+                );
+                where = out.changed.join("; ");
+                activity = {
+                    target: revisionsTarget(site_id, {
+                        [page_id]: out.revision,
+                    }),
+                    summary: "Put a photo on a section in the website draft.",
+                };
+            } else {
+                const { post_id } = input;
+                if (!post_id) throw missing("post_id");
+                if (!d.posts) {
+                    throw new ToolError("Post covers aren't available here.");
+                }
+                const post = await prisma.post.findFirst({
+                    where: {
+                        id: post_id,
+                        siteId: site_id,
+                        site: { organizationId: orgId },
+                    },
+                    select: {
+                        title: true,
+                        slug: true,
+                        excerpt: true,
+                        content: true,
+                        categoryId: true,
+                        featured: true,
+                    },
+                });
+                if (!post) {
+                    throw new ToolError(
+                        "There is no such post in this business.",
+                        "Take post_id from the post the person has open.",
+                    );
+                }
+                // The post's own save: a paused live post is read-only, the
+                // revision row is written, and the alt text is kept (L1).
+                await d.posts.update(ctx, site_id, post_id, {
+                    title: post.title,
+                    slug: post.slug,
+                    excerpt: post.excerpt ?? undefined,
+                    content: post.content,
+                    categoryId: post.categoryId,
+                    featured: post.featured,
+                    image: image?.src,
+                    imageAlt: image && image.alt !== "" ? image.alt : null,
+                    event: "ask_ai",
+                });
+                where = image ? "set the cover" : "took the cover off";
+                activity = {
+                    target: `post:${post_id}`,
+                    summary: "Set a blog post's cover.",
+                };
+            }
+            // Applied, the image is the business's: Your photos lists it from now on.
+            if (file) await d.media.adoptAskAiImage(orgId, file.id);
+            return {
+                text: `Done: ${where}. ${DRAFT_ONLY}`,
+                data: {
+                    target: input.target,
+                    media_id: file?.id ?? null,
+                    image_url: image?.src ?? null,
+                },
+                activity,
+            };
+        },
+    });
+
+    const placeProductPhoto = defineTool({
+        name: "place_product_photo",
+        title: "Set a photo on a product",
+        description:
+            "Use this when the person has attached an image and wants it as a product's main photo: it becomes the first photo and the current one moves to second. media_id is the attached image's, from the note after their message. Put an alt text that says what the picture shows. It is only drafted; the person applies it, and the shop shows it at once. Never use it to make or change a picture. Example: place_product_photo with product_id from list_products and media_id.",
+        contract: placeProductPhotoTool,
+        capability: "store:write",
+        module: "COMMERCE",
+        hints: WRITE,
+        async run({ product_id, media_id, alt, clear }, call: McpCall) {
+            const { ctx } = call;
+            const orgId = ctx.organizationId;
+            onlyForUndo(call, clear);
+            if (!clear && !media_id) {
+                throw new ToolError(
+                    "media_id is needed.",
+                    "Use the media_id of one of the images the person attached.",
+                );
+            }
+            const file = media_id ? await readyImage(orgId, media_id) : null;
+            if (!d.productImages || !d.productAccess) {
+                throw new ToolError("Product photos aren't available here.");
+            }
+            const scope = await d.productAccess.edit(ctx, product_id);
+            const have = await d.productImages.listIn(scope, product_id);
+            // Clear (Undo) takes the first photo off: the one Apply put there,
+            // and the photo that moved to second is first again.
+            const kept = have
+                .filter((p) => p.mediaId !== media_id)
+                .slice(clear ? 1 : 0)
+                .map((p) => ({ id: p.id }));
+            await d.productImages.replaceIn(scope, product_id, {
+                images: file
+                    ? [{ mediaId: file.id, alt: alt ?? "" }, ...kept]
+                    : kept,
+            });
+            // Applied, the image is the business's: Your photos lists it from now on.
+            if (file) await d.media.adoptAskAiImage(orgId, file.id);
+            return {
+                text: `Done: ${file ? "made it the product's first photo" : "took the photo off the product"}. The shop shows it at once.`,
+                data: {
+                    media_id: file?.id ?? null,
+                    image_url: file?.url ?? null,
+                },
+                activity: {
+                    target: `product:${product_id}`,
+                    summary: "Put a photo on a product.",
+                },
+            };
+        },
+    });
+
     const removeSection = defineTool({
         name: "remove_section",
         title: "Remove a section",
@@ -1045,10 +1336,8 @@ export function siteTools(d: SiteToolDeps): McpTool[] {
                 contentLength: got.body.byteLength,
                 filename,
             });
-            await d.storage.putObject(upload.key, got.body, {
-                contentType,
-                contentLength: got.body.byteLength,
-            });
+            // Into the bucket its row was signed for (its edition's).
+            await d.media.storeUploadBytes(ctx, upload.mediaId, got.body);
             // Sniffs the bytes, counts the storage, flips it READY.
             const done = await d.media.completeUpload(ctx, upload.mediaId);
             return {
@@ -1293,10 +1582,13 @@ export function siteTools(d: SiteToolDeps): McpTool[] {
         addPage,
         updatePage,
         editPage,
+        editSection,
         removeSection,
         deletePage,
         updateSettings,
         uploadImage,
+        placeImage,
+        placeProductPhoto,
         previewPublish,
         getPublishRequest,
         restoreDraft,
@@ -1483,8 +1775,21 @@ export async function restoreSnapshot(
             await opts.before?.(tx);
             const current = await tx.page.findMany({
                 where: { siteId, organizationId },
-                select: { id: true, path: true, isHome: true },
+                select: {
+                    id: true,
+                    path: true,
+                    isHome: true,
+                    title: true,
+                    hidden: true,
+                    inMenu: true,
+                },
             });
+            // Who put each change back (KTD-4, R2 21 Nov 2026).
+            const at = new Date();
+            const edited = {
+                settingsEditedByUserId: ctx.userId,
+                settingsEditedAt: at,
+            };
             const keep = new Set(snap.pages.map((p) => p.pageId));
             const gone = current.filter((p) => !keep.has(p.id) && !p.isHome);
             await tx.page.deleteMany({
@@ -1511,10 +1816,16 @@ export async function restoreSnapshot(
                     hidden: p.hidden,
                     inMenu: p.inMenu,
                 };
-                if (present.has(p.pageId)) {
+                const was = present.get(p.pageId);
+                if (was) {
+                    const same =
+                        was.path === p.path &&
+                        was.title === p.title &&
+                        was.hidden === p.hidden &&
+                        was.inMenu === p.inMenu;
                     await tx.page.update({
                         where: { id: p.pageId },
-                        data: place,
+                        data: same ? place : { ...place, ...edited },
                         select: { id: true },
                     });
                     continue;
@@ -1527,6 +1838,7 @@ export async function restoreSnapshot(
                         isHome: p.isHome,
                         kind: p.kind as PageKind,
                         ...place,
+                        ...edited,
                     },
                     select: { id: true },
                 });
@@ -1548,7 +1860,30 @@ export async function restoreSnapshot(
                     pageId: p.pageId,
                     sections: p.sections,
                 })),
+                { siteId, userId: ctx.userId },
             );
+            const site = await tx.site.findUniqueOrThrow({
+                where: { id: siteId },
+                select: {
+                    style: true,
+                    navigation: true,
+                    footer: true,
+                    seoTitle: true,
+                    seoDescription: true,
+                },
+            });
+            await stampDraftEditors(tx, siteId, ctx.userId, [
+                ...gone.map((p) => `page:${p.id}`),
+                ...changedKeys({
+                    "site:style": [site.style, snap.style],
+                    "site:menu": [site.navigation, snap.navigation],
+                    "site:footer": [site.footer, snap.footer],
+                    "site:search": [
+                        [site.seoTitle, site.seoDescription],
+                        [snap.seoTitle, snap.seoDescription],
+                    ],
+                }),
+            ]);
             await tx.site.update({
                 where: { id: siteId },
                 data: {
@@ -1576,16 +1911,20 @@ export class SiteTools implements OnModuleInit {
         private readonly sites: SitesService,
         private readonly previews: SitePreviewLinksService,
         private readonly media: MediaService,
-        @Inject(OBJECT_STORAGE) private readonly storage: ObjectStorage,
         private readonly restorePoints: RestorePointService,
+        private readonly productImages: ProductImagesService,
+        private readonly productAccess: ProductAccess,
     ) {}
 
     onModuleInit(): void {
         const deps: SiteToolDeps = {
+            productImages: this.productImages,
+            productAccess: this.productAccess,
+            // Stateless, as blog.tools builds it.
+            posts: new PostsService(),
             sites: this.sites,
             previews: this.previews,
             media: this.media,
-            storage: this.storage,
             restorePoints: this.restorePoints,
             queue: this.queue,
         };

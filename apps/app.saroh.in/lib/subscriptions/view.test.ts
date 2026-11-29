@@ -29,6 +29,7 @@ import {
     retryOffer,
     rowWhen,
     screenTabFromQuery,
+    statusLabel,
     VIEW_LABEL,
     viewFromQuery,
 } from "./view";
@@ -257,7 +258,7 @@ describe("rowWhen", () => {
             },
         });
         expect(rowWhen(failed, NOW)).toEqual({
-            text: "Renewal of ₹1,200 isn't paid, 3 days past due",
+            text: "Renewal of ₹1,200 isn't paid, 3 days late",
             danger: true,
         });
     });
@@ -402,14 +403,36 @@ describe("charges", () => {
         });
     });
 
-    it("calls an overdue renewal failed", () => {
-        const row = chargeRow(
-            charge({ status: "ISSUED", standing: "OVERDUE", payment: null }),
-            TZ,
-            NOW,
-        );
-        expect(row.result).toBe("Failed");
+    it("calls an overdue renewal not paid, and failed only once declined (DEC-270)", () => {
+        const late = charge({
+            status: "ISSUED",
+            standing: "OVERDUE",
+            payment: null,
+        });
+        const row = chargeRow(late, TZ, NOW);
+        expect(row.result).toBe("Not paid");
         expect(row.note).toContain("due 8 Sep");
+        const failedCharge = {
+            id: late.id,
+            number: null,
+            dueAt: null,
+            total: "1200.00",
+        };
+        expect(
+            chargeRow(late, TZ, NOW, { chargeFailed: false, failedCharge })
+                .result,
+        ).toBe("Not paid");
+        expect(
+            chargeRow(late, TZ, NOW, { chargeFailed: true, failedCharge })
+                .result,
+        ).toBe("Payment failed");
+        // Declined is about that renewal, not an older unpaid one.
+        expect(
+            chargeRow(late, TZ, NOW, {
+                chargeFailed: true,
+                failedCharge: { ...failedCharge, id: "other" },
+            }).result,
+        ).toBe("Not paid");
     });
 
     it("finds how it pays, and whether renewals are tax invoices", () => {
@@ -573,10 +596,11 @@ describe("headline", () => {
             null,
             NOW,
         );
-        expect(h.pill).toEqual({ tone: "bad", label: "Payment failed" });
-        expect(h.when).toBe("failed 15 Sep");
+        // Nothing was tried: not paid, not failed (DEC-270).
+        expect(h.pill).toEqual({ tone: "bad", label: "Not paid" });
+        expect(h.when).toBe("due 15 Sep");
         expect(h.line).toBe(
-            "Renewal of ₹1,200 isn't paid, 3 days past due. Nothing is collected until it's paid.",
+            "Renewal of ₹1,200 isn't paid, 3 days late. Nothing is collected until it's paid.",
         );
     });
 
@@ -732,5 +756,36 @@ describe("autopay's retry (D13)", () => {
         expect(failWhy(sub({ failedCharge: failed }), NOW)).toBe(
             "Renewal of ₹1,200 wasn't collected by autopay",
         );
+    });
+});
+
+describe("statusLabel (DEC-270)", () => {
+    it("says Not paid for a renewal nobody charged, Payment failed for a declined one", () => {
+        expect(statusLabel(sub({ paymentFailed: true }))).toBe("Not paid");
+        expect(
+            statusLabel(sub({ paymentFailed: true, chargeFailed: true })),
+        ).toBe("Payment failed");
+        expect(statusLabel(sub())).toBe("Active");
+        // A declined charge on a renewal since paid is no longer either.
+        expect(statusLabel(sub({ chargeFailed: true }))).toBe("Active");
+    });
+
+    it("puts the declined one's date as when it failed, the other's as when it was due", () => {
+        const failed = {
+            paymentFailed: true,
+            failedCharge: {
+                id: "i2",
+                number: null,
+                dueAt: "2026-09-15T00:00:00.000Z",
+                total: "1200.00",
+            },
+        };
+        expect(headline(sub(failed), null, NOW).when).toBe("due 15 Sep");
+        expect(
+            headline(sub({ ...failed, chargeFailed: true }), null, NOW),
+        ).toMatchObject({
+            pill: { label: "Payment failed" },
+            when: "failed 15 Sep",
+        });
     });
 });

@@ -66,8 +66,12 @@ test.describe("Products list", () => {
         });
 
         try {
-            // Search reaches it by name; the row opens the quick look.
-            await page.goto(`/commerce/products?q=${encodeURIComponent(name)}`);
+            // Search reaches it by name; the row opens the quick look. Every
+            // status: it is archived below, and the list opens on live and
+            // draft (DEC-268).
+            await page.goto(
+                `/commerce/products?q=${encodeURIComponent(name)}&status=ALL`,
+            );
             // The row's own button — its name leads; "More actions for …"
             // beside it only contains it.
             // From the keyboard: the title takes focus, not the first
@@ -95,14 +99,15 @@ test.describe("Products list", () => {
             await expect(look.getByText("1 of 1")).toBeVisible();
 
             // Archive takes it off sale, and Undo puts it back. It sits in
-            // the footer's menu beside Edit, in the row menu's order:
-            // Archive, Duplicate, then Delete.
+            // the footer's menu beside Open the product, after Edit, in the
+            // row menu's order: Edit, Archive, Duplicate, then Delete.
             await look.getByRole("button", { name: "More actions" }).click();
             const items = page.getByRole("menuitem");
-            await expect(items).toHaveCount(3);
-            await expect(items.nth(0)).toContainText("Archive");
-            await expect(items.nth(1)).toHaveText("Duplicate");
-            await expect(items.nth(2)).toHaveText("Delete");
+            await expect(items).toHaveCount(4);
+            await expect(items.nth(0)).toHaveText("Edit");
+            await expect(items.nth(1)).toContainText("Archive");
+            await expect(items.nth(2)).toHaveText("Duplicate");
+            await expect(items.nth(3)).toHaveText("Delete");
             await page.getByRole("menuitem", { name: /Archive/ }).click();
             await expect(
                 page.getByText(/^Archived E2E List Jar/),

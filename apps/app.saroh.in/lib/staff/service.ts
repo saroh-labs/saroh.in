@@ -1,6 +1,7 @@
 import type { ApiResult } from "@/lib/api/failure";
 import { toFailure } from "@/lib/api/failure";
 import { apiFetch, getJson, orgBase } from "@/lib/api/http";
+import { listSites } from "@/lib/sites/service";
 
 import type {
     BookingBrief,
@@ -126,9 +127,14 @@ export async function readOffered(
     staffId?: string,
 ): Promise<OfferedRead> {
     try {
+        // The public read is scoped to a site's own business (21 Nov security
+        // review): ask through the business's site. One site per business for
+        // now (DEC-230); none means no booking page to show.
+        const site = (await listSites()).at(0);
+        if (!site) return { ok: false, why: "off" };
         const query = staffId ? `?staffId=${encodeURIComponent(staffId)}` : "";
         const res = await apiFetch(
-            `/public/services/${encodeURIComponent(serviceId)}/days${query}`,
+            `/public/sites/${encodeURIComponent(site.id)}/services/${encodeURIComponent(serviceId)}/days${query}`,
         );
         // Not on the booking page, paused, or bookings switched off.
         if (res.status === 404 || res.status === 410) {
@@ -224,6 +230,40 @@ export function updateStaff(
         input,
         "Couldn't save them.",
     );
+}
+
+/** Who appears on Our team (round 3): an owner or admin, the whole list. */
+export function setTeamPage(staffIds: string[]) {
+    return send<{ staffIds: string[] }>(
+        `/staff/team-page`,
+        "PUT",
+        { staffIds },
+        "Couldn't save who appears.",
+    );
+}
+
+/**
+ * A team member's photo and "About them" (23 Nov 2026): themselves, or an
+ * owner or admin for them. A field left out stays; null clears it.
+ */
+export function updateStaffProfile(
+    staffId: string,
+    changes: { photoMediaId?: string | null; about?: string | null },
+) {
+    return send<StaffView>(
+        `/staff/${encodeURIComponent(staffId)}/profile`,
+        "PATCH",
+        changes,
+        "Couldn't save that.",
+    );
+}
+
+/**
+ * The signed-in person's own place on the diary, or null when they are not
+ * on it or it couldn't be read: what Your profile shows the photo row for.
+ */
+export async function readMyStaff(): Promise<StaffView | null> {
+    return softRead<StaffView>("/staff/mine");
 }
 
 export function setStaffServices(staffId: string, serviceIds: string[]) {

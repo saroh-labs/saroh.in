@@ -18,7 +18,12 @@ export interface PlanCardView {
     featured: boolean;
     /** The big figure, or the placeholder. */
     price: string;
-    /** "a month", "a year"; empty beside the placeholder. */
+    /**
+     * The regular yearly price, struck through before `price`, when the
+     * plan's yearly offer is shown (DEC-239); else absent.
+     */
+    was?: string;
+    /** "a month", "a year, paid once"; empty beside the placeholder. */
     per: string;
     /** "Free for good", or what the site says about tax and the yearly sum. */
     sub: string;
@@ -33,7 +38,11 @@ export interface PlanCardView {
     };
     /** "Everything in ‹previous›, plus:", or empty. */
     lead: string;
-    /** "Try it free for N days", or empty. */
+    /**
+     * The plan's offer: its automatic discount ("₹X off a month for your
+     * first N months", "N% off your first N months"), else "Try it free
+     * for N days"; or empty.
+     */
     trial: string;
     lines: { t: string; soon: boolean }[];
     /**
@@ -41,6 +50,19 @@ export interface PlanCardView {
      * what changed" on; never set on the public page.
      */
     changed?: { name: boolean; price: boolean; lines: string[] };
+}
+
+/**
+ * A plan's automatic discount, from `GET /public/pricing`'s `offers`: off
+ * each month's charge, before tax, for so many months.
+ */
+export interface PlanOffer {
+    planId: string;
+    /** Off each month before tax; a percent coupon's, worked out per plan. */
+    discountPaise: number;
+    months: number;
+    /** A percent coupon's whole percent; absent: an amount off. */
+    percentOff?: number;
 }
 
 /** A usage cell for a plan that leaves the row out: drawn as a dash. */
@@ -89,7 +111,11 @@ export interface PricingPageModel {
     /** True when there is no catalogue to show: every price is the placeholder. */
     placeholder: boolean;
     /** The Monthly/Yearly switch, only when the catalogue offers yearly. */
-    yearly: { freeMonths: number } | null;
+    yearly: {
+        freeMonths: number;
+        /** The switch's yearly side ("Yearly · save up to X%" with an offer). */
+        label: string;
+    } | null;
     /** The site's own tax toggle, if it has one, and whether it starts ticked. */
     tax: { toggle: boolean; initial: boolean };
     views: Record<ViewKey, PricingView>;

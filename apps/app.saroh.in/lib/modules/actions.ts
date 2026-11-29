@@ -2,6 +2,9 @@
 
 import { revalidatePath } from "next/cache";
 
+import { forgetGateAfter } from "@/lib/access/gate-memo";
+import { writeAsOrg } from "@/lib/api/assert-active-org";
+
 import type { ModuleImpact, ModuleLifecycle } from "./schema";
 import type { ModuleMutationResult } from "./service";
 import {
@@ -24,8 +27,22 @@ export async function setModuleStatusAction(
     moduleKey: string,
     status: ModuleLifecycle,
     options?: { reason?: string; acknowledgedBlockerCodes?: string[] },
+    orgId?: string,
 ): Promise<ModuleMutationResult> {
-    const result = await setStatusApi(moduleKey, status, options);
+    // From Modules on React Query: the tab's business, nothing revalidated
+    // (`afterSettingsSave()` reads the tab and the shell again).
+    if (orgId) {
+        return forgetGateAfter(
+            await writeAsOrg(orgId, () =>
+                setStatusApi(moduleKey, status, options),
+            ),
+            orgId,
+        );
+    }
+    const result = await forgetGateAfter(
+        await setStatusApi(moduleKey, status, options),
+    );
+    // rq-revalidate-ok: a call with no business only (a test); Modules and Services' Also sell send it.
     if (result.ok) revalidatePath(MODULES_PATH);
     return result;
 }
@@ -46,7 +63,9 @@ export async function selectProjectModuleAction(
 ): Promise<ModuleMutationResult> {
     const result = await selectApi(projectId, moduleKey);
     if (result.ok) {
+        // rq-revalidate-ok: from a project's Modules (/settings/projects/[projectId]/modules), server-rendered.
         revalidatePath(MODULES_PATH);
+        // rq-revalidate-ok: as above.
         revalidatePath(`/settings/projects/${projectId}/modules`);
     }
     return result;
@@ -58,7 +77,9 @@ export async function deselectProjectModuleAction(
 ): Promise<ModuleMutationResult> {
     const result = await deselectApi(projectId, moduleKey);
     if (result.ok) {
+        // rq-revalidate-ok: from a project's Modules (/settings/projects/[projectId]/modules), server-rendered.
         revalidatePath(MODULES_PATH);
+        // rq-revalidate-ok: as above.
         revalidatePath(`/settings/projects/${projectId}/modules`);
     }
     return result;

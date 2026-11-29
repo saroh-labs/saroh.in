@@ -10,6 +10,7 @@ import {
     DropdownMenuTrigger,
 } from "@saroh/ui/dropdown-menu";
 import { IconButton } from "@saroh/ui/icon-button";
+import { IntentLink } from "@saroh/ui/intent-link";
 import { couldntLoad, nothingChanged } from "@saroh/ui/lib/state-copy";
 import { cn } from "@saroh/ui/lib/utils";
 import { dismissToasts, showSuccess, showUndo } from "@saroh/ui/toast";
@@ -20,8 +21,6 @@ import {
     Repeat,
     RotateCcw,
 } from "lucide-react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { useState, useTransition } from "react";
 
@@ -52,6 +51,7 @@ import {
 } from "@/lib/subscriptions/plan-cards";
 import { editHref } from "@/lib/subscriptions/plan-editor";
 import type { Plan, SubscriptionSettings } from "@/lib/subscriptions/service";
+import { useSubscriptionSave } from "@/lib/subscriptions/use-subscriptions";
 
 import { PlanSettings } from "./plan-settings";
 
@@ -137,7 +137,7 @@ export function PlansTab({
     /** `?view=`: the view the address chose. Unknown opens on Live. */
     initialView?: string;
 }) {
-    const router = useRouter();
+    const { orgId, saved } = useSubscriptionSave();
     const [busyId, setBusyId] = useState<string | null>(null);
     const [, start] = useTransition();
 
@@ -145,7 +145,7 @@ export function PlansTab({
         setBusyId(plan.id);
         start(async () => {
             const res = await runAction(() =>
-                setPlanArchived(plan.id, archived),
+                setPlanArchived(plan.id, archived, orgId),
             );
             setBusyId(null);
             if (!res) return;
@@ -154,7 +154,7 @@ export function PlansTab({
                 reportFailure(res);
                 return;
             }
-            router.refresh();
+            await saved();
             // One Undo on screen at a time: an older one would undo the
             // wrong plan.
             dismissToasts();
@@ -169,11 +169,11 @@ export function PlansTab({
                 () =>
                     start(async () => {
                         const back = await runAction(() =>
-                            setPlanArchived(plan.id, !archived),
+                            setPlanArchived(plan.id, !archived, orgId),
                         );
                         if (!back) return;
-                        if (!back.ok) reportFailure(back);
-                        router.refresh();
+                        if (!back.ok) return reportFailure(back);
+                        await saved();
                     }),
                 { duration: HOLD_UNDO_MS },
             );
@@ -187,7 +187,7 @@ export function PlansTab({
                 description={nothingChanged(
                     "Every plan is still on sale, and subscriptions still renew.",
                 )}
-                onRetry={() => router.refresh()}
+                onRetry={() => void saved()}
             />
         );
     }
@@ -361,7 +361,9 @@ export function PlansTab({
                     action={
                         canWrite && !locked ? (
                             <Button asChild>
-                                <Link href={NEW_PLAN_HREF}>New plan</Link>
+                                <IntentLink href={NEW_PLAN_HREF}>
+                                    New plan
+                                </IntentLink>
                             </Button>
                         ) : undefined
                     }
@@ -440,10 +442,10 @@ function PlanRowMenu({
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-44">
                 <DropdownMenuItem asChild>
-                    <Link href={editHref(row.id)}>
+                    <IntentLink href={editHref(row.id)}>
                         <Pencil aria-hidden />
                         Edit
-                    </Link>
+                    </IntentLink>
                 </DropdownMenuItem>
                 {row.canArchive && (sellsAgain || !row.archived) ? (
                     <DropdownMenuItem disabled={busy} onSelect={onArchive}>

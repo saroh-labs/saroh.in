@@ -3,6 +3,7 @@ import { isSafeHref } from "@saroh/block-contract";
 
 import { siteImage } from "../lib/site-image";
 import { cn } from "../lib/utils";
+import { SiteLink } from "../site-link";
 
 /**
  * The Projects block's `rhythm` look (template polish), as the studio
@@ -161,6 +162,8 @@ function Tile({
                     {...siteImage("below", {
                         src,
                         width: item.image?.width,
+                        placeholder: item.image?.placeholder,
+                        widths: item.image?.widths,
                         sizes: "(min-width: 768px) 50vw, 100vw",
                     })}
                     className="absolute inset-0 h-full w-full object-cover"
@@ -213,14 +216,14 @@ function Tile({
     return (
         <article className="min-w-0">
             {link ? (
-                <a
+                <SiteLink
                     href={link}
                     rel={/^https?:\/\//i.test(link) ? "noopener" : undefined}
                     className={cn("block", focusRing)}
                 >
                     {photo}
                     {words}
-                </a>
+                </SiteLink>
             ) : (
                 <>
                     {photo}

@@ -190,6 +190,7 @@ describe("siteStyleVariables with a palette and type scale", () => {
               "--site-radius": "2px",
               "--site-section-padding": "52px",
               "--site-surface": "0 0% 100%",
+              "--site-tint": "20 35.29% 93.33%",
             }
         `);
         expect(defaultSiteStyle()).not.toHaveProperty("palette");
@@ -248,6 +249,15 @@ describe("assertTemplateLookOffered", () => {
                 stored: null,
                 template: ceramics,
             }),
+        ).not.toThrow();
+    });
+
+    it("lets any site take the palette its brand colour makes (U24b)", () => {
+        expect(() =>
+            assertTemplateLookOffered(
+                parseSiteStyle({ brandColour: "#E8A0B4" }),
+                { stored: null, template: null },
+            ),
         ).not.toThrow();
     });
 

@@ -3,6 +3,8 @@
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 
+import { forgetGateAfter } from "@/lib/access/gate-memo";
+import { writeAsOrg } from "@/lib/api/assert-active-org";
 import { ACTIVE_ORG_COOKIE } from "@/lib/api/http";
 
 import {
@@ -27,6 +29,11 @@ import {
  * Thin wrappers, as everywhere else: the API resolves the caller from the
  * session and decides what their role may do. Nothing here is a permission
  * check — the members screen hides what it can, and the API refuses it.
+ *
+ * Team on React Query (DEC-259) passes the tab's business last: the write
+ * goes through `writeAsOrg` (a moved tab is refused) and revalidates
+ * nothing; the screen reads its own queries again
+ * (`useSettingsSave`).
  */
 
 /**
@@ -36,7 +43,8 @@ import {
  */
 const TEAM_PATH = "/settings/people";
 
-export async function inviteMember(input: InviteMemberInput) {
+export async function inviteMember(input: InviteMemberInput, orgId?: string) {
+    if (orgId) return writeAsOrg(orgId, () => inviteMemberApi(input));
     const res = await inviteMemberApi(input);
     if (res.ok) revalidatePath(TEAM_PATH);
     return res;
@@ -46,8 +54,15 @@ export async function inviteMember(input: InviteMemberInput) {
 export async function updateMemberRole(
     userId: string,
     input: { role: string; siteIds?: string[] },
+    orgId?: string,
 ) {
-    const res = await updateMemberRoleApi(userId, input);
+    if (orgId) {
+        return forgetGateAfter(
+            await writeAsOrg(orgId, () => updateMemberRoleApi(userId, input)),
+            orgId,
+        );
+    }
+    const res = await forgetGateAfter(await updateMemberRoleApi(userId, input));
     if (res.ok) revalidatePath("/", "layout");
     return res;
 }
@@ -56,14 +71,34 @@ export async function updateMemberRole(
  * A person's extra permissions (F17). Revalidates the layout: what someone
  * holds decides what their rail shows.
  */
-export async function setMemberExtraActions(userId: string, actions: string[]) {
-    const res = await setMemberExtraActionsApi(userId, actions);
+export async function setMemberExtraActions(
+    userId: string,
+    actions: string[],
+    orgId?: string,
+) {
+    if (orgId) {
+        return forgetGateAfter(
+            await writeAsOrg(orgId, () =>
+                setMemberExtraActionsApi(userId, actions),
+            ),
+            orgId,
+        );
+    }
+    const res = await forgetGateAfter(
+        await setMemberExtraActionsApi(userId, actions),
+    );
     if (res.ok) revalidatePath("/", "layout");
     return res;
 }
 
-export async function removeMember(userId: string) {
-    const res = await removeMemberApi(userId);
+export async function removeMember(userId: string, orgId?: string) {
+    if (orgId) {
+        return forgetGateAfter(
+            await writeAsOrg(orgId, () => removeMemberApi(userId)),
+            orgId,
+        );
+    }
+    const res = await forgetGateAfter(await removeMemberApi(userId));
     if (res.ok) revalidatePath(TEAM_PATH);
     return res;
 }
@@ -75,7 +110,8 @@ export async function removeMember(userId: string) {
  * removed them (`left-business.ts`). They left; nobody removed them.
  */
 export async function leaveBusiness() {
-    const res = await leaveBusinessApi();
+    // Read before the cookie naming the business is deleted below.
+    const res = await forgetGateAfter(await leaveBusinessApi());
     if (res.ok) {
         const jar = await cookies();
         jar.delete(ACTIVE_ORG_COOKIE);
@@ -85,13 +121,17 @@ export async function leaveBusiness() {
     return res;
 }
 
-export async function revokeInvitation(invitationId: string) {
+export async function revokeInvitation(invitationId: string, orgId?: string) {
+    if (orgId)
+        return writeAsOrg(orgId, () => revokeInvitationApi(invitationId));
     const res = await revokeInvitationApi(invitationId);
     if (res.ok) revalidatePath(TEAM_PATH);
     return res;
 }
 
 /** Team's storefront-people notice, dismissed for the business (F16). */
-export async function dismissStorefrontTeamNotice() {
-    return dismissStorefrontTeamNoticeApi();
+export async function dismissStorefrontTeamNotice(orgId?: string) {
+    return orgId
+        ? writeAsOrg(orgId, () => dismissStorefrontTeamNoticeApi())
+        : dismissStorefrontTeamNoticeApi();
 }

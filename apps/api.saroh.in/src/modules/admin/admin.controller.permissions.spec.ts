@@ -166,14 +166,16 @@ describe("Admin console permission assignments", () => {
         return route ? permissionsOf(route.handler) : undefined;
     };
 
-    it.each(["suspend", "reinstate", "scheduleDeletion"] as const)(
-        "protects %s with lifecycle write",
-        (method) => {
-            expect(perms(method)).toEqual([
-                AdminPermission.OrganizationLifecycleWrite,
-            ]);
-        },
-    );
+    it.each([
+        "suspend",
+        "reinstate",
+        "scheduleDeletion",
+        "removeUpload",
+    ] as const)("protects %s with lifecycle write", (method) => {
+        expect(perms(method)).toEqual([
+            AdminPermission.OrganizationLifecycleWrite,
+        ]);
+    });
 
     it.each(["changePlan", "trial", "raiseLimit", "revokeLimit"] as const)(
         "protects %s with subscription override",
@@ -242,6 +244,16 @@ describe("Admin console permission assignments", () => {
             AdminPermission.OrganizationPeopleWrite,
         ]);
     });
+
+    it.each(["changeRole", "removeMember"] as const)(
+        "needs an open support session for %s, not only the screen (A4)",
+        (method) => {
+            const route = routeHandlers().find((r) => r.name === method);
+            expect(
+                Reflect.getMetadata(ORGANIZATION_ACCESS_INTENT, route!.handler),
+            ).toBe("READ");
+        },
+    );
 });
 
 describe("Job cancel permissions (#907)", () => {

@@ -2,9 +2,9 @@
 
 import { formatDate, viewerTimeZone } from "@/lib/format/datetime";
 import { showError, showSuccess } from "@saroh/ui/toast";
-import { useRouter } from "next/navigation";
 import { useCallback, useRef, useState } from "react";
 
+import { afterSettingsSave } from "@/lib/query/invalidate";
 import { confirmCheckoutAction } from "@/lib/saroh-billing/billing-actions";
 import type { ConfirmResult } from "@/lib/saroh-billing/plan-view";
 
@@ -20,7 +20,6 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * last try is said on the page, never as a reason to pay again.
  */
 export function useCheckoutConfirm(planName: string) {
-    const router = useRouter();
     const [phase, setPhase] = useState<ConfirmPhase>("idle");
     const busy = useRef(false);
 
@@ -35,6 +34,7 @@ export function useCheckoutConfirm(planName: string) {
                     const state = res.ok ? res.data.state : "waiting";
                     if (state !== "waiting") {
                         setPhase("settled");
+                        afterSettingsSave();
                         const name = res.ok
                             ? (res.data.plan?.name ?? planName)
                             : planName;
@@ -53,7 +53,6 @@ export function useCheckoutConfirm(planName: string) {
                                 "Choose the plan again to try once more.",
                             );
                         }
-                        router.refresh();
                         return state;
                     }
                     if (i < tries - 1) await wait(gapMs);
@@ -64,7 +63,7 @@ export function useCheckoutConfirm(planName: string) {
                 busy.current = false;
             }
         },
-        [planName, router],
+        [planName],
     );
 
     return { phase, confirm };

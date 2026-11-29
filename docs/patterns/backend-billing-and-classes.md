@@ -680,7 +680,11 @@ Saroh refunds nothing, so nothing paid for is cut short:
   `paidUntil` for the date; never compare `currentPeriodEnd` yourself, and
   never special-case `TRIALING` to move at once.
 - The first-month offer belongs to the plan it is set on and is used once
-  per business (`hadTrial`). No path may quote a `TRIAL` while one runs.
+  per person and GSTIN (DEC-227, `trialTakenBy`, `same-payer.ts`): a
+  business that shares an owner, a billing profile's person or a GSTIN with
+  one that had it doesn't get it, and checkout says why (`offerNotes`). The
+  launch discount and a typed coupon are once per person the same way
+  (`hadPaidPlanOrLaunchOffer`). No path may quote a `TRIAL` while one runs.
 - Ending the provider subscription a business is leaving goes through
   `leavesWithCycle`: with the cycle in a paid period, at once in a first
   month (it has no cycle, and left alone would take the full charge).
@@ -747,8 +751,12 @@ Trials, coupons and add-ons (U16) ride the same path: a coupon is
 redeemed and its discount invoiced with the charge it comes off, never at
 checkout, and an add-on is a line on the charge after the period it covers
 (`SubscriptionAddonCharge`). The amount the provider charges and the
-invoice's lines are worked out by one rule each, so they agree. Rules in
-`PRICING_ROLLOUT.md` › "Trials, yearly, coupons and add-ons (U16)".
+invoice's lines are worked out by one rule each, so they agree. A
+coupon's places are counted one way everywhere (`couponPlacesTaken`) and
+re-counted under the coupon's advisory lock in the transaction that records
+the checkout; an automatic coupon never blocks a plan (it falls back to the
+full price). Rules in `PRICING_ROLLOUT.md` › "Trials, yearly, coupons and
+add-ons (U16)".
 
 **Saroh's plans abroad (stage 9, DEC-211, epic #1306).** Each edition
 has its own catalogue (`PricingCatalogVersion.edition`, one draft per
@@ -765,7 +773,11 @@ on autopay (`providers/RAZORPAY_USD.md`), so a plan in a currency outside
 (`cardOnly` on the handoff), no first-month offer; each month's order
 carries the add-ons held then, whole, never prorated (`monthAddonLines`);
 one bought mid-month is a whole month paid at once on an order of its
-own, held once paid (`onAddonOrder`, invoice source `ADDON`); when
+own, held once paid (`onAddonOrder`, invoice source `ADDON`). A year
+paid once carries the add-ons held on its renewal and on a move to it that
+starts at the period's end (SCHEDULED, from a month or another year); once
+that move is paid, more can't be bought until it starts (`leavingWhy`,
+02-plans P2). When
 the month ends the next falls due (`openMonthDueInTx`, DEC-210's 7 days),
 then Free. Its invoice is an export (`taxType` EXPORT): no tax, its own
 series (`SAROH_INVOICE_PREFIX_GLOBAL`), the LUT note from
@@ -1643,6 +1655,15 @@ options, items, more }` and a sentence with the count, the first
   merchant's screens read `GET booking-rules/payment` and say why
   (`lib/services/online-booking.ts`). Packs and plans ignore the rule: it
   is about bookings.
+- **A free service is a price of 0, and is never paid** (DEC-261,
+  `isFreeService` in `bookings/service-fields.ts`; null is "no price", not
+  free). `bookOnline` books it with no way to pay (`paidWith` null; an
+  older page's DESK is taken as none) and refuses NOW, DEPOSIT and CREDIT;
+  `bookByHand` refuses a payment, a pack or a membership on it. The diary
+  read sends `free` to every viewer and reads an older free booking stored
+  DESK as none. The words are `isFreeService` / `servicePickPrice` on the
+  page (`site-blocks/booking-flow/model.ts`) and `BOOKING_WORDS.free` in
+  the app.
 - **The free-cancel deadline is fixed at booking** (`Booking.freeCancelUntil`,
   DEC-051), written by `reserveInTx` from the rule of that moment. A move
   never changes it; `isLateCancel` reads it, falling back to the start and
@@ -2045,6 +2066,15 @@ options, items, more }` and a sentence with the count, the first
   booking paid with one still says so, and a cancel in time still gives the
   class back. "Also sell" on Bookings › Services and Settings › Modules flip
   the same switch through `ModuleLifecycleService`.
+- **Courses and Class packs are paid plans only** (05-P-02, 18 Nov 2026):
+  catalogue rows `courses` and `class-packs`, locked on Free. The services
+  ask `billing/module-plan.ts` (`assertPlanIncludesModule`) on every write
+  that makes or sells something new — a course, a session, an enrolment; a
+  pack, a draft, a publish, a restore, a sale — whatever `MODULE_ENFORCEMENT`
+  says, behind `PLAN_ENFORCEMENT` like every plan check. A catalogue
+  version with no row for them gives them to paid plans only
+  (`PAID_ONLY_REGISTRY`). Edits, archiving, extending a customer's pack and
+  using one on a booking are never refused for the plan.
 - A Member reads bookings, services and contacts but no billing, course or
   pack screen (DEC-020); every billing read names its own action.
 - Workspace routes: `/billing/{subscriptions,plans,invoices}` (the rail's

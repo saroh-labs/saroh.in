@@ -398,6 +398,8 @@ export interface PhotoDraft {
     /** A video's poster: a library image, and where it is shown from. */
     posterMediaId?: string | null;
     posterUrl?: string | null;
+    /** A photo's stored smaller copies' widths, for its thumbnail (DEC-246). */
+    widths?: readonly number[];
 }
 
 export function isVideo(p: Pick<PhotoDraft, "kind">): boolean {
@@ -418,6 +420,7 @@ export function photosFrom(images: ProductImage[]): PhotoDraft[] {
         durationSec: i.durationSec ?? null,
         posterMediaId: i.posterMediaId ?? null,
         posterUrl: i.posterUrl ?? null,
+        widths: i.widths ?? [],
     }));
 }
 
@@ -699,7 +702,8 @@ export type SectionKey = (typeof SECTION_ORDER)[number];
 export const SECTION_NAMES: Record<SectionKey, string> = {
     basics: "Basics",
     description: "Description",
-    details: "How to use and ingredients",
+    // The trade's words, not food's (HPProductNotes): gloves have care.
+    details: "Care and use",
     madeby: "Made by and returns",
     photos: "Photos and videos",
     visibility: "Visibility",
@@ -711,7 +715,7 @@ export const SECTION_NAMES: Record<SectionKey, string> = {
 export const SECTION_JUMPS: Record<SectionKey, string> = {
     basics: "Basics",
     description: "Description",
-    details: "How to use",
+    details: "Care and use",
     madeby: "Made by and returns",
     photos: "Photos and videos",
     visibility: "Visibility",

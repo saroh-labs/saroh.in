@@ -66,6 +66,7 @@ import {
 import type { CatalogueItemDto } from "./serialize";
 import {
     cleanDescription,
+    COVER_THUMB,
     readShopFields,
     serializeCatalogueItem,
     serializeProductDetail,
@@ -124,7 +125,11 @@ export const productDetailInclude = (storeId: string) =>
                 },
             },
         },
-        images: { orderBy: { position: "asc" } },
+        images: {
+            orderBy: { position: "asc" },
+            // Its copies' widths, for the editor's thumbnails (DEC-246).
+            include: { media: { select: { variants: true } } },
+        },
         stockLevels: {
             where: { storeId, variantId: null, ...COUNTING_ROWS },
             ...STOCK_ROW,
@@ -303,6 +308,8 @@ export class ProductsService {
             where?: Prisma.ProductWhereInput;
             take?: number;
             skip?: number;
+            /** The list's sort (`catalogueOrder`); newest first without. */
+            orderBy?: Prisma.ProductOrderByWithRelationInput[];
         } = {},
     ): Promise<CatalogueItemDto[]> {
         const { status, storefront } = filter;
@@ -315,12 +322,14 @@ export class ProductsService {
                 ...(status ? { status } : {}),
                 ...(page.where ? { AND: [page.where] } : {}),
             },
-            orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+            orderBy: page.orderBy ?? [{ createdAt: "desc" }, { id: "asc" }],
             ...(page.take !== undefined ? { take: page.take } : {}),
             ...(page.skip ? { skip: page.skip } : {}),
             include: {
                 category: { select: { id: true, name: true } },
                 _count: { select: { variants: true } },
+                // The cover's small copy, for the row's thumbnail (DEC-246).
+                images: COVER_THUMB,
                 listings: {
                     where: { storeId: { in: open } },
                     select: { storeId: true, soldOutAt: true },
@@ -376,6 +385,8 @@ export class ProductsService {
                 // Enough to draw a catalogue row: the variant count, the SKU
                 // the product is known by, and its stock.
                 _count: { select: { variants: true } },
+                // The cover's small copy, for the row's thumbnail (DEC-246).
+                images: COVER_THUMB,
                 // Every variant, briefly: an order is taken for one of them.
                 // Its stock here too, for a product that counts per variant,
                 // and whether this storefront sells it.
@@ -716,16 +727,18 @@ export class ProductsService {
             dto.categoryId ?? undefined,
         );
         // Bringing an archived product back adds one to the plan's cap (U13).
-        if (
+        const restoring =
             current.status === "ARCHIVED" &&
-            dto.status &&
-            dto.status !== "ARCHIVED"
-        )
-            await planMeter.assertRoom(organizationId, "products");
+            !!dto.status &&
+            dto.status !== "ARCHIVED";
 
         try {
             // The save and its price history entry stand or fall together.
             await prisma.$transaction(async (tx) => {
+                // On the save's own transaction, under the meter's lock, so
+                // restores at once can't all pass one free place (04-F6).
+                if (restoring)
+                    await planMeter.roomInTx(tx, organizationId, "products");
                 await tx.product.update({
                     where: { id: productId },
                     data: {
@@ -826,6 +839,7 @@ export class ProductsService {
                 ? dto[key] != null
                 : dto[key] !== undefined;
         const data: Record<string, unknown> = {};
+        let restoring = false;
 
         if (has("name")) data.name = dto.name;
         if (has("slug")) {
@@ -880,9 +894,10 @@ export class ProductsService {
         if (has("gstPriceMode")) data.gstPriceMode = dto.gstPriceMode ?? null;
         if (has("mrp")) data.mrp = dto.mrp ?? null;
         if (has("status")) {
-            // Bringing an archived product back adds one to the plan's cap.
-            if (current.status === "ARCHIVED" && dto.status !== "ARCHIVED")
-                await planMeter.assertRoom(organizationId, "products");
+            // Bringing an archived product back adds one to the plan's cap:
+            // checked on the save's transaction below (04-F6).
+            restoring =
+                current.status === "ARCHIVED" && dto.status !== "ARCHIVED";
             data.status = dto.status;
             // When it went, for the archived banner; cleared when it leaves.
             if (dto.status === "ARCHIVED" && current.status !== "ARCHIVED")
@@ -991,6 +1006,12 @@ export class ProductsService {
                 // together; a save that moved nothing about the cost
                 // records nothing.
                 await prisma.$transaction(async (tx) => {
+                    if (restoring)
+                        await planMeter.roomInTx(
+                            tx,
+                            organizationId,
+                            "products",
+                        );
                     await tx.product.update({
                         where: { id: productId },
                         data,

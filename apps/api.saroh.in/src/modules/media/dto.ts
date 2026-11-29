@@ -1,13 +1,20 @@
-import { Transform } from "class-transformer";
+import { IMAGE_PLACEHOLDER_MAX } from "@saroh/block-contract";
+import { Transform, Type } from "class-transformer";
 import {
+    ArrayMaxSize,
+    IsArray,
     IsInt,
     IsOptional,
     IsString,
     Matches,
+    Max,
     MaxLength,
     Min,
     MinLength,
+    ValidateNested,
 } from "class-validator";
+
+import { INT_COLUMN_MAX } from "../../common/validation";
 
 const trim = ({ value }: { value: unknown }) =>
     typeof value === "string" ? value.trim() : value;
@@ -17,6 +24,19 @@ const trim = ({ value }: { value: unknown }) =>
 const PURPOSE_RE = /^[a-z0-9-]+$/;
 const PURPOSE_MSG =
     "Purpose may only contain lowercase letters, numbers, and hyphens";
+
+/** One smaller copy the browser made (DEC-246): its width and exact size. */
+export class UploadVariantDto {
+    @IsInt()
+    @Min(1)
+    @Max(10_000)
+    width!: number;
+
+    @IsInt({ message: "contentLength must be an integer number of bytes" })
+    @Min(1, { message: "contentLength must be at least 1 byte" })
+    @Max(INT_COLUMN_MAX)
+    contentLength!: number;
+}
 
 /**
  * Request to mint a presigned upload URL. The client tells us what it is about
@@ -34,6 +54,7 @@ export class CreateUploadDto {
     // Exact byte length the client will upload; the port caps it before signing.
     @IsInt({ message: "contentLength must be an integer number of bytes" })
     @Min(1, { message: "contentLength must be at least 1 byte" })
+    @Max(INT_COLUMN_MAX)
     contentLength!: number;
 
     @Transform(trim)
@@ -48,4 +69,34 @@ export class CreateUploadDto {
     @MaxLength(64)
     @Matches(PURPOSE_RE, { message: PURPOSE_MSG })
     purpose?: string;
+
+    /*
+     * What the merchant's browser made of a photo (DEC-246): the stored
+     * copy's size, its ThumbHash and its smaller copies. All optional: an
+     * upload from the API or MCP sends none and is kept as sent. The
+     * service checks they agree (`upload-checks.ts`).
+     */
+    @IsOptional()
+    @IsInt()
+    @Min(1)
+    @Max(10_000)
+    width?: number;
+
+    @IsOptional()
+    @IsInt()
+    @Min(1)
+    @Max(10_000)
+    height?: number;
+
+    @IsOptional()
+    @IsString()
+    @MaxLength(IMAGE_PLACEHOLDER_MAX)
+    placeholder?: string;
+
+    @IsOptional()
+    @IsArray()
+    @ArrayMaxSize(3)
+    @ValidateNested({ each: true })
+    @Type(() => UploadVariantDto)
+    variants?: UploadVariantDto[];
 }

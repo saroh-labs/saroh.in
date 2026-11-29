@@ -10,7 +10,7 @@ import { RESOURCE_PAGES } from "./resources";
  * pages (`lib/site-pages.ts`). Change it with the words:
  * `pnpm check:content-dates` fails a batch that doesn't.
  */
-export const UPDATED = "2026-11-14";
+export const UPDATED = "2026-11-20";
 
 /**
  * The Integrations pages (Resources plan U3): what connects today, what is
@@ -95,7 +95,7 @@ export interface LiveIntegration {
     cta: string;
     /**
      * Where it is connected, as the app names it: "Connect in Settings ›
-     * Providers" (`app.saroh.in/app/(shell)/settings/(sections)/providers`),
+     * Integrations" (`app.saroh.in/app/(shell)/settings/(sections)/integrations`),
      * "Connect in Claude".
      */
     connect: string;
@@ -136,7 +136,7 @@ export const integrationsIndex = {
         },
         payments: {
             title: "Payments and email",
-            line: "Your payment account and your email, connected in Settings › Providers in a few minutes.",
+            line: "Your payment account and your email, connected in Settings › Integrations in a few minutes.",
         },
     },
     plannedTitle: "Planned · not available yet",
@@ -256,7 +256,7 @@ export const liveIntegrations: readonly LiveIntegration[] = [
         category: "Payments",
         line: "Deposits on bookings and pay links on invoices, paid into your own Razorpay account.",
         cta: "See Razorpay",
-        connect: "Connect in Settings › Providers",
+        connect: "Connect in Settings › Integrations",
         href: "/integrations/razorpay",
     },
     {
@@ -265,16 +265,16 @@ export const liveIntegrations: readonly LiveIntegration[] = [
         category: "Payments",
         line: "The same, if your business already uses Cashfree. Paid into your own Cashfree account.",
         cta: "See Cashfree",
-        connect: "Connect in Settings › Providers",
+        connect: "Connect in Settings › Integrations",
         href: "/integrations/cashfree",
     },
     {
         slug: "email",
         name: "Your own email",
         category: "Email",
-        line: "Invoices and reminders sent through your own Resend, SendGrid or SMTP relay, from an address you choose.",
+        line: "Invoices and reminders sent through your own Resend account, from an address you choose.",
         cta: "See email",
-        connect: "Connect in Settings › Providers",
+        connect: "Connect in Settings › Integrations",
         href: "/integrations/email",
     },
 ];

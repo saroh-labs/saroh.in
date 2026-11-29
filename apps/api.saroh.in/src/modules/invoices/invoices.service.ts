@@ -18,13 +18,14 @@ import { businessTimezone } from "../bookings/staff-availability";
 import { resolveContact } from "../customer-workspace/resolve-contact";
 import { asksDates, listRange } from "../orders/order-list-filters";
 import { businessPayInstructionsOf } from "../organizations/business-pay-instructions";
-import { authorize } from "../organizations/organization-policy";
+import { allows, authorize } from "../organizations/organization-policy";
 import {
     autopayChargeInProgress,
     chargeUnderWayOn,
 } from "../payments/charge-under-way";
 import { businessPayLinkProvider } from "../payments/pay-link-provider";
 import { assertBusinessDetails } from "./business-details";
+import { contactBillToGst } from "./contact-gstin";
 import type {
     CreditInvoiceDto,
     InvoiceInputDto,
@@ -346,6 +347,10 @@ export class InvoicesService {
                 status: "ISSUED",
                 paidCents: { gt: 0 },
             },
+            orderBy: { createdAt: "desc" },
+            // shortcut: the newest LIST_LIMIT partly paid invoices; compare
+            // the amount in SQL if a business ever keeps more open at once.
+            take: LIST_LIMIT,
             select: { id: true, total: true, paidCents: true },
         });
         const leftIds = partlyPaid
@@ -363,16 +368,29 @@ export class InvoicesService {
         const invoice = await this.read(ctx.organizationId, id);
         const owed =
             invoice.standing === "ISSUED" || invoice.standing === "OVERDUE";
-        const [online, payInstructions] = await Promise.all([
+        const [online, payInstructions, phone] = await Promise.all([
             this.online(ctx.organizationId, id),
             // "How to pay us" on the printed paper (#833), as on the PDF:
             // only while something is owed on it.
             owed && invoice.kind !== "CREDIT_NOTE"
                 ? businessPayInstructionsOf(ctx.organizationId)
                 : undefined,
+            // Who to ring (finding 11): a contact detail, so `contact:read`.
+            invoice.contact && allows(ctx, "contact:read")
+                ? prisma.contact
+                      .findFirst({
+                          where: {
+                              id: invoice.contact.id,
+                              organizationId: ctx.organizationId,
+                          },
+                          select: { phone: true },
+                      })
+                      .then((c) => c?.phone ?? null)
+                : null,
         ]);
         return {
             ...invoice,
+            contact: invoice.contact ? { ...invoice.contact, phone } : null,
             online,
             ...(payInstructions !== undefined ? { payInstructions } : {}),
         };
@@ -1352,12 +1370,6 @@ export class InvoicesService {
         input: IssueInvoiceInput,
     ): Promise<{ id: string; number: string }> {
         const profile = await loadTaxProfile(tx, organizationId);
-        const doc = this.price(
-            input.lines,
-            profile,
-            { billToGstin: null, billToState: null, billToAddress: null },
-            input.tax ?? "0",
-        );
         // The renewal job and a sale name a contact read before this
         // transaction: a merge since then points it at the survivor (C9).
         const resolved = await resolveContact(
@@ -1370,6 +1382,14 @@ export class InvoicesService {
         }
         const contactId = resolved.id;
         const billTo = await this.billTo(tx, organizationId, contactId);
+        // The GSTIN they saved in their account, as it stands now (R16).
+        const gst = await contactBillToGst(tx, organizationId, contactId);
+        const doc = this.price(
+            input.lines,
+            profile,
+            { ...gst, billToAddress: null },
+            input.tax ?? "0",
+        );
         const issuedAt = input.issuedAt ?? new Date();
         const number = await numberFor(
             tx,
@@ -1385,6 +1405,7 @@ export class InvoicesService {
                 number,
                 contactId,
                 ...billTo,
+                ...gst,
                 currency: input.currency,
                 ...documentColumns(doc),
                 issuedAt,

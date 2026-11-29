@@ -35,11 +35,16 @@ import {
     AuditOutcome,
     AuditService,
 } from "../audit/audit.service";
-import { FixedWindowRateLimiter } from "../enquiry/rate-limiter";
 import { gstinProblem, stateCode, stateName } from "../invoices/gst-states";
+import { settleFreeLimitInTx } from "../organizations/free-business";
 import { assertWorkspaceWrite } from "../organizations/organization-lifecycle.gate";
 import { allows, authorize } from "../organizations/organization-policy";
-import { findUsableCoupon } from "../pricing/coupons.service";
+import {
+    automaticCouponFor,
+    findUsableCoupon,
+    LAUNCH_OFFER_USED_ELSEWHERE,
+} from "../pricing/coupons.service";
+import { SharedRateLimiter } from "../rate-limits/shared-window";
 import {
     clearAddonsInTx,
     holdMonthAddonChargesInTx,
@@ -93,13 +98,22 @@ import {
     COUPON_KINDS,
     periodEnd,
     quoteChange,
+    yearlyOfferRegular,
 } from "./checkout-quote";
+import {
+    couponCheckoutExpiresAt,
+    CouponNotTaken,
+    couponOfferRefused,
+    takeCouponPlaceInTx,
+} from "./coupon-checkout";
 import type { AddonChargeLine } from "./offers";
 import {
     catalogueOfVersion,
-    hadTrial,
+    holdPayerOffersInTx,
     planFirstPaise,
     planTrialDays,
+    TRIAL_USED_ELSEWHERE,
+    trialTakenBy,
 } from "./offers";
 import { PlansService } from "./plans.service";
 import { profileSwitchStateInTx, renewalProfileOf } from "./profile-switch";
@@ -157,21 +171,18 @@ type Tx = Prisma.TransactionClient;
 export const CHECKOUT_TTL_MS = 24 * 60 * 60 * 1000;
 
 /**
- * Coupon tries a minute (U16): per business, and per address across
- * businesses. In-process, like every limiter here (`FixedWindowRateLimiter`):
- * a speed bump against guessing codes, not a guarantee.
+ * Coupon tries a minute (U16): per business, and per signed-in person
+ * across their businesses. Never per address: the workspace calls from its
+ * own servers, so an address would count every merchant together. Shared
+ * across replicas in Redis (`SharedRateLimiter`): a speed bump against
+ * guessing codes, not a guarantee.
  */
 export const COUPON_TRIES_PER_ORG = 10;
-export const COUPON_TRIES_PER_ADDRESS = 30;
+export const COUPON_TRIES_PER_PERSON = 30;
 
 /** A checkout refused for changing another owner's billing profile. */
 export const PROFILE_NOT_YOURS =
     "This billing profile is another owner's, so only they can change it. Choose one of your own profiles in Plan & billing.";
-
-/** Who is asking, for the coupon limit: the caller's address, hashed. */
-export interface CheckoutClient {
-    addressKey?: string | null;
-}
 
 /** `GET …/billing/change-plan`: what a change would be, and cost. */
 export interface ChangePlanQuoteView {
@@ -200,9 +211,15 @@ export interface ChangePlanQuoteView {
     firstMonth: FirstMonthMove | null;
     /**
      * The coupon (U16): its code, what it takes off each of the first
-     * `charges` charges before GST, and that first charge after it.
+     * `charges` charges before GST, and that first charge after it. The
+     * code is null for the plan's automatic coupon: nobody typed it, and
+     * it isn't handed out (F12).
      */
-    coupon: { code: string; discountPaise: number; charges: number } | null;
+    coupon: {
+        code: string | null;
+        discountPaise: number;
+        charges: number;
+    } | null;
     firstChargePaise: number;
     firstChargeGstPaise: number;
     firstChargeTotalPaise: number;
@@ -223,6 +240,11 @@ export interface ChangePlanQuoteView {
     /** What setting up autopay takes now, named honestly (DEC-093). */
     mandateCheck: MandateCheck;
     /**
+     * The regular yearly price before tax, struck beside `pricePaise` when
+     * the year is charged at its plan's yearly offer (DEC-239); else null.
+     */
+    regularPricePaise: number | null;
+    /**
      * The add-ons held today that end with this change (DEC-157), by the
      * rule the change itself ends them by (`addons-ending.ts`). Empty when
      * none does.
@@ -234,6 +256,12 @@ export interface ChangePlanQuoteView {
      * Saroh's invoice prints it (CGST Rule 46(e)).
      */
     registeredAddress: boolean;
+    /**
+     * Why an offer the plan has isn't given (DEC-227): its free trial or
+     * launch discount was had with another business by the same person or
+     * GSTIN. Empty when nothing is withheld that way.
+     */
+    offerNotes: string[];
     /**
      * Who Saroh bills, before it charges or sets up autopay (17 Oct 2026,
      * `billing-details.ts`): the business's billing profile (DEC-167; null
@@ -373,19 +401,23 @@ const SUB_SELECT = {
  *   plan, checked as usable (`findUsableCoupon`), rate-limited, and carried
  *   on the checkout for the provider and the webhook (which redeems it with
  *   the first discounted charge). Yearly is the plan's yearly row, sold
- *   only while the catalogue offers yearly.
+ *   only while the catalogue offers yearly. With no code typed, the
+ *   plan's automatic coupon (`findAutomaticCoupon`) on the same kinds, or
+ *   the full price when the business can't use it.
  *
  * Nothing here enforces limits (U13); add-ons are `AddonsService`.
  */
 @Injectable()
 export class CheckoutService {
     private readonly logger = new Logger(CheckoutService.name);
-    private readonly couponTriesByOrg = new FixedWindowRateLimiter(
+    private readonly couponTriesByOrg = new SharedRateLimiter(
+        "coupon-tries-business",
         COUPON_TRIES_PER_ORG,
         60_000,
     );
-    private readonly couponTriesByAddress = new FixedWindowRateLimiter(
-        COUPON_TRIES_PER_ADDRESS,
+    private readonly couponTriesByPerson = new SharedRateLimiter(
+        "coupon-tries-person",
+        COUPON_TRIES_PER_PERSON,
         60_000,
     );
 
@@ -405,12 +437,11 @@ export class CheckoutService {
         ctx: OrganizationContext,
         input: { plan: string; cycle: BillingCycle; coupon?: string | null },
         now: Date = new Date(),
-        client: CheckoutClient = {},
     ): Promise<ChangePlanQuoteView> {
         authorize(ctx, "billing:read");
         await assertSarohKeeps(ctx, now);
-        this.limitCouponTries(ctx.organizationId, input.coupon, client, now);
-        const { target, quote, coupon, addonsEnding, monthAddons } =
+        await this.limitCouponTries(ctx, input.coupon, now);
+        const { target, quote, coupon, addonsEnding, monthAddons, offerNotes } =
             await this.resolve(
                 ctx.organizationId,
                 input,
@@ -420,7 +451,15 @@ export class CheckoutService {
         const party = await this.partyFor(ctx.organizationId, quote.kind);
         const details = billingDetailsView(party);
         return {
-            ...this.quoteView(target, quote, coupon, addonsEnding, monthAddons),
+            ...this.quoteView(
+                target,
+                quote,
+                coupon,
+                addonsEnding,
+                monthAddons,
+                !input.coupon?.trim(),
+            ),
+            offerNotes,
             ...details,
             // A profile is its owner's (R2): only those who change what the
             // business pays are told which one bills it.
@@ -650,28 +689,32 @@ export class CheckoutService {
             confirmSharedProfile?: boolean | null;
         } & BillingDetailsSent,
         now: Date = new Date(),
-        client: CheckoutClient = {},
     ): Promise<ChangePlanResult> {
         authorize(ctx, "billing:manage");
         await assertSarohKeeps(ctx, now);
         const billTo = checkoutBillTo(input);
-        this.limitCouponTries(ctx.organizationId, input.coupon, client, now);
-        const {
-            target,
-            quote,
-            subscription,
-            coupon,
-            addonsEnding,
-            monthAddons,
-        } = await this.resolve(
+        await this.limitCouponTries(ctx, input.coupon, now);
+        const typed = Boolean(input.coupon?.trim());
+        const resolved = await this.resolve(
             ctx.organizationId,
             input,
             now,
             ctx.edition ?? "INDIA",
         );
+        const { target, quote, subscription, coupon } = resolved;
         const party = await this.partyFor(ctx.organizationId, quote.kind);
+        const viewOf = (r: typeof resolved) =>
+            this.quoteView(
+                r.target,
+                r.quote,
+                r.coupon,
+                r.addonsEnding,
+                r.monthAddons,
+                !typed,
+            );
         const view = {
-            ...this.quoteView(target, quote, coupon, addonsEnding, monthAddons),
+            ...viewOf(resolved),
+            offerNotes: resolved.offerNotes,
             ...billingDetailsView(party),
         };
         if (quote.kind === "NONE") {
@@ -742,16 +785,47 @@ export class CheckoutService {
             missing: [],
             phone: view.billingDetails.phone || Boolean(details.profile.phone),
         };
-        return this.checkout(
-            ctx,
-            target,
-            quote,
-            view,
-            now,
-            { ...billTo, billingProfileId: profileId },
-            coupon,
-            subscription ? { id: subscription.id, lines: monthAddons } : null,
-        );
+        const start = (r: typeof resolved) =>
+            this.checkout(
+                ctx,
+                r.target,
+                r.quote,
+                { ...view, ...viewOf(r) },
+                now,
+                { ...billTo, billingProfileId: profileId },
+                r.coupon,
+                subscription
+                    ? { id: subscription.id, lines: r.monthAddons }
+                    : null,
+            );
+        try {
+            return await start(resolved);
+        } catch (error) {
+            // The automatic coupon never blocks a plan (owner, 18 Nov 2026;
+            // review F1): refused by the provider, or its last place gone
+            // first, the checkout starts again at the full price. A typed
+            // code says why instead ("Try without it").
+            if (!(error instanceof CouponNotTaken) || typed || !coupon) {
+                throw error;
+            }
+            if (error.why === "refused") {
+                await couponOfferRefused(
+                    this.logger,
+                    coupon,
+                    ctx.organizationId,
+                    error.said,
+                );
+            }
+            return start(
+                await this.resolve(
+                    ctx.organizationId,
+                    input,
+                    now,
+                    ctx.edition ?? "INDIA",
+                    false,
+                ),
+            );
+        }
     }
 
     /**
@@ -834,6 +908,7 @@ export class CheckoutService {
         };
         const view = {
             ...this.quoteView(plan, quote),
+            offerNotes: [],
             ...billingDetailsView(party),
         };
         const result = await this.checkout(ctx, plan, quote, view, now, {
@@ -938,19 +1013,22 @@ export class CheckoutService {
     // ── Steps ───────────────────────────────────────────────────────────
 
     /** A coupon in the request counts against both limits (U16). */
-    private limitCouponTries(
-        organizationId: string,
+    private async limitCouponTries(
+        ctx: OrganizationContext,
         code: string | null | undefined,
-        client: CheckoutClient,
         now: Date,
-    ): void {
+    ): Promise<void> {
         if (!code?.trim()) return;
         const at = now.getTime();
-        const byOrg = this.couponTriesByOrg.take(`org:${organizationId}`, at);
-        const byAddress = client.addressKey
-            ? this.couponTriesByAddress.take(`ip:${client.addressKey}`, at)
-            : true;
-        if (!byOrg || !byAddress) {
+        const byOrg = await this.couponTriesByOrg.take(
+            `org:${ctx.organizationId}`,
+            at,
+        );
+        const byPerson = await this.couponTriesByPerson.take(
+            `user:${ctx.userId}`,
+            at,
+        );
+        if (!byOrg || !byPerson) {
             throw new HttpException(
                 "Too many coupon tries. Wait a minute and try again.",
                 HttpStatus.TOO_MANY_REQUESTS,
@@ -963,6 +1041,8 @@ export class CheckoutService {
         input: { plan: string; cycle: BillingCycle; coupon?: string | null },
         now: Date,
         edition: Edition,
+        /** False: no automatic coupon, the full price (F1's fallback). */
+        automatic = true,
     ) {
         let target = await this.plans.resolveCatalogue(
             edition,
@@ -995,32 +1075,51 @@ export class CheckoutService {
         // A first-month offer rides on autopay: none for a plan paid one
         // month at a time (stage 9, KTD5b).
         const autopay = autopayTakes(target.currency);
+        // Once per person (DEC-227): a trial had by a business sharing
+        // this one's payer is said at checkout, not just left out.
+        const trialBy =
+            autopay && catalog
+                ? await trialTakenBy(prisma, organizationId, now)
+                : null;
         const trialDays =
-            autopay && catalog && !(await hadTrial(prisma, organizationId))
+            autopay && catalog && !trialBy
                 ? planTrialDays(catalog, planId)
                 : null;
+        const offerNotes: string[] =
+            trialBy === "other" &&
+            catalog &&
+            planTrialDays(catalog, planId) !== null
+                ? [TRIAL_USED_ELSEWHERE]
+                : [];
         // DEC-093's nominal first month, from the same version's offer.
         const trialFirstPaise =
             autopay && catalog ? planFirstPaise(catalog, planId) : 0;
         const term = await this.termOfSubscription(subscription, now);
         const termEndsAt = term?.endsAt ?? null;
         // A year chosen during the first month is a move up or not by what
-        // its plan costs a month (DEC-159).
+        // its plan costs a month (DEC-159); a percent coupon on a year is a
+        // percent of that too (its version's monthly price).
         const targetMonthlyPaise =
-            subscription?.status === "TRIALING" && target.interval === "year"
-                ? (
-                      await this.plans.resolveCatalogue(
-                          edition,
-                          input.plan,
-                          "month",
-                          now,
-                      )
-                  ).priceCents
-                : undefined;
+            target.interval !== "year"
+                ? undefined
+                : subscription?.status === "TRIALING"
+                  ? (
+                        await this.plans.resolveCatalogue(
+                            edition,
+                            input.plan,
+                            "month",
+                            now,
+                        )
+                    ).priceCents
+                  : catalog?.plans.find((p) => p.id === planId)?.pricePaise;
+        // A year at its plan's yearly offer: the offer is yearly's launch
+        // price, so the automatic coupon never stacks on it (DEC-239).
+        const regularPaise = yearlyOfferRegular(catalog, planId, target);
         const asked = {
             subscription,
             target,
             now,
+            regularPaise,
             tax: catalogMoney(catalog).tax,
             trialDays,
             trialFirstPaise,
@@ -1031,6 +1130,13 @@ export class CheckoutService {
         };
         let coupon: PricingCoupon | null = null;
         const code = input.coupon?.trim();
+        const couponAsk = {
+            organizationId,
+            edition,
+            planId,
+            planName: target.name,
+            now,
+        };
         if (code) {
             const plain = quoteChange(asked);
             if (!COUPON_KINDS.includes(plain.kind)) {
@@ -1040,14 +1146,26 @@ export class CheckoutService {
                     details: { field: "coupon" },
                 });
             }
-            coupon = await findUsableCoupon({
-                code,
-                organizationId,
-                edition,
-                planId,
-                planName: target.name,
-                now,
-            });
+            coupon = await findUsableCoupon({ ...couponAsk, code });
+            if (coupon.automatic && regularPaise !== null) {
+                throw new BadRequestException({
+                    message:
+                        "This offer is for paying monthly. Yearly already has its own offer price.",
+                    details: { field: "coupon" },
+                });
+            }
+        } else if (
+            automatic &&
+            regularPaise === null &&
+            target.priceCents > 0 &&
+            COUPON_KINDS.includes(quoteChange(asked).kind)
+        ) {
+            // No code typed: the plan's automatic coupon, when this business
+            // may still use it; else the full price, silently (owner, 18 Nov
+            // 2026). A typed code always wins over it.
+            const auto = await automaticCouponFor(couponAsk);
+            coupon = auto.coupon;
+            if (auto.elsewhere) offerNotes.push(LAUNCH_OFFER_USED_ELSEWHERE);
         }
         let quote = quoteChange({ ...asked, coupon });
         const monthAddons = await this.monthAddons(
@@ -1086,6 +1204,7 @@ export class CheckoutService {
             coupon,
             addonsEnding,
             monthAddons,
+            offerNotes,
         };
     }
 
@@ -1109,9 +1228,14 @@ export class CheckoutService {
             sub.status === "CANCELLED" ||
             !catalog ||
             quote.payment !== "ONE_TIME" ||
-            target.interval === "year" ||
-            autopayTakes(target.currency) ||
-            (quote.kind !== "NEW" && quote.kind !== "RENEW")
+            // A year paid once carries them on its renewal (review 19 Nov,
+            // H-1) and on a move to it that starts at the period's end, from
+            // a month or another year (02-plans P2); a new year starts with
+            // none.
+            (target.interval === "year"
+                ? quote.kind !== "RENEW" && quote.kind !== "SCHEDULED"
+                : autopayTakes(target.currency) ||
+                  (quote.kind !== "NEW" && quote.kind !== "RENEW"))
         ) {
             return [];
         }
@@ -1120,12 +1244,14 @@ export class CheckoutService {
             select: { addonId: true, quantity: true },
         });
         const start = quote.startAt ?? now;
+        const cycle = target.interval === "year" ? "year" : "month";
         return monthAddonLines(
             catalog,
             planId,
             held,
             start,
-            periodEnd(start, "month"),
+            periodEnd(start, cycle),
+            cycle,
         );
     }
 
@@ -1170,7 +1296,12 @@ export class CheckoutService {
         coupon: PricingCoupon | null = null,
         addonsEnding: EndingAddon[] = [],
         monthAddons: AddonChargeLine[] = [],
-    ): Omit<ChangePlanQuoteView, "registeredAddress" | "billingDetails"> {
+        /** No code was typed: the coupon is the automatic one. */
+        automatic = false,
+    ): Omit<
+        ChangePlanQuoteView,
+        "registeredAddress" | "billingDetails" | "offerNotes"
+    > {
         return {
             plan: {
                 id: catalogPlanIdForKey(target.key) ?? target.key,
@@ -1192,7 +1323,7 @@ export class CheckoutService {
             coupon:
                 coupon && quote.discountCharges > 0
                     ? {
-                          code: coupon.code,
+                          code: automatic ? null : coupon.code,
                           discountPaise: quote.discountPaise,
                           charges: quote.discountCharges,
                       }
@@ -1203,6 +1334,7 @@ export class CheckoutService {
             payment: quote.payment,
             termCharges: quote.termCharges,
             payNowTotalPaise: quote.payNowTotalPaise,
+            regularPricePaise: quote.regularPricePaise ?? null,
             addonsNowPaise: monthAddons.reduce(
                 (t, l) => t + l.quantity * l.unitPaise,
                 0,
@@ -1275,6 +1407,8 @@ export class CheckoutService {
                         billingCycle: "month",
                     },
                 });
+                // Never refused (DEC-227): over the one-Free rule, it pauses.
+                await settleFreeLimitInTx(tx, ctx.organizationId);
                 return now;
             }
             // A payment still due (DEC-210) has nothing paid ahead: Free now.
@@ -1343,6 +1477,7 @@ export class CheckoutService {
                     providerEventAt: null,
                 },
             });
+            await settleFreeLimitInTx(tx, ctx.organizationId);
             return now;
         });
     }
@@ -1392,7 +1527,11 @@ export class CheckoutService {
         }
 
         const id = randomUUID();
-        const expiresAt = checkoutExpiresAt(stored, quote.startAt, now);
+        const expiresAt = couponCheckoutExpiresAt(
+            checkoutExpiresAt(stored, quote.startAt, now),
+            discounted ? coupon : null,
+            now,
+        );
         const provider = this.providers.get(CATALOGUE_BILLING_PROVIDER);
         const customer = await this.billingCustomer(ctx, billTo);
         // Every checkout's order or subscription is linked to the customer
@@ -1493,11 +1632,11 @@ export class CheckoutService {
                 error instanceof BillingProviderError &&
                 error.kind === "REFUSED"
             ) {
-                throw new ConflictException({
-                    message:
-                        "That coupon can't be used with payments right now. Try without it.",
-                    details: { field: "coupon" },
-                });
+                throw new CouponNotTaken(
+                    "refused",
+                    "That coupon can't be used with payments right now. Try without it.",
+                    error.said,
+                );
             }
             if (error instanceof BillingProviderError) {
                 throw new ServiceUnavailableException(
@@ -1541,6 +1680,23 @@ export class CheckoutService {
         try {
             row = await prisma.$transaction(async (tx) => {
                 await assertBillingMayStart(tx, ctx.organizationId);
+                // Offers once per person, under the payer's locks (N3).
+                if (stored === "TRIAL" || (discounted && coupon)) {
+                    await holdPayerOffersInTx(
+                        tx,
+                        ctx.organizationId,
+                        stored === "TRIAL",
+                        now,
+                    );
+                }
+                if (discounted && coupon) {
+                    await takeCouponPlaceInTx(
+                        tx,
+                        coupon,
+                        ctx.organizationId,
+                        now,
+                    );
+                }
                 await this.dropOpenCheckout(tx, ctx.organizationId);
                 // The profile's customer brought up to date with what it
                 // has now, details given here included.

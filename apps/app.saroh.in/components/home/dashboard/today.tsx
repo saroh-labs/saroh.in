@@ -3,10 +3,9 @@
 import { clockValue, formatClock } from "@/lib/format/datetime";
 import { Badge } from "@saroh/ui/badge";
 import { Button } from "@saroh/ui/button";
+import { IntentLink } from "@saroh/ui/intent-link";
 import { cn } from "@saroh/ui/lib/utils";
 import { showError } from "@saroh/ui/toast";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { useId, useMemo, useState } from "react";
 
@@ -14,6 +13,7 @@ import { useHold } from "@/components/shared/undo/use-hold";
 import type { HomeToday, HomeTodayItem } from "@/lib/home/service";
 import type { TodayRow } from "@/lib/home/today";
 import { laterTodayLabel, todayView } from "@/lib/home/today";
+import { useHomeSave } from "@/lib/home/use-home";
 import { recordBookingOutcome } from "@/lib/services/actions";
 import { BOOKING_WORDS } from "@/lib/services/booking-words";
 import { EmptyState } from "@saroh/ui/data-state";
@@ -172,7 +172,7 @@ export interface TodayMarks {
  * A refusal puts the row back and says why.
  */
 export function useTodayMarks(zone: string): TodayMarks {
-    const router = useRouter();
+    const save = useHomeSave();
     const { hold } = useHold();
     const [marked, setMarked] = useState<Partial<Record<string, Marked>>>({});
 
@@ -198,12 +198,17 @@ export function useTodayMarks(zone: string): TodayMarks {
                 ? `${who} arrived.`
                 : `Marked ${who} as didn't come.`,
             async () => {
-                const res = await recordBookingOutcome(row.id, outcome);
-                if (!res.ok) {
+                // Home is read again once it is written (DEC-259).
+                const res = await save(
+                    (...org) => recordBookingOutcome(row.id, outcome, ...org),
+                    { reread: true },
+                );
+                if (!res) {
+                    put(row.id, was);
+                } else if (!res.ok) {
                     showError(res.error);
                     put(row.id, was);
                 }
-                router.refresh();
             },
             () => put(row.id, was),
         );
@@ -222,6 +227,7 @@ function TodayLine({
     onMark: (outcome: Outcome) => void;
 }) {
     const marks = row.canArrive || row.canNoShow;
+    const ask = row.canNoShow;
     return (
         <li
             className={cn(
@@ -241,12 +247,12 @@ function TodayLine({
                 {formatClock(row.time)}
             </span>
             <span className="grid min-w-0 gap-0.5">
-                <Link
+                <IntentLink
                     href={row.href}
                     className="text-sm font-medium text-foreground after:absolute after:inset-0 after:rounded-none focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring"
                 >
                     {row.what}
-                </Link>
+                </IntentLink>
                 {row.who ? (
                     <span className="text-[12.5px] text-muted-foreground">
                         {row.who}
@@ -262,16 +268,36 @@ function TodayLine({
                         {flag}
                     </Badge>
                 ))}
-                {marks ? (
+                {ask ? (
+                    // Once it has started, ask for the outcome right here
+                    // (HPHomeDesk): Came / Didn't come, 44px, one thumb.
+                    <>
+                        <span className="mt-1.5 text-[13px] text-foreground">
+                            {`This was earlier today. Did ${firstName(row)} come?`}
+                        </span>
+                        <span className="relative z-10 mt-2.5 grid grid-cols-2 gap-2">
+                            <Button
+                                type="button"
+                                className="h-11"
+                                onClick={() => onMark("ATTENDED")}
+                            >
+                                {BOOKING_WORDS.came}
+                            </Button>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                className="h-11"
+                                onClick={() => onMark("NO_SHOW")}
+                            >
+                                {BOOKING_WORDS.didntCome}
+                            </Button>
+                        </span>
+                    </>
+                ) : marks ? (
                     <span className="relative z-10 mt-2 flex flex-wrap gap-2">
                         {row.canArrive ? (
                             <MarkButton onClick={() => onMark("ATTENDED")}>
                                 {BOOKING_WORDS.markArrived}
-                            </MarkButton>
-                        ) : null}
-                        {row.canNoShow ? (
-                            <MarkButton onClick={() => onMark("NO_SHOW")}>
-                                {BOOKING_WORDS.didntCome}
                             </MarkButton>
                         ) : null}
                     </span>
@@ -281,6 +307,34 @@ function TodayLine({
                 {row.state}
             </span>
         </li>
+    );
+}
+
+/** "Meera", for "Did Meera come?"; "they" with no name. */
+function firstName(row: TodayRow): string {
+    return row.person?.split(" ")[0] ?? "they";
+}
+
+/**
+ * The phone's one booking waiting for its outcome (HPHomePhone), on Home
+ * itself, above Needs you: its time, what and who, and Came / Didn't
+ * come. The rest of the day stays in the day sheet. Nothing when no one
+ * is waiting to be marked.
+ */
+export function TodayToMark({ today, now }: { today: HomeToday; now: string }) {
+    const own = useTodayMarks(today.zone);
+    const row = useMemo(
+        () => todayView(today, new Date(now)).rows.find((r) => r.canNoShow),
+        [today, now],
+    );
+    if (!row || own.marked[row.id]) return null;
+    return (
+        <ul
+            aria-label="To mark"
+            className="overflow-hidden rounded-[14px] border border-border bg-card"
+        >
+            <TodayLine row={row} first onMark={(o) => own.mark(row, o)} />
+        </ul>
     );
 }
 

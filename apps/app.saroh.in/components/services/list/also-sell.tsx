@@ -1,7 +1,6 @@
 "use client";
 
 import { showError, showUndo } from "@saroh/ui/toast";
-import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
 import { TurnOnSheet } from "@/components/modules/turn-on/turn-on-sheet";
@@ -10,8 +9,10 @@ import { UNREACHED } from "@/lib/api/unreached";
 import { setModuleStatusAction } from "@/lib/modules/actions";
 import { refusalSentence } from "@/lib/modules/blocker-copy";
 import type { ModuleView } from "@/lib/modules/schema";
+import { afterSettingsSave } from "@/lib/query/invalidate";
 import type { AlsoSellFeature } from "@/lib/services/also-sell";
 import { alsoSellToast } from "@/lib/services/also-sell";
+import { asOrg, useSettingsSave } from "@/lib/settings/use-settings";
 import { CheckRow } from "@saroh/ui/check-row";
 
 /**
@@ -34,12 +35,17 @@ export function AlsoSell({
     /** Every module, for what the sheet brings with it. */
     modules?: readonly ModuleView[];
 }) {
-    const router = useRouter();
     const [pending, startTransition] = useTransition();
     const [picked, setPicked] = useState<string[] | null>(null);
 
+    const { orgId } = useSettingsSave();
     const set = (key: string, on: boolean) =>
-        setModuleStatusAction(key, on ? "ENABLED" : "DISABLED");
+        setModuleStatusAction(
+            key,
+            on ? "ENABLED" : "DISABLED",
+            undefined,
+            ...asOrg(orgId),
+        );
 
     const flip = (f: AlsoSellFeature) => {
         if (!f.on) return setPicked([f.key]);
@@ -51,13 +57,15 @@ export function AlsoSell({
                 showError(refusalSentence(res));
                 return;
             }
-            router.refresh();
+            // The modules, the list's "Also sell" and New course are
+            // settings reads: read again here, and in the other tabs.
+            afterSettingsSave();
             showUndo(alsoSellToast(f.label, false), async () => {
                 const back = await runAction(() => set(f.key, true), {
                     quiet: true,
                 });
                 if (!back) return { ok: false, error: UNREACHED };
-                router.refresh();
+                if (back.ok) afterSettingsSave();
                 return back.ok
                     ? true
                     : { ok: false, error: refusalSentence(back) };

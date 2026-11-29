@@ -23,19 +23,49 @@ const DAY = 24 * HOUR;
 
 /** Between two starts (a WhatsApp send or the SMS widget) for one number. */
 export const START_COOLDOWN_SECONDS = 30;
+/** Starts for one number in {@link BURST_WINDOW_SECONDS}: resends space out (03-M4). */
+export const STARTS_PER_PHONE_PER_BURST = 3;
+export const BURST_WINDOW_SECONDS = 15 * MINUTE;
 /** Starts for one number in a day. */
 export const STARTS_PER_PHONE_PER_DAY = 10;
+/** Starts one signed-in person makes in a day, whatever the number (03-M1). */
+export const STARTS_PER_USER_PER_DAY = 5;
 /** Starts from one address in an hour. */
 export const STARTS_PER_ADDRESS_PER_HOUR = 20;
+/**
+ * Starts that failed on Saroh's side, per number, person or address, in
+ * {@link OUR_FAILURES_WINDOW_SECONDS}: they spend no ordinary limit, so
+ * this is the backstop (owner, 24 Nov: block after 10, wait an hour or two).
+ */
+export const OUR_FAILURES_PER_WINDOW = 10;
+export const OUR_FAILURES_WINDOW_SECONDS = 2 * HOUR;
 /** Failed verifies for one number in a day. */
 export const FAILS_PER_PHONE_PER_DAY = 10;
 /** Failed verifies from one address in a day. */
 export const FAILS_PER_ADDRESS_PER_DAY = 20;
 
+/**
+ * A released START's reason starts with this when the failure was Saroh's
+ * (the provider refused, the ceiling, nothing to hand out): it counts toward
+ * no one's limits (owner, 24 Nov). The ceiling still bounds the sends.
+ */
+export const OUR_FAILURE = "ours_";
+
+/** Every START except one released for Saroh's own failure. */
+const notOurFailure: Prisma.AccountPhoneEventWhereInput = {
+    OR: [{ reason: null }, { reason: { not: { startsWith: OUR_FAILURE } } }],
+};
+const ourFailure: Prisma.AccountPhoneEventWhereInput = {
+    reason: { startsWith: OUR_FAILURE },
+};
+
 export type LimitReason =
     | "phone_cooldown"
+    | "phone_burst"
     | "phone_daily"
+    | "user_daily"
     | "address_hourly"
+    | "our_failures"
     | "phone_failures"
     | "address_failures";
 
@@ -53,11 +83,22 @@ interface Rule {
 export interface LimitKeys {
     phoneHash: string;
     ipHash?: string;
+    /** The signed-in person adding a phone: counted on its own (03-M1). */
+    userId?: string;
 }
 
-function startRules({ phoneHash, ipHash }: LimitKeys): Rule[] {
+function startRules({ phoneHash, ipHash, userId }: LimitKeys): Rule[] {
     const kind: AccountPhoneEventKind = "START";
+    const ours = (where: Prisma.AccountPhoneEventWhereInput): Rule => ({
+        reason: "our_failures",
+        max: OUR_FAILURES_PER_WINDOW,
+        windowSeconds: OUR_FAILURES_WINDOW_SECONDS,
+        where: { kind, ...where, ...ourFailure },
+    });
     return [
+        ours({ phoneHash }),
+        ...(userId ? [ours({ userId })] : []),
+        ...(ipHash ? [ours({ ipHash })] : []),
         {
             reason: "phone_cooldown",
             max: 1,
@@ -66,18 +107,34 @@ function startRules({ phoneHash, ipHash }: LimitKeys): Rule[] {
             where: { kind, phoneHash, reason: null },
         },
         {
+            reason: "phone_burst",
+            max: STARTS_PER_PHONE_PER_BURST,
+            windowSeconds: BURST_WINDOW_SECONDS,
+            where: { kind, phoneHash, reason: null },
+        },
+        {
             reason: "phone_daily",
             max: STARTS_PER_PHONE_PER_DAY,
             windowSeconds: DAY,
-            where: { kind, phoneHash },
+            where: { kind, phoneHash, ...notOurFailure },
         },
+        ...(userId
+            ? [
+                  {
+                      reason: "user_daily" as const,
+                      max: STARTS_PER_USER_PER_DAY,
+                      windowSeconds: DAY,
+                      where: { kind, userId, ...notOurFailure },
+                  },
+              ]
+            : []),
         ...(ipHash
             ? [
                   {
                       reason: "address_hourly" as const,
                       max: STARTS_PER_ADDRESS_PER_HOUR,
                       windowSeconds: HOUR,
-                      where: { kind, ipHash },
+                      where: { kind, ipHash, ...notOurFailure },
                   },
               ]
             : []),
@@ -140,8 +197,9 @@ async function judge(
 
 /**
  * May this number (and address) start now? If so, the START row is written
- * in the same locked transaction, so a burst can't pass together. Phone
- * before address, always, so two starts never wait on each other in a loop.
+ * in the same locked transaction, so a burst can't pass together. Phone,
+ * then person, then address, always, so two starts never wait on each other
+ * in a loop.
  */
 export function claimStart(
     keys: LimitKeys,
@@ -153,6 +211,7 @@ export function claimStart(
     return prisma.$transaction(async (tx) => {
         const locks = [
             `account-phone:${keys.phoneHash}`,
+            ...(keys.userId ? [`account-phone-user:${keys.userId}`] : []),
             ...(keys.ipHash ? [`account-phone-ip:${keys.ipHash}`] : []),
         ];
         for (const key of locks) {
@@ -165,6 +224,7 @@ export function claimStart(
                 kind: "START",
                 phoneHash: keys.phoneHash,
                 ipHash: keys.ipHash ?? null,
+                userId: keys.userId ?? null,
             },
             select: { id: true },
         });

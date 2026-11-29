@@ -45,8 +45,14 @@ export interface AiToolResult {
     isError?: boolean;
 }
 
+/** An image the person sent, as the provider reads it (bytes, never a link). */
+export interface AiImage {
+    bytes: Uint8Array;
+    mediaType: string;
+}
+
 export type AiMessage =
-    | { role: "user"; text: string }
+    | { role: "user"; text: string; images?: AiImage[] }
     | { role: "assistant"; text?: string; toolCalls?: AiToolCall[] }
     | { role: "tool"; results: AiToolResult[] };
 
@@ -93,6 +99,8 @@ export type AiFinishReason =
  * key. `unauthorized`: the key was refused. `rate-limited`, `overloaded`,
  * `server-error`, `network`: try again later. `invalid-request`: Saroh sent
  * something the provider refused (a bug, or a prompt over its limit).
+ * `provider-billing`: Saroh's account with the provider is out of credit or
+ * its billing failed: staff top it up; not a bug, and not the business's doing.
  */
 export type AiFailureReason =
     | "not-configured"
@@ -100,6 +108,7 @@ export type AiFailureReason =
     | "rate-limited"
     | "overloaded"
     | "invalid-request"
+    | "provider-billing"
     | "server-error"
     | "network"
     | "unknown";

@@ -1,11 +1,12 @@
 import { Badge } from "@saroh/ui/badge";
 import { Button } from "@saroh/ui/button";
 import { EmptyState } from "@saroh/ui/data-state";
+import { IntentLink } from "@saroh/ui/intent-link";
 import { FileText, Plug } from "lucide-react";
-import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
 import { ViewerDate } from "@/components/shared/dates/viewer-date";
+import { SitePagesContainer } from "@/components/sites/area/site-screens";
 import {
     liveAiApps,
     offersAssistantWayIn,
@@ -21,6 +22,7 @@ import {
 import { getSite } from "@/lib/sites/service";
 import { pageState } from "@/lib/sites/site-state";
 import { pageUpdatedIso } from "@/lib/sites/updated";
+import { websiteAreaOn } from "@/lib/sites/website-area-switch";
 import { ListCard, ListRow } from "@saroh/ui/list-card";
 import { Notice } from "@saroh/ui/notice";
 
@@ -48,6 +50,8 @@ export default async function SitePagesPage({
 }) {
     const { siteId } = await params;
     const session = await requireSession();
+    // The Website area: on React Query (DEC-259), read in the browser.
+    if (await websiteAreaOn()) return <SitePagesContainer siteId={siteId} />;
     const site = await getSite(siteId);
     if (!site) notFound();
     // A reader reads the pages in the editor, read-only (DEC-200).
@@ -62,7 +66,9 @@ export default async function SitePagesPage({
                 description="This site has a domain but nothing on it."
                 action={
                     <Button asChild>
-                        <Link href={editorHref}>Open the editor</Link>
+                        <IntentLink href={editorHref}>
+                            Open the editor
+                        </IntentLink>
                     </Button>
                 }
             />
@@ -73,17 +79,11 @@ export default async function SitePagesPage({
     const pages = [...site.pages].sort(
         (a, b) => Number(b.isHome) - Number(a.isHome),
     );
-    // A way into AI apps (release visibility U14): a line, never a notice,
-    // so it can't stack with "Waiting to be published". Read softly.
-    const wayIn =
-        apiAreaOn() &&
-        offersAssistantWayIn(
-            await listAiConnections().catch(() => null),
-            session.user.id,
-        );
+    const wayIn = await aiWayIn(session.user.id);
     const waiting = pendingChangeCount(
         site.pendingSectionChanges,
         site.pendingSiteChanges,
+        site.pendingChanges,
     );
 
     return (
@@ -102,13 +102,13 @@ export default async function SitePagesPage({
                                 ? "The public still sees the last published version."
                                 : "Nothing is public until the site is published."}
                         </span>
-                        <Link
+                        <IntentLink
                             data-ph-unmask=""
                             href={editorHref}
                             className="font-medium underline-offset-4 hover:underline"
                         >
                             Review and publish
-                        </Link>
+                        </IntentLink>
                     </div>
                 </Notice>
             ) : null}
@@ -128,7 +128,7 @@ export default async function SitePagesPage({
                             key={page.id}
                             className="border-b border-border last:border-b-0"
                         >
-                            <Link
+                            <IntentLink
                                 href={`${editorHref}?page=${page.id}`}
                                 aria-label={`${page.title}, ${state.label.toLowerCase()}. Open in the editor.`}
                                 className="block bg-card transition-colors duration-fast hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
@@ -170,36 +170,54 @@ export default async function SitePagesPage({
                                         </Badge>
                                     }
                                 />
-                            </Link>
+                            </IntentLink>
                         </li>
                     );
                 })}
             </ListCard>
-            {wayIn ? (
-                // Saroh's own words and its list of AI apps: read in a recording.
-                <p
-                    data-ph-unmask=""
-                    className="-mt-1.5 flex items-start gap-2 text-[13px] leading-normal text-foreground/80"
-                >
-                    <Plug
-                        aria-hidden
-                        className="mt-0.5 size-4 shrink-0 text-muted-foreground"
-                    />
-                    <span>
-                        <Link
-                            href="/settings/developers/ai"
-                            className="font-semibold text-foreground underline decoration-border-strong underline-offset-[3px] coarse:inline-block coarse:py-2.5"
-                        >
-                            Edit your site from your AI assistant
-                        </Link>
-                        <span className="text-muted-foreground">
-                            {" · Works with "}
-                            {formatList(liveAiApps().map((app) => app.name))}.
-                            Changes stay a draft until you publish.
-                        </span>
-                    </span>
-                </p>
-            ) : null}
+            {wayIn ? <AiWayIn /> : null}
         </div>
+    );
+}
+
+/**
+ * A way into AI apps (release visibility U14): a line, never a notice, so
+ * it can't stack with "Waiting to be published". Read softly.
+ */
+async function aiWayIn(userId: string): Promise<boolean> {
+    return (
+        apiAreaOn() &&
+        offersAssistantWayIn(
+            await listAiConnections().catch(() => null),
+            userId,
+        )
+    );
+}
+
+function AiWayIn() {
+    return (
+        // Saroh's own words and its list of AI apps: read in a recording.
+        <p
+            data-ph-unmask=""
+            className="-mt-1.5 flex items-start gap-2 text-[13px] leading-normal text-foreground/80"
+        >
+            <Plug
+                aria-hidden
+                className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+            />
+            <span>
+                <IntentLink
+                    href="/settings/developers/ai"
+                    className="font-semibold text-foreground underline decoration-border-strong underline-offset-[3px] coarse:inline-block coarse:py-2.5"
+                >
+                    Edit your site from your AI assistant
+                </IntentLink>
+                <span className="text-muted-foreground">
+                    {" · Works with "}
+                    {formatList(liveAiApps().map((app) => app.name))}. Changes
+                    stay a draft until you publish.
+                </span>
+            </span>
+        </p>
     );
 }

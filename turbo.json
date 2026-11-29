@@ -32,6 +32,7 @@
         // Merchant sites' media address (#1043): with it, photos get a
         // srcset through the Worker's image route. Compiled in.
         "NEXT_PUBLIC_SITE_MEDIA_URL",
+        "NEXT_PUBLIC_SITE_MEDIA_URL_GLOBAL",
         "NEXT_PUBLIC_VERCEL_ENV",
         "NEXT_PUBLIC_VERCEL_URL",
         // PostHog (DEC-125): the public project key, its host and the
@@ -105,6 +106,10 @@
         "R2_ACCESS_KEY_ID",
         "R2_SECRET_ACCESS_KEY",
         "R2_PUBLIC_BASE_URL",
+        "R2_GLOBAL_BUCKET",
+        "R2_GLOBAL_PUBLIC_BASE_URL",
+        "R2_GLOBAL_ACCESS_KEY_ID",
+        "R2_GLOBAL_SECRET_ACCESS_KEY",
         // Signs saroh.app's calls to the api's site sign-in routes (ADR-011).
         "SITE_RELAY_SECRET",
         // saroh.in's pricing revalidation hook (plans catalogue U24, KTD-10).
@@ -146,6 +151,7 @@
         "NEXT_PUBLIC_SOCIAL",
         "NEXT_PUBLIC_DEVELOPERS",
         "NEXT_PUBLIC_DOCS",
+        "NEXT_PUBLIC_WEBSITE_LIBRARY",
         "NEXT_PUBLIC_CLAIM_SOCIAL_POSTING",
         "NEXT_PUBLIC_CLAIM_SHARE_EVERY_PLAN",
         "NEXT_PUBLIC_CLAIM_ASK_AI_STOCK",
@@ -158,6 +164,9 @@
         "NEXT_PUBLIC_CLAIM_SITE_TEST_RELEASES",
         "NEXT_PUBLIC_CLAIM_SHARE_INSIGHTS",
         "NEXT_PUBLIC_API_AREA",
+        // The redesigned Website area (plan 2026-11-18-001): the api's
+        // switch, the only one; the app asks the api (DEC-240).
+        "WEBSITE_AREA",
         // Share as a post and Create post (DEC-217): the app's switch, read at
         // build, and the api's, which answers 404 while it is off.
         "NEXT_PUBLIC_SHARE_POSTS",

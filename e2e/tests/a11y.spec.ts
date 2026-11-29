@@ -134,10 +134,10 @@ const SCREENS: Screen[] = [
         ready: h1("Invoices"),
     },
     {
-        name: "Subscriptions",
+        name: "Memberships",
         org: PULSE,
         path: "/billing/subscriptions",
-        ready: h1("Subscriptions"),
+        ready: h1("Memberships"),
     },
     {
         name: "Settings: business",
@@ -406,6 +406,12 @@ async function focusWithoutIndicator(page: Page, from: "top" | "main") {
 }
 
 async function audit(page: Page, screen: string, testInfo: TestInfo) {
+    // A screen may still be moving on (a phone's Bookings opens on Day and
+    // swaps to List): let that navigation finish before reading the page.
+    await page.waitForLoadState("networkidle");
+    // Next streams a dynamic page's <title> after its shell; axe run before
+    // it lands reads an empty one. A screen with no title still fails here.
+    await expect(page).toHaveTitle(/\S/);
     // Every entrance has finished: a row caught mid-fade measures as low
     // contrast, and a ring caught mid-transition as no ring at all.
     await page.evaluate(() =>

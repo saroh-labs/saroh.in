@@ -1,14 +1,21 @@
 "use client";
 
+import {
+    useScreenGo,
+    useScreenLink,
+} from "@/components/shared/page/screen-pending";
 import { DEFAULT_BUSINESS_ZONE } from "@/lib/format/business-zone";
 import { formatTime } from "@/lib/format/datetime";
 import { EmptyState, FailedState } from "@saroh/ui/data-state";
+import { IntentLink } from "@saroh/ui/intent-link";
 import { cn } from "@saroh/ui/lib/utils";
 import { rememberPageSize } from "@saroh/ui/page-sizes";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
 
 import { DateRangeFilter } from "@/components/shared/lists/date-range-filter";
+import {
+    FigureLoading,
+    PageLoading,
+} from "@/components/shared/page/page-loading";
 import type { DateRange } from "@/lib/views/date-range";
 import { dateRangeOn } from "@/lib/views/date-range";
 
@@ -72,8 +79,10 @@ export function LogList({
     products,
     href,
     paging,
+    onRetry,
 }: {
-    log: StockLog | "failed";
+    /** Null while the first read is on its way: skeleton rows. */
+    log: StockLog | "failed" | null;
     filter: { kind: LogKindId; store: string; product: string } & DateRange;
     storefronts: { id: string; name: string }[];
     products: { id: string; name: string }[];
@@ -81,8 +90,12 @@ export function LogList({
     href: StockHref;
     /** The page on screen and its rows per page. */
     paging: StockListPage;
+    /** Read the log again, after a failed read. */
+    onRetry: () => void;
 }) {
-    const router = useRouter();
+    // Filters and pages in the screen's transition: the rows grey.
+    const go = useScreenGo();
+    const screenLink = useScreenLink();
     const narrowed =
         filter.kind !== "all" ||
         filter.store !== "all" ||
@@ -107,10 +120,7 @@ export function LogList({
                         label="Kind of change"
                         value={filter.kind}
                         onValueChange={(id) =>
-                            router.push(
-                                href({ kind: id === "all" ? undefined : id }),
-                                { scroll: false },
-                            )
+                            go(href({ kind: id === "all" ? undefined : id }))
                         }
                         options={LOG_KINDS.map((k) => ({
                             value: k.id,
@@ -135,11 +145,10 @@ export function LogList({
                                 })),
                             ]}
                             onValueChange={(v) =>
-                                router.push(
+                                go(
                                     href({
                                         store: v === "all" ? undefined : v,
                                     }),
-                                    { scroll: false },
                                 )
                             }
                         />
@@ -157,33 +166,41 @@ export function LogList({
                             })),
                         ]}
                         onValueChange={(v) =>
-                            router.push(href({ product: v || undefined }), {
-                                scroll: false,
-                            })
+                            go(href({ product: v || undefined }))
                         }
                     />
                     {/* The day of the change: on its own line on a phone. */}
                     <DateRangeFilter
                         value={filter}
-                        onChange={(patch) =>
-                            router.push(href(patch), { scroll: false })
-                        }
+                        onChange={(patch) => go(href(patch))}
                     />
                 </>
             }
-            onClear={
-                narrowed
-                    ? () => router.push(cleared, { scroll: false })
-                    : undefined
-            }
+            onClear={narrowed ? () => go(cleared) : undefined}
             count={
-                log !== "failed"
-                    ? logCountWords(log.total ?? log.entries.length)
-                    : null
+                log && log !== "failed" ? (
+                    logCountWords(log.total ?? log.entries.length)
+                ) : log ? null : (
+                    // Its room on a phone, where it is a line of its own.
+                    <FigureLoading />
+                )
             }
         />
     );
 
+    if (!log) {
+        return (
+            <div>
+                {filters}
+                <PageLoading
+                    bare
+                    width="full"
+                    shape="rows"
+                    label="Loading the stock log"
+                />
+            </div>
+        );
+    }
     if (log === "failed") {
         return (
             <div>
@@ -194,7 +211,7 @@ export function LogList({
                     description={nothingChanged(
                         "Every change is still recorded.",
                     )}
-                    onRetry={() => router.refresh()}
+                    onRetry={onRetry}
                 />
             </div>
         );
@@ -305,7 +322,7 @@ export function LogList({
                                                         )}
                                                     </span>
                                                     <span className="grid min-w-0 gap-px max-[759px]:contents">
-                                                        <Link
+                                                        <IntentLink
                                                             href={productHref(
                                                                 e.storeId,
                                                                 e.productId,
@@ -316,7 +333,7 @@ export function LogList({
                                                             {e.variantTitle
                                                                 ? `${e.productName} ${e.variantTitle}`
                                                                 : e.productName}
-                                                        </Link>
+                                                        </IntentLink>
                                                         <span
                                                             aria-hidden
                                                             className="hidden max-[759px]:order-4 max-[759px]:block max-[759px]:basis-full"
@@ -407,10 +424,13 @@ export function LogList({
                 page={paging.page}
                 total={log.total ?? log.entries.length}
                 size={paging.size}
-                to={(n) => ({ href: href({ page: n }) })}
+                to={(n) => {
+                    const to = href({ page: n });
+                    return { href: to, onNavigate: screenLink(to) };
+                }}
                 onSize={(size) => {
                     rememberPageSize(STOCK_LISTS.log, size);
-                    router.push(href({ size }), { scroll: false });
+                    go(href({ size }));
                 }}
             />
             <p

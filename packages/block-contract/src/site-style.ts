@@ -1,10 +1,18 @@
+import type { ComponentStyles } from "./component-styles";
+import {
+    componentStyleVariables,
+    pickComponentStyles,
+} from "./component-styles";
 import type { FontPairKey } from "./fonts";
 import { DEFAULT_FONT_PAIR, fontPairVariables, isFontPairKey } from "./fonts";
 import type { LookId } from "./looks";
 import { LOOKS, parseLook } from "./looks";
 import type { PaletteRole, SitePalette } from "./palette";
 import {
+    contrastRatio,
+    hexToHslTriple,
     hslTripleToHex,
+    mixHex,
     PALETTE_ROLES,
     PALETTE_VARIABLES,
     paletteVariables,
@@ -209,6 +217,21 @@ export interface SiteStyle {
      * chose nothing must not report a change.
      */
     look?: LookId;
+    /**
+     * Component styles (DEC-237, KD1): only the components the owner
+     * changed, by option id (`component-styles.ts`). ABSENT until they
+     * change one, for the reason `look` is; a key equal to the look's
+     * default is kept, and only "Reset to <look>" removes the object.
+     */
+    components?: ComponentStyles;
+    /**
+     * The merchant's one brand colour (U24b, "Colours from my brand
+     * colour"), `#RRGGBB`. When present, `palette` is the one
+     * `brandPalette` derives from it: the API re-derives it on every save
+     * and never keeps a palette a client sent with it. ABSENT for today's
+     * sites, for the reason `look` is.
+     */
+    brandColour?: string;
 }
 
 /** The look a site has before anyone chooses anything: today's appearance. */
@@ -372,6 +395,8 @@ export function siteStyleVariables(style: SiteStyle): Record<string, string> {
         ...(style.palette ? paletteVariables(style.palette) : {}),
         // Its type scale: nothing at all for a site without one.
         ...typeScaleVariables(style.type),
+        // Component choices, by word (DEC-237): none for a site with none.
+        ...componentStyleVariables(style.components),
     };
     // A look draws in safe colours (KD4); Classic keeps exactly these.
     return withLookColours(style, vars);
@@ -389,14 +414,38 @@ export function withLookColours(
     vars: Record<string, string>,
 ): Record<string, string> {
     const safe = style.look ? safeColoursOf(style, vars) : null;
-    if (!safe) return vars;
-    return {
+    if (!safe) return withBrandTint(vars);
+    return withBrandTint({
         ...vars,
         ...paletteVariables(safe.palette),
         ...(safe.accentTreatment === "outline"
             ? { "--site-accent-treatment": "outline" }
             : {}),
-    };
+    });
+}
+
+/**
+ * Brand tint (DEC-256): a soft wash of the brand colour, `--site-tint`, for a
+ * highlighted band or a button. A look's own accent tint when it has one;
+ * else the accent mixed into the page at 12%, eased back until the page's
+ * text still reads on it at 4.5:1. Unchanged variables when a colour isn't one.
+ */
+export function withBrandTint(
+    vars: Record<string, string>,
+): Record<string, string> {
+    const soft = vars["--site-accent-soft"];
+    if (soft) return { ...vars, "--site-tint": soft };
+    const hex = (v: string | undefined) => (v ? hslTripleToHex(v) : null);
+    const accent = hex(vars["--site-accent"]);
+    const bg = hex(vars["--site-bg"]);
+    const fg = hex(vars["--site-fg"]);
+    if (!accent || !bg || !fg) return vars;
+    let tint = bg;
+    for (const mix of [0.12, 0.09, 0.06, 0.03]) {
+        tint = mixHex(bg, accent, mix);
+        if (contrastRatio(fg, tint) >= 4.5) break;
+    }
+    return { ...vars, "--site-tint": hexToHslTriple(tint) };
 }
 
 /**
@@ -444,6 +493,7 @@ export function presetSiteStyle(input: {
     palette?: unknown;
     type?: unknown;
     look?: unknown;
+    components?: unknown;
 }): SiteStyle {
     const style = defaultSiteStyle();
     for (const row of STYLE_ROW_KEYS) {
@@ -481,5 +531,7 @@ export function presetSiteStyle(input: {
         }
     }
     if (look.ok && look.look) style.look = look.look;
+    const components = pickComponentStyles(input.components);
+    if (components) style.components = components;
     return style;
 }

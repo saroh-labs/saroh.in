@@ -33,6 +33,14 @@ import type { Plan } from "@/lib/subscriptions/service";
 import { MissingRatesNotice } from "./missing-rates-notice";
 
 const saveGstRates = vi.fn();
+// The tab's business and Class packs' invalidation (DEC-259).
+const packSave = vi.hoisted(() => ({
+    saved: vi.fn<() => Promise<void>>(() => Promise.resolve()),
+}));
+vi.mock("@/lib/class-packs/use-class-packs", () => ({
+    useClassPackSave: () => ({ orgId: "org_1", saved: packSave.saved }),
+}));
+
 vi.mock("@/lib/gst-rates/actions", () => ({
     saveGstRates: (...args: unknown[]) => saveGstRates(...args) as unknown,
 }));
@@ -45,6 +53,9 @@ const desk = vi.hoisted(() => ({
 vi.mock("@/lib/subscriptions/actions", () => ({ subscribe: desk.subscribe }));
 vi.mock("@/lib/class-packs/actions", () => ({ sellPack: desk.sellPack }));
 vi.mock("@/lib/courses/actions", () => ({ enrol: desk.enrol }));
+vi.mock("@/lib/courses/use-courses", () => ({
+    useCourseSave: () => ({ orgId: "org_a", saved: () => Promise.resolve() }),
+}));
 
 const refresh = vi.fn();
 vi.mock("next/navigation", () => ({
@@ -121,8 +132,12 @@ beforeEach(() => {
     saveGstRates.mockResolvedValue({ ok: true, data: { saved: 1 } });
 });
 
-afterEach(() => {
+afterEach(async () => {
     act(() => root.unmount());
+    // A closing dialog's focus scope hands focus back on a 0 ms timer. Let
+    // it run while this file's window still exists: fired after the file
+    // ends, it throws in another file's window and fails the whole run.
+    await new Promise((done) => setTimeout(done, 0));
     host.remove();
     document.body.innerHTML = "";
 });
@@ -451,6 +466,7 @@ describe("selling a pack", () => {
             "pk_ten",
             "c_asha",
             "UPI",
+            "org_1",
         );
         expect(toast.showSuccess).toHaveBeenCalled();
     });
@@ -532,9 +548,11 @@ describe("enrolling someone on a course", () => {
             { kind: "COURSE", id: "c_wheel", rate: "18" },
         ]);
         expect(desk.enrol).toHaveBeenCalledTimes(2);
-        expect(desk.enrol).toHaveBeenLastCalledWith("c_wheel", {
-            contactId: "c_asha",
-        });
+        expect(desk.enrol).toHaveBeenLastCalledWith(
+            "c_wheel",
+            { contactId: "c_asha" },
+            "org_a",
+        );
         expect(toast.showSuccess).toHaveBeenCalledWith(
             "Asha Rao enrolled.",
             "6 sessions booked.",

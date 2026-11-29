@@ -12,17 +12,111 @@ import { z } from "zod";
 /** The longest question the panel sends; a bound on one input, not a plan limit. */
 export const ASK_AI_QUESTION_MAX = 2000;
 
+/**
+ * Images in one message (owner, 22 Nov): up to ten, each at most 5 MB
+ * (Anthropic's per-image limit), JPG, PNG, WebP or GIF. A message is one
+ * question however many it carries. The media purpose they upload under
+ * keeps them with the conversation, out of Your photos, until one is applied.
+ */
+export const ASK_AI_IMAGES_MAX = 10;
+export const ASK_AI_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+export const ASK_AI_IMAGE_TYPES = [
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "image/gif",
+] as const;
+export const ASK_AI_IMAGE_PURPOSE = "ask-ai";
+/** An Ask AI image once a question has carried it: kept for its conversation's days. */
+export const ASK_AI_SENT_PURPOSE = "ask-ai-sent";
+
 /** The language a person wants answers in; MATCH answers in the question's own. */
 export const askAiLanguage = z.enum(["MATCH", "ENGLISH", "HINGLISH", "HINDI"]);
 export type AskAiLanguage = z.infer<typeof askAiLanguage>;
 
-/** A question. No `conversationId` starts a new conversation. */
-export const askAiTurnBody = z.strictObject({
-    conversationId: z.string().min(1).max(64).optional(),
-    question: z.string().trim().min(1).max(ASK_AI_QUESTION_MAX),
-    /** Saved as the person's language before the question is asked. */
-    language: askAiLanguage.optional(),
+/**
+ * The page a question is about (board AF 2, 5): what the panel was opened
+ * on, named as the page names it ("Calendar · 16–22 Nov", a customer's
+ * name), with the record's id where there is one. The browser says it, so
+ * the model reads it as a pointer, never as an instruction; the tools still
+ * check every read. Absent: the whole business (AF 7).
+ *
+ * In the website editors (owner, 21 Nov): `site_page` is a page open in the
+ * editor (id `<siteId>:<pageId>`), `site_section` one of its sections or
+ * its header or footer (`<siteId>:<pageId>:<sectionKey>`), `post` a blog
+ * post (`<siteId>:<postId>`). The site's id travels too: `get_page` needs it.
+ */
+export const askAiAbout = z.strictObject({
+    kind: z.enum([
+        "calendar",
+        "customer",
+        "order",
+        "product",
+        "booking",
+        "site_page",
+        "site_section",
+        "post",
+    ]),
+    id: z.string().min(1).max(200).optional(),
+    label: z.string().trim().min(1).max(80),
 });
+export type AskAiAbout = z.infer<typeof askAiAbout>;
+
+/**
+ * The common questions the panel offers (owner, 15 Nov): asked as written,
+ * they don't use one of the month's questions. Fixed words, so the API can
+ * tell one from a typed question by its text alone; the page they are
+ * asked about travels in `about`.
+ */
+export const ASK_AI_STARTERS = [
+    // The whole business (AF 1).
+    "How did this month go compared with last month?",
+    "Which regulars haven't been back?",
+    "When do I have free time this week?",
+    "What sold best this month?",
+    // A week of the Calendar (AF 2).
+    "Which classes still have seats this week?",
+    "What's my busiest day this week?",
+    "Who booked more than once this week?",
+    // A customer (AF 5).
+    "What do they usually order?",
+    "When did they last come?",
+    "Why did they stop coming?",
+    // A page in the website editor.
+    "What could make this page clearer?",
+    "Is anything missing for a first-time visitor?",
+    // A section in the website editor.
+    "How could this section's words be clearer?",
+    "Is this section's main button clear?",
+    // A blog post in its editor.
+    "Suggest a better title for this post",
+    "Suggest a few headings for this post",
+] as const;
+export type AskAiStarter = (typeof ASK_AI_STARTERS)[number];
+
+export const isAskAiStarter = (question: string): boolean =>
+    (ASK_AI_STARTERS as readonly string[]).includes(question.trim());
+
+/** A question. No `conversationId` starts a new conversation. */
+export const askAiTurnBody = z
+    .strictObject({
+        conversationId: z.string().min(1).max(64).optional(),
+        /** May be empty when images come with it: Ask AI says what it sees. */
+        question: z.string().trim().max(ASK_AI_QUESTION_MAX),
+        /** Media ids of the images sent with it (uploaded under the Ask AI purpose, or from Your photos). */
+        images: z
+            .array(z.string().min(1).max(64))
+            .max(ASK_AI_IMAGES_MAX)
+            .optional(),
+        /** Saved as the person's language before the question is asked. */
+        language: askAiLanguage.optional(),
+        /** The page it is asked about; kept on a new conversation (AF 9). */
+        about: askAiAbout.optional(),
+    })
+    .refine((b) => b.question.length > 0 || (b.images?.length ?? 0) > 0, {
+        message: "Ask something, or add an image.",
+        path: ["question"],
+    });
 export type AskAiTurnBody = z.infer<typeof askAiTurnBody>;
 
 /** How a turn ended (the API's `AiTurnOutcome`). */
@@ -59,6 +153,16 @@ export const askAiRefusal = z.looseObject({
 export type AskAiRefusal = z.infer<typeof askAiRefusal>;
 
 /**
+ * A next step offered under an answer (AF 3, 6, 8): its words go in the
+ * box, never sent on their own. Only steps Ask AI can draft.
+ */
+export const askAiNext = z.object({
+    label: z.string().max(60),
+    text: z.string().max(200),
+});
+export type AskAiNext = z.infer<typeof askAiNext>;
+
+/**
  * One server-sent event of a turn: `event: <type>` and `data: <json>`.
  * `turn` comes first; `done` comes last, once.
  */
@@ -87,6 +191,8 @@ export const askAiEvent = z.discriminatedUnion("type", [
         data: z.record(z.string(), z.unknown()),
     }),
     z.object({ type: z.literal("refused"), refusal: askAiRefusal }),
+    /** Next steps for the box, after the answer's cards. */
+    z.object({ type: z.literal("next"), items: z.array(askAiNext).max(3) }),
     z.object({
         type: z.literal("error"),
         reason: z.enum(["unavailable", "provider", "turn-limit", "no-answer"]),
@@ -160,11 +266,48 @@ export const askAiTableCard = z.object({
 });
 export type AskAiTableCard = z.infer<typeof askAiTableCard>;
 
+/**
+ * A service's free times (AF 3): one row a day, its first and last free
+ * start, and Book here for the first. From `find_free_slots`; the times
+ * are the business's own, written out in its zone.
+ */
+export const askAiSlotsCard = z.object({
+    title: z.string(),
+    serviceId: z.string(),
+    serviceName: z.string(),
+    days: z
+        .array(
+            z.object({
+                /** "Tue 17 Nov". */
+                label: z.string(),
+                /** "12:00 to 4:15 pm", or one start. */
+                range: z.string(),
+                /** The day's first free start: what Book here books. */
+                startsAt: z.string(),
+            }),
+        )
+        .max(ASK_AI_CARD_ITEMS),
+    /** Days not shown. */
+    more: z.number().optional(),
+    /** The read stopped at its first page: there are free starts after the last day. */
+    later: z.boolean().optional(),
+});
+export type AskAiSlotsCard = z.infer<typeof askAiSlotsCard>;
+
 /** A card under an answer, as the `card` event and a saved message carry it. */
 export const askAiInfoCard = z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("products"), data: askAiProductsCard }),
     z.object({ kind: z.literal("table"), data: askAiTableCard }),
+    z.object({ kind: z.literal("slots"), data: askAiSlotsCard }),
 ]);
+
+/** Book here (AF 4): a booking drafted from a free-times card, who to ask. */
+export const askAiBookBody = z.strictObject({
+    conversationId: z.string().min(1).max(64),
+    serviceId: z.string().min(1).max(64),
+    startsAt: z.iso.datetime({ offset: true }),
+});
+export type AskAiBookBody = z.infer<typeof askAiBookBody>;
 export type AskAiInfoCard = z.infer<typeof askAiInfoCard>;
 
 /** Stop's answer: false when the turn had already ended. */
@@ -181,6 +324,13 @@ export const askAiConversationSummary = z.object({
     id: z.string(),
     agent: z.string(),
     title: z.string().nullable(),
+    /** Where it started (AF 9); null: about the whole business. */
+    about: z
+        .object({ kind: z.string(), label: z.string() })
+        .nullable()
+        .optional(),
+    /** What was done from it ("booked 1", "3 marked ready"); null for nothing. */
+    done: z.string().nullable().optional(),
     lastMessageAt: z.string(),
     createdAt: z.string(),
 });
@@ -198,6 +348,16 @@ export const askAiMessage = z.object({
     role: z.enum(["USER", "ASSISTANT"]),
     outcome: askAiOutcome.nullable(),
     text: z.string(),
+    /** The images a question came with, still there (one removed is left out). */
+    images: z
+        .array(
+            z.object({
+                mediaId: z.string(),
+                url: z.string(),
+                filename: z.string(),
+            }),
+        )
+        .optional(),
     /** A draft's card, when the answer was one: `{ kind: "draft", data }`. */
     card: z.record(z.string(), z.unknown()).optional(),
     /** The answer's cards (`{ kind, data }`, each an {@link askAiInfoCard}). */
@@ -209,6 +369,8 @@ export const askAiMessage = z.object({
             }),
         )
         .optional(),
+    /** The next steps offered under the answer. */
+    next: z.array(askAiNext).optional(),
     createdAt: z.string(),
 });
 export type AskAiMessage = z.infer<typeof askAiMessage>;

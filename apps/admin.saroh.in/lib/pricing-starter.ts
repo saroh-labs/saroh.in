@@ -1,5 +1,10 @@
 import type { Catalog } from "@saroh/pricing-catalog";
-import { AUTOPAY_CHARGES_DEFAULT, limitWithin } from "@saroh/pricing-catalog";
+import {
+    AUTOPAY_CHARGES_DEFAULT,
+    knownRowCells,
+    limitWithin,
+    MODULE_MAP,
+} from "@saroh/pricing-catalog";
 import { SEED_CATALOG } from "@saroh/pricing-catalog/seed";
 
 import { PROFILE } from "@/lib/edition";
@@ -72,55 +77,72 @@ export function blankCatalog(): Catalog {
 }
 
 /**
- * Rows the product enforces by their id that a catalogue made before them
- * doesn't have (DEC-158: `variants`, the cap on one product's variants).
- * "Add module" gives a row an id of its own, which governs nothing, so a
- * row the product knows has to be added under its id: these are offered on
- * the Modules tab. Only caps inside one thing are offered: without the row
- * they cap nothing, and there is no other way to set one.
+ * Rows the product enforces by their id (`MODULE_MAP`) that a catalogue
+ * made before them doesn't have: `variants` (DEC-158), `google-accounts`
+ * (DEC-233), `ask-ai`, `social` and the rest. "Add module" gives a row an
+ * id of its own, which governs nothing, so a row the product knows has to
+ * be added under its id: these are offered on the Modules tab. `off` says
+ * the row goes in off on every plan, because the product reads it missing
+ * as off; else it goes in on where the product gives it today, with no
+ * limit (see {@link addKnownRow}). A row no cell reads the same as missing
+ * (`sites`, `locations`, `payments`, `subscriptions`) is never offered.
  */
 export function knownRowsMissing(
     catalog: Catalog,
-): { id: string; name: string }[] {
+): { id: string; name: string; what: string; off: boolean }[] {
     const has = new Set(catalog.modules.map((m) => m.id));
     return SEED_CATALOG.modules
-        .filter((m) => limitWithin(m.id) && !has.has(m.id))
-        .map((m) => ({ id: m.id, name: m.name }));
+        .filter(
+            (m) =>
+                Object.hasOwn(MODULE_MAP, m.id) &&
+                MODULE_MAP[m.id].missingReads !== "neither" &&
+                !has.has(m.id),
+        )
+        .map((m) => ({
+            id: m.id,
+            name: m.name,
+            what: m.what,
+            off: MODULE_MAP[m.id].missingReads === "locked",
+        }));
 }
 
 /**
- * Add one of {@link knownRowsMissing} to a draft, under its own id: on
- * every plan with no limit (so nothing changes for any business until a
- * number is set), and hidden from the pricing page until it has words. It
- * goes beside Products where the draft has that row, else in the first
- * group. Returns its id, or null when it can't be added.
+ * Add one of {@link knownRowsMissing} to a draft, under its own id, hidden
+ * from the pricing page until it has words. Its cells keep every answer the
+ * product gives without the row (`knownRowCells`), so publishing it takes
+ * nothing away and grants nothing:
+ * - a row the product reads missing as off (Social, Ask AI, Google accounts
+ *   a person at one, the API keys) goes OFF on every plan;
+ * - every other row goes on with no limit, on the plans its registry
+ *   module is on for today (a paid-only one on priced plans only).
+ * A cap inside one product (`variants`) goes beside Products where the
+ * draft has that row; any other in the seed's group where the draft has
+ * it; else in the first group. Returns its id, or null when it can't be
+ * added.
  */
 export function addKnownRow(catalog: Catalog, id: string): string | null {
     const known = knownRowsMissing(catalog).find((m) => m.id === id);
     const from = SEED_CATALOG.modules.find((m) => m.id === id);
-    const beside = catalog.modules.findIndex((m) => m.id === "products");
+    const cells = knownRowCells(catalog, id);
+    if (!known || !from || !cells) return null;
+    const beside =
+        limitWithin(id) === "product"
+            ? catalog.modules.findIndex((m) => m.id === "products")
+            : -1;
     const group =
-        beside >= 0 ? catalog.modules[beside].group : catalog.groups[0]?.id;
-    if (!known || !from || !group) return null;
+        beside >= 0
+            ? catalog.modules[beside].group
+            : catalog.groups.some((g) => g.id === from.group)
+              ? from.group
+              : catalog.groups[0]?.id;
+    if (!group) return null;
     const row = {
         id,
         name: from.name,
         group,
         pricing: "hidden" as const,
         what: from.what,
-        cells: Object.fromEntries(
-            catalog.plans.map((p) => [
-                p.id,
-                {
-                    inc: true as const,
-                    text: "No limit",
-                    card: "",
-                    limit: null,
-                    per: "" as const,
-                    soft: false,
-                },
-            ]),
-        ),
+        cells,
     };
     if (beside >= 0) catalog.modules.splice(beside + 1, 0, row);
     else catalog.modules.push(row);

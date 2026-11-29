@@ -7,6 +7,10 @@ import type { ApiResult } from "@/lib/api/failure";
 import { toFailure } from "@/lib/api/failure";
 import type { CrmResult } from "@/lib/api/http";
 import { apiFetch, orgBase } from "@/lib/api/http";
+import type {
+    MeetAccess,
+    ReassignCalendarNote,
+} from "@/lib/google-calendar/types";
 
 /**
  * Bookable Services data access for app.saroh.in (S4-003). Org-scoped Service
@@ -25,6 +29,9 @@ export type ServiceStatus = "ACTIVE" | "ARCHIVED";
  * chosen per booking (E1; the booking page asks from E7).
  */
 export type LocationType = "IN_PERSON" | "ONLINE" | "EITHER";
+
+/** Where an online service's link comes from (DEC-233). */
+export type MeetingLink = "MANUAL" | "GOOGLE_MEET";
 
 /**
  * What is paid at booking (E1), as a share of the price: the Service
@@ -74,6 +81,14 @@ export interface Service extends SharedService {
     locationType: LocationType;
     /** The link an online service's bookers join by; null in person. */
     meetingUrl: string | null;
+    /**
+     * GOOGLE_MEET: a Meet of its own per booking, made on the Google
+     * Calendar of whoever takes it (DEC-233); `meetingUrl` is then the
+     * fallback for someone who hasn't connected. Absent from an older API.
+     */
+    meetingLink?: MeetingLink;
+    /** Who may join its Meets without knocking; null: the business's. */
+    meetAccess?: MeetAccess | null;
     /** Visits one booking of it is, 1 to 12 (E1; honoured from E9/E10). */
     visits: number;
     depositMode: DepositMode;
@@ -112,6 +127,7 @@ import type { GstPriceMode } from "@/lib/gst/price-mode";
 import type { BookingMoney, CancelMoney } from "./booking-money";
 import type { BookingOutcome, BookingStatus } from "./booking-state";
 import type { DeskPayment, DeskPaymentInput } from "./desk-pay";
+import type { BookingPay } from "./money-answer";
 
 /** A cancelled booking, and what the cancel did with its money (E8). */
 export type CancelledBooking = Booking & { money?: CancelMoney };
@@ -133,6 +149,12 @@ export interface Booking extends SharedBooking {
      * API older than it.
      */
     freeCancelUntil?: string | null;
+    /**
+     * Its own Google Meet link (#1047, GC-07), once Google made it: joined
+     * by before the service's typed link (`joinLink`). Absent from an API
+     * older than it.
+     */
+    meetingUrl?: string | null;
     /**
      * The CRM contact this booking belongs to, when one is linked.
      *
@@ -214,6 +236,11 @@ export interface BookingDetail extends Omit<Booking, "contact"> {
     } | null;
     /** Paid online, due at the visit and any refund (E8); the API's sums. */
     money?: BookingMoney;
+    /**
+     * The one money answer (DEC-272): the payment word for everyone, the
+     * amounts beside `money` only for a viewer who reads money (DEC-274).
+     */
+    pay?: BookingPay;
     /** A visit of a treatment (E10); absent from an older API. */
     treatment?: TreatmentView | null;
 }
@@ -268,6 +295,8 @@ export interface CreateServiceInput {
     timezone: string;
     locationType?: LocationType;
     meetingUrl?: string | null;
+    meetingLink?: MeetingLink;
+    meetAccess?: MeetAccess | null;
     visits?: number;
     depositMode?: DepositMode;
     showOnBookingPage?: boolean;
@@ -293,6 +322,8 @@ export interface UpdateServiceInput {
     locationType?: LocationType;
     /** `null` clears it; the API also clears it on going back to in person. */
     meetingUrl?: string | null;
+    meetingLink?: MeetingLink;
+    meetAccess?: MeetAccess | null;
     visits?: number;
     depositMode?: DepositMode;
     showOnBookingPage?: boolean;
@@ -358,6 +389,42 @@ export async function readServices(): Promise<
     }
 }
 
+/**
+ * The org's services as the site editor's pickers draw them: a light row
+ * each, or why they couldn't be read (`readServices`). The pickers' read
+ * route and `listServicesForPicker` both answer this.
+ */
+export async function readServicesForPicker(): Promise<
+    | {
+          ok: true;
+          services: Pick<
+              Service,
+              | "id"
+              | "name"
+              | "status"
+              | "durationMinutes"
+              | "priceCents"
+              | "currency"
+          >[];
+      }
+    | { ok: false; forbidden: boolean }
+> {
+    const read = await readServices();
+    if (!read.ok) return read;
+    return {
+        ok: true,
+        services: read.services.map((s) => ({
+            id: s.id,
+            name: s.name,
+            status: s.status,
+            // The editor's "From Services" rows (U47) show both.
+            durationMinutes: s.durationMinutes,
+            priceCents: s.priceCents,
+            currency: s.currency,
+        })),
+    };
+}
+
 /** The org's services, newest first (excludes soft-deleted). Empty on failure. */
 export async function listServices(): Promise<Service[]> {
     const base = await orgBase();
@@ -409,7 +476,7 @@ export async function listRules(
     }
 }
 
-/** A single service's bookings (newest slot first). Empty on any failure. */
+/** A single service's newest 500 bookings (newest slot first). Empty on any failure. */
 export async function listServiceBookings(
     serviceId: string,
 ): Promise<Booking[]> {
@@ -649,6 +716,8 @@ export type BookByHandInput = {
      * Only with `paidWith: "PAID"`; needs payment permission.
      */
     paidBy?: "CASH" | "UPI" | "CARD";
+    /** Where = Google Meet (DEC-233): a Meet of its own on whoever takes it. */
+    meetingLink?: "GOOGLE_MEET";
 } & (
     | { contactId: string }
     | { bookerEmail: string; bookerName?: string; bookerPhone?: string }
@@ -737,8 +806,8 @@ export function rescheduleBooking(
 export function reassignBooking(
     bookingId: string,
     input: { staffId: string; startAt?: string },
-): Promise<CrmResult<Booking>> {
-    return send<Booking>(
+): Promise<CrmResult<Booking & { googleCalendar?: ReassignCalendarNote }>> {
+    return send<Booking & { googleCalendar?: ReassignCalendarNote }>(
         `/bookings/${encodeURIComponent(bookingId)}/reassign`,
         "POST",
         input,
@@ -754,6 +823,8 @@ export interface ReassignCandidate {
     state: "current" | "free" | "busy" | "off";
     busyFrom?: string;
     busyTo?: string;
+    /** Their bookings reach Google Calendar (DEC-233); absent while it's off. */
+    googleCalendar?: boolean;
 }
 
 /**

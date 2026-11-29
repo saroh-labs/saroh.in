@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { IntentLink } from "@saroh/ui/intent-link";
 import { notFound, redirect } from "next/navigation";
 
 import { InvoiceForm } from "@/components/invoices/new-invoice/invoice-form";
@@ -8,7 +8,7 @@ import { canPickProducts } from "@/lib/invoices/can-pick-products";
 import { contactPickerOptions } from "@/lib/invoices/contacts";
 import { newInvoiceBusiness } from "@/lib/invoices/new-invoice-business";
 import { mayUpdateBusiness } from "@/lib/invoices/paper-access";
-import { payLinkPossible, paymentsModuleOn } from "@/lib/invoices/payments-on";
+import { payLinkPossible } from "@/lib/invoices/payments-on";
 import { getInvoice } from "@/lib/invoices/service";
 import { detailsOnFileOf } from "@/lib/organizations/business-details";
 import { resolveActiveOrganization } from "@/lib/organizations/service";
@@ -55,19 +55,24 @@ export default async function EditInvoicePage({
             <InvoiceForm
                 header={{
                     breadcrumb: [
-                        ...((await paymentsModuleOn()) ? ["Payments"] : []),
-                        <Link
+                        <IntentLink
                             data-ph-unmask=""
                             key="list"
                             href="/billing/invoices"
                         >
                             Invoices
-                        </Link>,
+                        </IntentLink>,
                         "Draft",
                     ],
                     title: "Edit the draft",
                 }}
-                contacts={contacts}
+                // The draft's person, though older than the recent few.
+                contacts={
+                    invoice.contact &&
+                    !contacts.some((c) => c.id === invoice.contact?.id)
+                        ? [invoice.contact, ...contacts]
+                        : contacts
+                }
                 defaultCurrency={invoice.currency}
                 draft={invoice}
                 registered={

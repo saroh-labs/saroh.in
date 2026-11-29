@@ -1,35 +1,60 @@
 "use client";
 
+import { IntentLink } from "@saroh/ui/intent-link";
 import { cn } from "@saroh/ui/lib/utils";
+import { Skeleton } from "@saroh/ui/skeleton";
 import {
+    CalendarDays,
     ChevronDown,
     ChevronLeft,
     ChevronRight,
     Globe,
     MoreHorizontal,
 } from "lucide-react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { useState } from "react";
 
+import {
+    BookingsModeSwitch,
+    BookingsPhoneBar,
+} from "@/components/bookings/all-bookings/bookings-view-switch";
 import { formatDay } from "@/lib/format/datetime";
 import type { BookingsOpens, ShowFor } from "@/lib/services/bookings-opens";
 import { EVERYONE } from "@/lib/services/bookings-opens";
 import type { DayFacts } from "@/lib/services/calendar-header";
-import { dayRange, headerTitle } from "@/lib/services/calendar-header";
-import type { CalendarLayout } from "@/lib/services/calendar-href";
+import {
+    cancelledLine,
+    dayRange,
+    headerTitle,
+    periodWord as periodWordOf,
+    phoneTitle,
+} from "@/lib/services/calendar-header";
+import type { CalendarLayout, GoogleShow } from "@/lib/services/calendar-href";
 import { callName } from "@/lib/services/call-name";
 import type { LocalDate } from "@/lib/services/diary";
 import { addDays, weekStartOf } from "@/lib/services/diary";
+
+import {
+    useScreenGo,
+    useScreenLink,
+} from "@/components/shared/page/screen-pending";
 
 import { DateSheet } from "./date-sheet";
 import { OptionsSheet } from "./options-sheet";
 import type { PersonChoice } from "./people-sheet";
 import { PeopleSheet, PersonFace } from "./people-sheet";
 import { useBookingsOpens } from "./use-bookings-opens";
+import { usePhoneOrUnknown } from "./use-phone";
+import { WeekStrip } from "./week-strip";
 
 type Open = "date" | "people" | "opts" | null;
+
+/** The layout's own name, said beside the date: List is the register now. */
+const VIEW_NAME: Record<CalendarLayout, string> = {
+    day: "Day",
+    week: "Week",
+    agenda: "Agenda",
+};
 
 const STEP =
     "flex size-8 shrink-0 items-center justify-center rounded-[8px] border border-border bg-card text-foreground transition-colors duration-fast hover:border-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring coarse:size-11";
@@ -39,9 +64,11 @@ const PHONE_STEP =
 
 /**
  * Header C (U2, #1018; BKMBookingsDay on a phone, BKDCalendarDay on the
- * desk): one header for Day, Week and List. A date title that opens Go to a
- * day (the week, the month, Show as, Go to today); a person chip that opens
- * Whose bookings; "…" with the view's options; one summary line. On the
+ * desk) as BKVCalendarB drew it: one header for Day, Week and Agenda. A
+ * Today button, a date title that names the view and opens Go to a day (the
+ * week, the month, Show as, Go to today); a person chip that opens Whose
+ * bookings; the Calendar | List switch (List is the register of every
+ * booking); "…" with the view's options; one summary line. On the
  * desk the arrows beside the date go a day (or week) back or on and the
  * line ends "Times in IST"; on a phone the arrows are for a keyboard and a
  * screen reader, and the calendar is swiped.
@@ -67,21 +94,29 @@ export function CalendarHeader({
     newBooking,
     calOnly,
     onAddPerson,
+    google,
 }: {
     layout: CalendarLayout;
     date: LocalDate;
     today: LocalDate;
-    /** The one line: "5 booked · 3 free times · ₹2,400 booked". */
-    summary: string;
+    /**
+     * The one line: "5 booked · 3 free times · ₹2,400 booked"; a bar while
+     * the diary is on its way.
+     */
+    summary: ReactNode;
     /** The business's zone, short: "IST". */
     zone: string;
-    /** Everyone, then each person on the diary; empty with nobody to pick. */
-    choices: readonly PersonChoice[];
+    /**
+     * Everyone, then each person on the diary; empty with nobody to pick;
+     * null while the diary is on its way (a placeholder chip).
+     */
+    choices: readonly PersonChoice[] | null;
     /** Whose bookings are shown: a staff id or `EVERYONE`. */
     picked: string;
     facts: (d: LocalDate) => DayFacts;
     cancelled: {
-        count: number;
+        /** Null while the diary is on its way: not said, never "None". */
+        count: number | null;
         shown: boolean;
         onChange: (on: boolean) => void;
     };
@@ -100,23 +135,42 @@ export function CalendarHeader({
     calOnly: boolean;
     /** Add someone who takes bookings, for someone who may. */
     onAddPerson?: () => void;
+    /**
+     * The Google layer and who is connected (BKVGoogle), while Google
+     * Calendar is on for the business; null leaves both out of "…".
+     */
+    google?: {
+        show: GoogleShow;
+        onChange: (show: GoogleShow) => void;
+        people: readonly {
+            staffId: string;
+            state: "CONNECTED" | "LAPSED" | "PAUSED";
+        }[];
+    } | null;
 }) {
-    const router = useRouter();
+    // The screen's transition: the diary greys while the header stays.
+    const screenGo = useScreenGo();
+    const screenLink = useScreenLink();
+    // Null on the server and while hydrating: both frames are drawn, CSS
+    // shows the right one, so the first paint never jumps.
+    const known = usePhoneOrUnknown();
     const [open, setOpen] = useState<Open>(null);
     const { opens, change } = useBookingsOpens(kept);
     const toggle = (which: Exclude<Open, null>) => (o: boolean) =>
         setOpen(o ? which : null);
     const go = (href: string) => {
         setOpen(null);
-        router.push(href, { scroll: false });
+        screenGo(href);
     };
 
     const title = headerTitle(layout, date, today);
+    const short = phoneTitle(layout, date, today);
     const step = layout === "week" ? 7 : 1;
     const unit = layout === "week" ? "week" : "day";
     const inWeek = layout === "week";
     const weekStart = weekStartOf(date);
-    const periodWord = inWeek ? "this week" : "today";
+    // "today" only on today: another day is named ("on Tue 20 Oct").
+    const periodWord = periodWordOf(layout, date, today);
     const period = inWeek
         ? `${dayRange(weekStart, addDays(weekStart, 6), " to ")}${weekStart === weekStartOf(today) ? " · this week" : ""}`
         : `${formatDay(date, { weekday: "short", today })}${date === today ? " · today" : ""}`;
@@ -124,11 +178,12 @@ export function CalendarHeader({
         layout === "week"
             ? "This week"
             : layout === "agenda"
-              ? "This list"
+              ? "This agenda"
               : "This day";
 
-    const person = choices.find((c) => c.key === picked) ?? choices.at(0);
-    const others = choices.filter((c) => c.key !== EVERYONE);
+    const loadingPeople = choices === null;
+    const person = choices?.find((c) => c.key === picked) ?? choices?.at(0);
+    const others = (choices ?? []).filter((c) => c.key !== EVERYONE);
     // One person in the business: no chip, the title alone (U2).
     const showChip = others.length > 1;
     const everyone = picked === EVERYONE || person === undefined;
@@ -156,7 +211,7 @@ export function CalendarHeader({
         else if (showFor === "me" && me) go(hrefFor(layout, date, me.id));
     };
 
-    const titleButton = (
+    const titleButton = (phone: boolean) => (
         <button
             type="button"
             aria-label={`${title}. Change the day or the view`}
@@ -166,7 +221,26 @@ export function CalendarHeader({
                 "max-[759px]:h-12 max-[759px]:flex-1 max-[759px]:gap-1 max-[759px]:rounded-none max-[759px]:px-0 max-[759px]:text-left max-[759px]:text-[19px] max-[759px]:tracking-[-0.02em] max-[759px]:hover:bg-transparent max-[759px]:data-[state=open]:bg-transparent",
             )}
         >
-            <span className="min-w-0 truncate">{title}</span>
+            {phone ? (
+                <>
+                    <span className="min-w-0 whitespace-nowrap">
+                        {short.lead ? (
+                            <span className="max-[359px]:hidden">
+                                {short.lead}{" "}
+                            </span>
+                        ) : null}
+                        {short.main}
+                    </span>
+                    <span
+                        data-view-name=""
+                        className="ml-1 shrink-0 rounded-full border border-border px-2 py-0.5 font-sans text-[12.5px] font-medium tracking-normal text-muted-foreground"
+                    >
+                        {VIEW_NAME[layout]}
+                    </span>
+                </>
+            ) : (
+                <span className="min-w-0 truncate">{title}</span>
+            )}
             <ChevronDown
                 aria-hidden
                 className="size-5 shrink-0 max-[759px]:size-[18px]"
@@ -215,21 +289,193 @@ export function CalendarHeader({
         </button>
     );
 
-    return (
+    const options = (
+        <OptionsSheet
+            open={open === "opts"}
+            onOpenChange={toggle("opts")}
+            trigger={optsButton}
+            title={optsTitle}
+            summary={summary}
+            cancelled={{
+                shown: cancelled.shown,
+                onChange: cancelled.onChange,
+                line:
+                    cancelled.count === null
+                        ? `Cancelled ${periodWord}`
+                        : cancelledLine(cancelled.count, periodWord),
+            }}
+            hours={{ href: hoursHref, label: hoursLabel }}
+            listHref="/bookings/all"
+            start={opens.start}
+            onStart={(start) => void change({ start })}
+            showFor={opens.showFor}
+            onShowFor={pickShowFor}
+            google={
+                google
+                    ? {
+                          ...google,
+                          mine: me !== null,
+                          team: others.map((c) => ({
+                              key: c.key,
+                              name: c.name,
+                              state:
+                                  google.people.find((p) => p.staffId === c.key)
+                                      ?.state ?? "NONE",
+                          })),
+                          you: me?.id ?? null,
+                      }
+                    : null
+            }
+            me={me ? callName(me.name) : null}
+            whoNow={everyone ? "everyone" : whoName}
+            zone={zone}
+        />
+    );
+
+    const todayHref = hrefFor(layout, today);
+    const prevHref = hrefFor(layout, addDays(date, -step));
+    const nextHref = hrefFor(layout, addDays(date, step));
+
+    const phoneFrame = (onPhone: boolean, both: boolean) => {
+        // BKVCalendarBPhone: Calendar | List and "…" first (the List's
+        // row too), then the date naming its view, Today when away from
+        // today, whose bookings with the summary, and the week strip.
+        return (
+            // `contents`: the sticky Calendar | List row sticks across the
+            // whole screen, not only while this header is in view.
+            <div
+                data-calendar-header="phone"
+                className={cn("contents", both && "min-[760px]:hidden")}
+            >
+                <BookingsPhoneBar current="calendar" options={options} />
+                <div className="flex min-w-0 items-center gap-2 pt-1">
+                    <h1 className="m-0 flex min-w-0 flex-1">
+                        <DateSheet
+                            open={open === "date"}
+                            onOpenChange={toggle("date")}
+                            trigger={titleButton(onPhone)}
+                            title={title}
+                            layout={layout}
+                            date={date}
+                            today={today}
+                            facts={facts}
+                            start={opens.start}
+                            hrefFor={(l, d) => hrefFor(l, d, picked)}
+                            onGo={go}
+                        />
+                    </h1>
+                    {date === today ? null : (
+                        <IntentLink
+                            href={todayHref}
+                            onNavigate={screenLink(todayHref)}
+                            scroll={false}
+                            data-today-button=""
+                            data-ph-unmask=""
+                            className="inline-flex h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-full border border-border bg-card px-3.5 text-[14px] font-semibold text-foreground transition-colors duration-fast hover:border-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-[359px]:px-0"
+                        >
+                            <CalendarDays aria-hidden className="size-4" />
+                            {/* At 320 the date keeps its room: the icon alone. */}
+                            <span className="max-[359px]:sr-only">Today</span>
+                        </IntentLink>
+                    )}
+                </div>
+                {/* For a keyboard and a screen reader: swipe is the touch. */}
+                <IntentLink
+                    href={prevHref}
+                    onNavigate={screenLink(prevHref)}
+                    scroll={false}
+                    aria-label={`Previous ${unit}`}
+                    className={cn(STEP, PHONE_STEP)}
+                >
+                    <ChevronLeft aria-hidden className="size-4" />
+                </IntentLink>
+                <IntentLink
+                    href={nextHref}
+                    onNavigate={screenLink(nextHref)}
+                    scroll={false}
+                    aria-label={`Next ${unit}`}
+                    className={cn(STEP, PHONE_STEP)}
+                >
+                    <ChevronRight aria-hidden className="size-4" />
+                </IntentLink>
+                <div className="flex min-h-11 min-w-0 items-center gap-2 text-[13.5px] tabular-nums text-foreground/80">
+                    {loadingPeople ? (
+                        <Skeleton
+                            aria-hidden
+                            className="h-11 w-32 shrink-0 rounded-full"
+                        />
+                    ) : null}
+                    {showChip && chip ? (
+                        <PeopleSheet
+                            open={open === "people"}
+                            onOpenChange={toggle("people")}
+                            trigger={chip}
+                            period={period}
+                            periodWord={periodWord}
+                            choices={choices ?? []}
+                            picked={everyone ? EVERYONE : picked}
+                            showFor={opens.showFor}
+                            onPick={pickPerson}
+                            onAdd={onAddPerson}
+                        />
+                    ) : null}
+                    <span role="status" className="min-w-0 flex-1">
+                        {summary}
+                    </span>
+                </div>
+                <WeekStrip
+                    layout={layout}
+                    date={date}
+                    today={today}
+                    facts={facts}
+                    hrefFor={(l, d) => hrefFor(l, d)}
+                />
+                {calOnly ? (
+                    <p
+                        data-ph-unmask=""
+                        className="m-0 pt-2 text-[12.5px] text-muted-foreground"
+                    >
+                        Your role sees the calendar only, so you can't book or
+                        change bookings. An owner can change this in Settings ›
+                        Team.
+                    </p>
+                ) : null}
+                {newBooking}
+                <span aria-hidden className="block h-3" />
+            </div>
+        );
+    };
+
+    const deskFrame = (onPhone: boolean, both: boolean) => (
         <div
-            data-calendar-header=""
-            className="relative mb-3.5 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 max-[759px]:mb-3 max-[759px]:gap-x-2 max-[759px]:gap-y-0 max-[759px]:border-b max-[759px]:border-border max-[759px]:pb-0.5"
+            data-calendar-header="desk"
+            className={cn(
+                both && "max-[759px]:hidden",
+                "relative mb-3.5 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 max-[759px]:mb-3 max-[759px]:gap-x-2 max-[759px]:gap-y-0 max-[759px]:border-b max-[759px]:border-border max-[759px]:pb-0.5",
+            )}
         >
-            <Link
+            <IntentLink
+                href={hrefFor(layout, today)}
+                onNavigate={screenLink(hrefFor(layout, today))}
+                scroll={false}
+                data-today-button=""
+                data-ph-unmask=""
+                className="order-1 inline-flex h-[38px] shrink-0 items-center rounded-[8px] border border-border bg-card px-3 text-[13.5px] font-semibold text-foreground transition-colors duration-fast hover:border-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring coarse:h-11 max-[759px]:order-3 max-[759px]:h-11 max-[759px]:rounded-full"
+            >
+                Today
+            </IntentLink>
+            <IntentLink
                 href={hrefFor(layout, addDays(date, -step))}
+                onNavigate={screenLink(hrefFor(layout, addDays(date, -step)))}
                 scroll={false}
                 aria-label={`Previous ${unit}`}
                 className={cn(STEP, PHONE_STEP, "order-1")}
             >
                 <ChevronLeft aria-hidden className="size-4" />
-            </Link>
-            <Link
+            </IntentLink>
+            <IntentLink
                 href={hrefFor(layout, addDays(date, step))}
+                onNavigate={screenLink(hrefFor(layout, addDays(date, step)))}
                 scroll={false}
                 aria-label={`Next ${unit}`}
                 className={cn(
@@ -239,13 +485,13 @@ export function CalendarHeader({
                 )}
             >
                 <ChevronRight aria-hidden className="size-4" />
-            </Link>
+            </IntentLink>
 
             <h1 className="order-2 m-0 flex min-w-0 max-[759px]:flex-1">
                 <DateSheet
                     open={open === "date"}
                     onOpenChange={toggle("date")}
-                    trigger={titleButton}
+                    trigger={titleButton(onPhone)}
                     title={title}
                     layout={layout}
                     date={date}
@@ -256,7 +502,19 @@ export function CalendarHeader({
                     onGo={go}
                 />
             </h1>
+            <span
+                data-view-name=""
+                className="order-2 -ml-1 shrink-0 rounded-full bg-muted px-2 py-0.5 text-[12.5px] font-medium text-muted-foreground max-[759px]:hidden"
+            >
+                {VIEW_NAME[layout]}
+            </span>
 
+            {loadingPeople ? (
+                <Skeleton
+                    aria-hidden
+                    className="order-3 h-[38px] w-32 rounded-full max-[759px]:h-11"
+                />
+            ) : null}
             {showChip && chip ? (
                 <div className="order-3">
                     <PeopleSheet
@@ -265,7 +523,7 @@ export function CalendarHeader({
                         trigger={chip}
                         period={period}
                         periodWord={periodWord}
-                        choices={choices}
+                        choices={choices ?? []}
                         picked={everyone ? EVERYONE : picked}
                         showFor={opens.showFor}
                         onPick={pickPerson}
@@ -302,31 +560,20 @@ export function CalendarHeader({
             </div>
 
             <div className="order-5 ml-auto flex items-center gap-2 max-[759px]:order-6 max-[759px]:ml-0">
-                <OptionsSheet
-                    open={open === "opts"}
-                    onOpenChange={toggle("opts")}
-                    trigger={optsButton}
-                    title={optsTitle}
-                    summary={summary}
-                    cancelled={{
-                        shown: cancelled.shown,
-                        onChange: cancelled.onChange,
-                        line:
-                            cancelled.count > 0
-                                ? `${cancelled.count} cancelled ${periodWord}`
-                                : `None cancelled ${periodWord}`,
-                    }}
-                    allBookingsHref="/bookings/all"
-                    hours={{ href: hoursHref, label: hoursLabel }}
-                    start={opens.start}
-                    onStart={(start) => void change({ start })}
-                    showFor={opens.showFor}
-                    onShowFor={pickShowFor}
-                    me={me ? callName(me.name) : null}
-                    whoNow={everyone ? "everyone" : whoName}
-                />
+                <BookingsModeSwitch current="calendar" />
+                {options}
                 {newBooking}
             </div>
+
+            {layout === "week" ? null : (
+                <WeekStrip
+                    layout={layout}
+                    date={date}
+                    today={today}
+                    facts={facts}
+                    hrefFor={(l, d) => hrefFor(l, d)}
+                />
+            )}
 
             {calOnly ? (
                 <p
@@ -339,5 +586,15 @@ export function CalendarHeader({
                 </p>
             ) : null}
         </div>
+    );
+
+    // Each frame keeps its place, so the one in use is the same element
+    // before and after hydration: never remounted, a press never lost.
+    const both = known === null;
+    return (
+        <>
+            {known === false ? null : phoneFrame(true, both)}
+            {known === true ? null : deskFrame(false, both)}
+        </>
     );
 }

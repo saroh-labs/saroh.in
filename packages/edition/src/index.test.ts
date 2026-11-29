@@ -200,6 +200,7 @@ describe("the edition profiles (DEC-204 item 7)", () => {
             GLOBAL: { currency: "USD", tax: "none" },
         },
         phoneSignIn: { INDIA: true, GLOBAL: false },
+        ownMediaBucket: { INDIA: false, GLOBAL: true },
         struckPrice: { INDIA: "mrp", GLOBAL: "original-price" },
         toolPages: { INDIA: "own", GLOBAL: "hub" },
         helpAndDocs: { INDIA: "own-addresses", GLOBAL: "shared" },
@@ -223,6 +224,10 @@ describe("the edition profiles (DEC-204 item 7)", () => {
         },
         defaultZone: { INDIA: "Asia/Kolkata", GLOBAL: "UTC" },
         hinglishCaptions: { INDIA: true, GLOBAL: false },
+        supportEmail: {
+            INDIA: "contact@saroh.in",
+            GLOBAL: "support@saroh.tech",
+        },
     };
     for (const [fact, byEdition] of Object.entries(facts)) {
         it(`answers ${fact} as each edition did before the profile`, () => {

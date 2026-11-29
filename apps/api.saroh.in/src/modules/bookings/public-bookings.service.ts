@@ -13,12 +13,15 @@ import { Prisma, prisma } from "@saroh/database";
 import { prismaErrorCode } from "../../common/prisma-errors";
 import { ActivationEvents } from "../analytics/activation-events";
 import { notTakingOrders } from "../billing/paused-errors";
+import { bookingsPaused } from "../billing/plan-limit-errors";
 import { suggestFromBookingNoteInTx } from "../customer-workspace/attention-suggest";
 import { hashPayToken } from "../invoices/pay-token";
 import { loadPriceTerms } from "../invoices/price-terms";
 import { takingNewActivity } from "../orders/checkout-paused";
 import { assertNotDemo } from "../organizations/organization-lifecycle.gate";
 import { PaymentsService } from "../payments/payments.service";
+import type { WindowLimiter } from "../rate-limits/shared-window";
+import { SharedRateLimiter } from "../rate-limits/shared-window";
 import { qrSourceFor } from "../sites/qr-source";
 import { isValidSlotStart } from "./availability";
 import type { PublicCredit } from "./booking-credit";
@@ -72,7 +75,6 @@ import {
     publicServices,
     toPublicBooking,
 } from "./public-booking-page";
-import { FixedWindowRateLimiter } from "./rate-limiter";
 import type { BookInput, CreditChoice, ReserveWith } from "./reservation";
 import {
     alreadyBooked,
@@ -83,7 +85,11 @@ import {
     ownHoldOn,
     reserve,
 } from "./reservation";
-import { depositCents } from "./service-fields";
+import {
+    depositCents,
+    FREE_NOTHING_TO_PAY,
+    isFreeService,
+} from "./service-fields";
 import {
     bookedPriceMode,
     heldAmountCents,
@@ -150,7 +156,9 @@ export class PublicBookingsService {
         // Not a DI provider — a per-instance default; @Optional() stops Nest
         // trying to inject it so the default (and test overrides) apply.
         @Optional()
-        private readonly rateLimiter: FixedWindowRateLimiter = new FixedWindowRateLimiter(),
+        private readonly rateLimiter: WindowLimiter = new SharedRateLimiter(
+            "booking-requests",
+        ),
         @Optional() private readonly activation?: ActivationEvents,
         // Closes a let-go hold's open intent at its provider (DEC-208).
         @Optional() private readonly payments?: PaymentsService,
@@ -162,7 +170,11 @@ export class PublicBookingsService {
      * Counted per hashed IP AND token, so one payer cannot use up a limit
      * the other customers on the same network share.
      */
-    private readonly holdLimiter = new FixedWindowRateLimiter(40, 60_000);
+    private readonly holdLimiter = new SharedRateLimiter(
+        "booking-hold-reads",
+        40,
+        60_000,
+    );
 
     /**
      * And a ceiling per hashed IP, whatever the token: room for ten people
@@ -170,7 +182,11 @@ export class PublicBookingsService {
      * is checked first — the token is the caller's to make up, so only this
      * bounds a run of invented tokens, and the keys it leaves behind.
      */
-    private readonly holdIpCeiling = new FixedWindowRateLimiter(150, 60_000);
+    private readonly holdIpCeiling = new SharedRateLimiter(
+        "booking-hold-ceiling",
+        150,
+        60_000,
+    );
 
     /**
      * PUBLIC availability for a bookable service — no auth, org-agnostic. Loads
@@ -234,14 +250,66 @@ export class PublicBookingsService {
         return publicDays(serviceId, now, undefined, ask);
     }
 
+    /**
+     * {@link publicDays} as a site asks for it: only a service of the site's
+     * own business (07 B-L2). Any other is a 404, like a service gone.
+     */
+    async siteServiceDays(
+        siteId: string,
+        serviceId: string,
+        now: Date = new Date(),
+        ask: PublicDaysAsk = {},
+    ): Promise<PublicDays> {
+        await this.siteOwnsService(siteId, serviceId);
+        return this.publicDays(serviceId, now, ask);
+    }
+
+    /** {@link publicAvailability} as a site asks for it: its own business's service only. */
+    async siteAvailability(
+        siteId: string,
+        serviceId: string,
+        fromISO: string,
+        toISO: string,
+        staffId?: string,
+    ): Promise<AvailableSlot[]> {
+        await this.siteOwnsService(siteId, serviceId);
+        return this.publicAvailability(serviceId, fromISO, toISO, staffId);
+    }
+
+    /** {@link publicServiceStaff} as a site asks for it: its own business's service only. */
+    async siteServiceStaff(
+        siteId: string,
+        serviceId: string,
+    ): Promise<PublicStaff[]> {
+        await this.siteOwnsService(siteId, serviceId);
+        return this.publicServiceStaff(serviceId);
+    }
+
+    /** 404 unless the service is the site's own business's (07 B-L2). */
+    private async siteOwnsService(
+        siteId: string,
+        serviceId: string,
+    ): Promise<void> {
+        const own = await prisma.service.findFirst({
+            where: {
+                id: serviceId,
+                organization: {
+                    sites: { some: { id: siteId, deletedAt: null } },
+                },
+            },
+            select: { id: true },
+        });
+        if (!own) throw new NotFoundException("Service not found");
+    }
+
     /** What a site's booking page opens with — see {@link publicBookingPage}. */
     publicBookingPage(siteId: string): Promise<PublicBookingPage> {
         return publicBookingPage(siteId);
     }
 
     /** The website's services list (#255) — see {@link publicServices}. */
-    publicServices(ids: string[]): Promise<PublicService[]> {
-        return publicServices(ids);
+    publicServices(siteId: string, ids: string[]): Promise<PublicService[]> {
+        return publicServices(siteId, ids);
     }
 
     /**
@@ -297,7 +365,7 @@ export class PublicBookingsService {
         ipHash: string | undefined,
         now: Date = new Date(),
     ): Promise<PublicHold> {
-        this.takeHoldHit(token, ipHash, now);
+        await this.takeHoldHit(token, ipHash, now);
         const booking = await this.holdBooking(token);
         return {
             state: holdState(booking, now),
@@ -316,7 +384,7 @@ export class PublicBookingsService {
         ipHash: string | undefined,
         now: Date = new Date(),
     ): Promise<PublicHold> {
-        this.takeHoldHit(token, ipHash, now);
+        await this.takeHoldHit(token, ipHash, now);
         const found = await this.holdBooking(token);
         const released = await prisma.$transaction((tx) =>
             releaseHoldInTx(tx, found.id, now),
@@ -335,18 +403,21 @@ export class PublicBookingsService {
     }
 
     /** One read or release of a hold against its limits; 429 past them. */
-    private takeHoldHit(
+    private async takeHoldHit(
         token: string,
         ipHash: string | undefined,
         now: Date,
-    ): void {
+    ): Promise<void> {
         if (!ipHash) return;
         const at = now.getTime();
         // The ceiling first and on its own: a refusal there never adds a
         // per-token key.
         const allowed =
-            this.holdIpCeiling.take(ipHash, at) &&
-            this.holdLimiter.take(`${ipHash}:${hashPayToken(token)}`, at);
+            (await this.holdIpCeiling.take(ipHash, at)) &&
+            (await this.holdLimiter.take(
+                `${ipHash}:${hashPayToken(token)}`,
+                at,
+            ));
         if (!allowed) {
             throw new HttpException(
                 "Too many requests. Try again shortly.",
@@ -449,6 +520,16 @@ export class PublicBookingsService {
         // price or deposit, and only for someone signed in: it is their own
         // pack or membership.
         const askedPay = asked.pay;
+        // A free service (DEC-261) is booked with nothing to pay: no way to
+        // pay is asked or recorded. "At the desk" from an older page is
+        // taken as no way at all; paying, a deposit or a credit is refused.
+        const free = isFreeService(service);
+        if (free && askedPay !== undefined && askedPay !== "DESK") {
+            throw new BadRequestException({
+                message: FREE_NOTHING_TO_PAY,
+                field: "pay",
+            });
+        }
         const credit =
             askedPay === "CREDIT" ? creditOf(asked, service, signedIn) : null;
         const bookingRules = await loadBookingRules(
@@ -461,10 +542,11 @@ export class PublicBookingsService {
             (await depositPaidAtDesk(service.organizationId, bookingRules));
         const input: BookInput = {
             ...asked,
-            pay:
-                askedPay === "CREDIT"
-                    ? askedPay
-                    : payAtBooking(service, askedPay, deskForDeposit),
+            pay: free
+                ? undefined
+                : askedPay === "CREDIT"
+                  ? askedPay
+                  : payAtBooking(service, askedPay, deskForDeposit),
         };
         // …and as the business allows it (DEC-088): online, at the desk, or
         // both. Refused before anything is held.
@@ -541,7 +623,9 @@ export class PublicBookingsService {
         // 3. Rate-limit per (service, hashed IP). Cheap abuse guard. Before
         //    the replay too, so replays cannot be used to probe for keys.
         if (ipHash) {
-            const allowed = this.rateLimiter.take(`${serviceId}:${ipHash}`);
+            const allowed = await this.rateLimiter.take(
+                `${serviceId}:${ipHash}`,
+            );
             if (!allowed) {
                 throw new HttpException(
                     "Too many booking attempts. Please slow down and try again shortly",
@@ -671,6 +755,7 @@ export class PublicBookingsService {
                           service,
                           booking,
                           storeId: treatmentStore.id,
+                          refuse: bookingsPaused,
                       })
                     : null;
                 if (!price || !booking.contactId) return;

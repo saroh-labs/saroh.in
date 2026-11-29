@@ -5,7 +5,7 @@ packages:
     - "e2e"
 
 catalog:
-    "@tanstack/react-query": ^5.59.15
+    "@tanstack/react-query": ^5.108.4
     "@trpc/client": ^11.0.0.-rc.477
     "@trpc/react-query": ^11.0.0.-rc.477
     "@trpc/server": ^11.0.0.-rc.477
@@ -18,7 +18,7 @@ catalog:
     postcss: ^8
     typescript: ^5
     "react-icons": ^5.2.1
-    eslint-config-next: 16.4.5
+    eslint-config-next: 16.4.6
     # v5, not v3. `app.saroh.in` and `packages/ui` both moved off this catalog
     # entry to ^5.4.0 and left it stale, so `saroh.in` — the only consumer still
     # on `catalog:` — was resolving 3.10.0. That version declares no `zod`
@@ -49,7 +49,7 @@ catalogs:
         next: 15.5.24
 
     next16:
-        next: 16.4.5
+        next: 16.4.6
 
     prisma:
         prisma: 7.9.1

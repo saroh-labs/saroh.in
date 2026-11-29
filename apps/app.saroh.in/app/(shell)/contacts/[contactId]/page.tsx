@@ -1,18 +1,17 @@
 import { readBusinessCurrency } from "@/lib/organizations/business-currency";
 import { Button } from "@saroh/ui/button";
-import Link from "next/link";
+import { IntentLink } from "@saroh/ui/intent-link";
 import { notFound, redirect } from "next/navigation";
 import type { ReactNode } from "react";
 
+import { AskAiPageIs } from "@/components/ask-ai/ask-ai-page";
 import { CoursesPanel } from "@/components/contacts/courses-panel";
-import { EnquiriesPanel } from "@/components/contacts/enquiries-panel";
-import { LeadsPanel } from "@/components/contacts/leads-panel";
 import { SubscribeAction } from "@/components/contacts/subscribe-action";
-import { CustomerDetailScreen } from "@/components/customers/detail/detail-screen";
+import { CustomerDetailContainer } from "@/components/customers/detail/customer-detail-container";
 import type { PackSale } from "@/components/customers/detail/packs-tab";
-import { PageContainer } from "@/components/shared/page/page-container";
 import { AccessDenied } from "@/components/shared/states/access-denied";
 import { whoCanChange } from "@/components/shared/states/who-can-change";
+import { customerPage } from "@/lib/ask-ai/page-hints";
 import { canSellPacks, canWritePacks } from "@/lib/class-packs/access";
 import { loadContactHoldings } from "@/lib/contacts/holdings";
 import { contactPanels, moduleOn, sellPacksOnly } from "@/lib/contacts/panels";
@@ -23,36 +22,19 @@ import {
     personTabActions,
     personTabGates,
 } from "@/lib/contacts/person";
-import { deleteQuestion, heldCounts } from "@/lib/contacts/removal";
-import type { ContactDetail } from "@/lib/contacts/service";
-import { getContact } from "@/lib/contacts/service";
+import { heldCounts } from "@/lib/contacts/removal";
 import { contactSourceLabel } from "@/lib/contacts/source";
 import { isRemovedContact, shownEmail } from "@/lib/crm/format";
 import {
     maySeeSensitive,
     rolesThatSeeSensitive,
 } from "@/lib/customer-workspace/attention";
-import { listDataRequests } from "@/lib/customer-workspace/data-requests";
-import { openRequestFor } from "@/lib/customer-workspace/data-requests-view";
-import { getCustomerDetail } from "@/lib/customer-workspace/detail";
 import {
     isMergedRedirect,
     mergedRedirectPath,
 } from "@/lib/customer-workspace/merge";
-import type {
-    DuplicateSuggestion,
-    IdentitySuggestion,
-    Suggestion,
-} from "@/lib/customer-workspace/service";
-import { getSuggestions, getThread } from "@/lib/customer-workspace/service";
-import type {
-    ReviewsRead,
-    Tab,
-    TabKey,
-    ThreadRead,
-} from "@/lib/customer-workspace/view";
-import { tabFromQuery, tabsFor } from "@/lib/customer-workspace/view";
-import { loadAddLead } from "@/lib/leads/add-lead-data";
+import type { ReviewsRead, Tab, TabKey } from "@/lib/customer-workspace/view";
+import { readCustomerDetailOnce } from "@/lib/customers/access-server";
 import { modulesOrUnknown } from "@/lib/modules/guard";
 import { sellsProducts } from "@/lib/orders/sells-products";
 import { knownRoleName } from "@/lib/organizations/role-name";
@@ -60,6 +42,8 @@ import { listRoles } from "@/lib/organizations/roles";
 import { resolveActiveOrganization } from "@/lib/organizations/service";
 import { contactReviews } from "@/lib/product-reviews/service";
 import { requireSession } from "@/lib/session";
+
+import Loading from "./loading";
 
 // "Contact", never their name: a tab's title shows in a screen share, in
 // history and in bookmarks (`lib/page-title.ts`).
@@ -81,6 +65,17 @@ export const metadata = { title: "Contact" };
  * Another record that looks like the same person is offered to merge,
  * never merged on its own (DEC-097); a site account's own record keeps
  * DEC-049's placeholder email out of view.
+ *
+ * On React Query (DEC-259), loaded in the browser: the gates and the tabs
+ * drawn here (Leads, Enquiries, Courses, what Subscribe and a pack sale
+ * offer) are the page's, from their record (missing is this page's 404,
+ * merged a redirect); the record with their messages, what they'd be
+ * offered to link or merge and their open removal request
+ * (`/api/customers/[customerId]`) is `CustomerDetailContainer`'s query,
+ * read from the browser behind the route's loader and again after a write;
+ * so are their leads and enquiries (`/api/contacts/[contactId]`). Their
+ * course seats are the Courses tab's own query
+ * (`/api/courses/contact/[contactId]`).
  */
 export default async function PersonPage({
     params,
@@ -118,7 +113,10 @@ export default async function PersonPage({
         );
     }
 
-    const detail = await getCustomerDetail(contactId);
+    if (!organization) notFound();
+    // No such contact here. A read that failed otherwise is the page
+    // failing (`error.tsx`), as before.
+    const detail = await readCustomerDetailOnce(contactId);
     if (!detail) notFound();
     // A record merged into another (C9): its old address leads to the one
     // kept, on the same tab.
@@ -134,42 +132,24 @@ export default async function PersonPage({
     // New order and New booking for them (#247): the module on and the
     // role allowed, each as its own flow's button asks.
     const opens = personNewActions(organization, modules);
-    // Courses and what Subscribe offers come from the contact's holdings;
-    // the rest is in the detail read.
+    // What Subscribe offers comes from the contact's holdings; Courses is
+    // its panel's own query (`CoursesPanel`); the rest is in the detail read.
     const panels = contactPanels(organization, modules);
+    const coursesShown = panels.panels.includes("courses");
     const holdingsPlan = {
         ...panels,
-        panels: panels.panels.filter((p) => p === "courses"),
+        panels: [],
         canAct: {
             ...panels.canAct,
             subscriptions: acts.subscribe && detail.subscriptions !== undefined,
             packs: false,
+            courses: false,
             invoices: false,
         },
     };
     const packsShown = detail.packs !== undefined;
 
-    const [
-        suggestions,
-        thread,
-        reviews,
-        packSale,
-        crm,
-        holdings,
-        products,
-        openRequests,
-    ] = await Promise.all([
-        // Only whoever may link or merge reads what they'd be offered.
-        canWrite || canMerge
-            ? getSuggestions(contactId, { includeContacts: true }).catch(
-                  (): Suggestion[] => [],
-              )
-            : Promise.resolve<Suggestion[]>([]),
-        // Their message thread (A13). A failed read shows the tab with
-        // the failure said, never an empty thread.
-        may("message:read")
-            ? getThread(contactId).catch((): ThreadRead => "failed")
-            : Promise.resolve<ThreadRead>(null),
+    const [reviews, packSale, holdings, products] = await Promise.all([
         // Their product reviews (C6), where the business sells.
         detail.linkedCustomers !== undefined && may("product-review:read")
             ? contactReviews(contactId).catch((): ReviewsRead => "failed")
@@ -187,18 +167,9 @@ export default async function PersonPage({
                           : null,
               )
             : Promise.resolve(null),
-        // Their leads and enquiries, only where CRM is on and the viewer
-        // reads leads; null when the read failed.
-        gates.leads
-            ? getContact(contactId).catch((): ContactDetail | null => null)
-            : Promise.resolve(null),
         loadContactHoldings(contactId, holdingsPlan),
         // New order is for a business that sells products (B13).
         opens.newOrder ? sellsProducts() : Promise.resolve(false),
-        // Their open "Ask to remove my data" (DEC-172), for whoever can
-        // act on it. Unread, there is no banner; the Requests tab
-        // still has it.
-        canRemove ? listDataRequests("open") : Promise.resolve(null),
     ]);
 
     const name = detail.contact.name;
@@ -207,61 +178,24 @@ export default async function PersonPage({
         : (name.split(" ")[0] ?? name);
     // Removed for a privacy request (C11): their leads stay, but nothing can
     // put details back or add to them.
-    const removed = isRemovedContact(crm ?? detail.contact);
+    const removed = isRemovedContact(detail.contact);
     // Never the placeholder a site account's own record holds (UX-013).
-    const email = shownEmail(crm ?? detail.contact);
+    const email = shownEmail(detail.contact);
     const person = { id: contactId, name, email: email ?? "" };
-    const stages =
-        gates.leads && canWrite && !removed
-            ? (await loadAddLead()).stages
-            : null;
     // What a lead is worth is in the business's currency (owner, 11 Oct).
     const currency = gates.leads ? await readBusinessCurrency() : "";
 
     const extra: (Tab & { panel: ReactNode })[] = [];
-    if (gates.leads) {
-        extra.push({
-            key: "lead",
-            label: "Leads",
-            count: crm ? crm.leads.length : null,
-            panel: (
-                <LeadsPanel
-                    person={person}
-                    leads={crm ? crm.leads : null}
-                    stages={stages}
-                    currency={currency}
-                />
-            ),
-        });
-    }
-    if (gates.enquiries) {
-        const enquiries = crm ? (crm.enquiries ?? []) : null;
-        extra.push({
-            key: "enq",
-            label: "Enquiries",
-            count: enquiries ? enquiries.length : null,
-            panel: (
-                <EnquiriesPanel
-                    enquiries={enquiries}
-                    knownEmail={email}
-                    first={first}
-                />
-            ),
-        });
-    }
-    if (holdingsPlan.panels.includes("courses")) {
-        const enrollments = holdings.courses ?? null;
+    if (coursesShown) {
         extra.push({
             key: "crs",
             label: "Courses",
-            count: enrollments ? enrollments.length : null,
+            // Their seats are the panel's query; the panel says how many.
+            count: null,
             panel: (
                 <CoursesPanel
                     contact={person}
-                    enrollments={enrollments}
-                    courses={holdings.choices.courses}
                     invoicesOnEnrol={panels.paymentsOn}
-                    gst={holdings.choices.gst}
                     mentionInvoices={panels.mentionInvoices}
                 />
             ),
@@ -277,19 +211,15 @@ export default async function PersonPage({
     if (acts.newInvoice && detail.invoices !== undefined && !removed) {
         actions.inv = (
             <Button size="sm" variant="outline" asChild>
-                <Link
+                <IntentLink
                     href={`/billing/invoices/new?contactId=${encodeURIComponent(contactId)}`}
                 >
                     New invoice
-                </Link>
+                </IntentLink>
             </Button>
         );
     }
 
-    const tabs = [
-        ...tabsFor(detail, thread, reviews),
-        ...extra.map(({ key, label, count }) => ({ key, label, count })),
-    ];
     const canSensitive = maySeeSensitive(organization);
     // C12's sensitive tick names who can read the note (DEC-073).
     const sensitiveRoles =
@@ -302,25 +232,32 @@ export default async function PersonPage({
     const sells = detail.linkedCustomers !== undefined;
     const now = new Date();
     // The delete confirm names what deleting them ends, from what this page
-    // read; a kind it couldn't read keeps the sentence general.
-    const deleteWords = deleteQuestion(
-        crm ? crm.leads.length : null,
-        heldCounts(
-            {
-                subscriptions: detail.subscriptions?.rows,
-                packs: detail.packs?.rows,
-                courses: holdings.courses,
-            },
-            now,
-        ),
+    // read (their leads are the container's); a kind it couldn't read keeps
+    // the sentence general.
+    const deleteHeld = heldCounts(
+        {
+            subscriptions: detail.subscriptions?.rows,
+            packs: detail.packs?.rows,
+        },
+        now,
     );
 
     return (
-        <PageContainer width="full" className="space-y-0 p-0 sm:p-0">
-            <CustomerDetailScreen
-                d={detail}
-                initialTab={tabFromQuery(query.tab, tabs)}
-                bizName={organization?.name ?? null}
+        <>
+            {/* What Ask AI offers on this person, from this read (AF 5). */}
+            <AskAiPageIs
+                page={customerPage(detail.contact, {
+                    zone: detail.timezone,
+                    total: detail.stats.orders,
+                    orders: detail.orders?.rows,
+                    visits: detail.bookings?.past.map((b) => b.startAt),
+                })}
+            />
+            <CustomerDetailContainer
+                skeleton={<Loading />}
+                ask={{ customerId: contactId }}
+                tab={query.tab}
+                bizName={organization.name}
                 sells={sells}
                 // Contacts, the person page's own list; Sell › Customers
                 // only where Contacts is off and they buy (#858).
@@ -336,23 +273,20 @@ export default async function PersonPage({
                 canSensitive={canSensitive}
                 sensitiveRoles={sensitiveRoles}
                 userId={session.user.id}
-                suggestions={suggestions.filter(
-                    (s): s is IdentitySuggestion => s.kind === "customer",
-                )}
-                duplicates={suggestions.filter(
-                    (s): s is DuplicateSuggestion => s.kind === "contact",
-                )}
-                thread={thread}
                 reviews={reviews}
                 canReplyReviews={may("product-review:write")}
                 packSale={packSale}
                 canExtendPacks={packsShown && canWritePacks(organization)}
                 nowIso={now.toISOString()}
                 extra={extra}
+                crm={
+                    gates.leads
+                        ? { person, currency, knownEmail: email, first }
+                        : null
+                }
                 actions={actions}
-                deleteWords={deleteWords}
+                deleteHeld={deleteHeld}
                 canRecordPayment={acts.recordPayment}
-                dataRequest={openRequestFor(openRequests, contactId)}
                 starts={personStarts(contactId, opens, {
                     removed,
                     sellsProducts: products,
@@ -366,7 +300,7 @@ export default async function PersonPage({
                     )
                 }
             />
-        </PageContainer>
+        </>
     );
 }
 

@@ -99,6 +99,47 @@ describe("the catalogue schema", () => {
         expect(c.modules[0].pricing).toBe("show");
     });
 
+    it("takes a fraction of a GB on storage only (owner, 20 Nov 2026)", () => {
+        const withStorage = fixtureInput();
+        withStorage.modules.push({
+            id: "storage",
+            name: "Photos and videos",
+            group: "g1",
+            cells: {
+                a: { inc: true, text: "Half", limit: 2.5 },
+            },
+        });
+        expect(errorsOf(withStorage)).toEqual([]);
+        const things = fixtureInput();
+        const cell = things.modules[1].cells.a;
+        if (cell.inc) cell.limit = 2.5;
+        expect(errorsOf(things)).toContain(
+            "modules.1.cells.a.limit: Things's limit must be a whole number",
+        );
+    });
+
+    it("reads a storage cell without soft as soft; only soft: false is hard (N4)", () => {
+        const input = fixtureInput();
+        input.modules.push({
+            id: "storage",
+            name: "Photos and videos",
+            group: "g1",
+            cells: {
+                a: { inc: true, text: "3 GB", limit: 3 },
+                b: { inc: true, text: "7 GB", limit: 7, soft: false },
+            },
+        });
+        const storage = parseCatalog(input).modules.find(
+            (m) => m.id === "storage",
+        );
+        expect(storage?.cells.a).toMatchObject({ soft: true });
+        expect(storage?.cells.b).toMatchObject({ soft: false });
+        // Another row without soft stays hard.
+        expect(parseCatalog(input).modules[1].cells.a).toMatchObject({
+            soft: false,
+        });
+    });
+
     it("reads a missing cell as excluded and locked", () => {
         const c = edit(fixture(), (x) => {
             delete x.modules[0].cells.c;
@@ -263,6 +304,26 @@ describe("the catalogue schema", () => {
         );
         input.plans[1].trial = { on: true, days: 30, firstPaise: 7 };
         expect(errorsOf(input)).toEqual([]);
+    });
+
+    it("keeps a yearly offer above nothing and below the regular year (DEC-239)", () => {
+        const input = fixtureInput();
+        // Plan B: 111 a month, the fixture's year pays for 9 months.
+        const regular = input.plans[1].pricePaise * input.yearly.paid;
+        input.plans[1].yearlyOfferPaise = regular;
+        expect(errorsOf(input).join()).toMatch(
+            /yearly offer must cost less than its regular yearly price/,
+        );
+        input.plans[1].yearlyOfferPaise = 0;
+        expect(errorsOf(input).length).toBeGreaterThan(0);
+        // Free has no regular year to go under.
+        input.plans[1].yearlyOfferPaise = regular - 1;
+        input.plans[0].yearlyOfferPaise = 1;
+        expect(errorsOf(input).join()).toMatch(/Plan A's yearly offer/);
+        delete input.plans[0].yearlyOfferPaise;
+        expect(errorsOf(input)).toEqual([]);
+        // A snapshot from before it reads unchanged, with no offer.
+        expect(fixture().plans[1].yearlyOfferPaise).toBeUndefined();
     });
 
     it("reads a plan's first-month charge only while its offer is on", () => {

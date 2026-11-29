@@ -1,6 +1,6 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { writeAsOrg } from "@/lib/api/assert-active-org";
 
 import type { UpdateContactInput } from "./service";
 import {
@@ -32,14 +32,10 @@ export async function removalPreviewAction(contactId: string) {
 
 /**
  * Remove their details for a privacy request (C11). `customer:remove` is
- * enforced by the API. The lists that showed them are read again.
+ * enforced by the API. As the tab's business (`writeAsOrg`, DEC-259):
+ * nothing revalidated; Customers reads itself again and marks Contacts
+ * stale (`customersSaved`).
  */
-export async function removeDetailsAction(contactId: string) {
-    const result = await removeDetails(contactId);
-    if (result.ok) {
-        revalidatePath(`/contacts/${contactId}`);
-        revalidatePath("/commerce/customers");
-        revalidatePath("/contacts");
-    }
-    return result;
+export async function removeDetailsAction(contactId: string, orgId: string) {
+    return writeAsOrg(orgId, () => removeDetails(contactId));
 }

@@ -1,6 +1,6 @@
 import { badgeVariants } from "@saroh/ui/badge";
+import { IntentLink } from "@saroh/ui/intent-link";
 import { PageHeader } from "@saroh/ui/page-header";
-import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import type { ReactNode } from "react";
 
@@ -12,7 +12,7 @@ import { personHref } from "@/lib/contacts/person-href";
 import { contactForCustomer } from "@/lib/customer-workspace/detail";
 import { customerHref } from "@/lib/customers/links";
 import type { Customer, CustomerListItem } from "@/lib/customers/service";
-import { getCustomer, listCustomers } from "@/lib/customers/service";
+import { findCustomerByEmail, getCustomer } from "@/lib/customers/service";
 import { formatMoneyMajor } from "@/lib/format/money";
 import type { OrderStanding } from "@/lib/orders/business-service";
 import { listAllOrderRows } from "@/lib/orders/business-service";
@@ -90,15 +90,14 @@ export default async function CustomerPage({
                     holdsData
                     className="mb-0"
                     breadcrumb={[
-                        "Sell",
-                        <Link
+                        <IntentLink
                             data-ph-unmask=""
                             key="customers"
                             href="/commerce/customers"
                             className="hover:text-foreground"
                         >
                             Customers
-                        </Link>,
+                        </IntentLink>,
                         name,
                     ]}
                     title={name}
@@ -168,7 +167,7 @@ export default async function CustomerPage({
                                                 key={o.id}
                                                 className="border-b border-foreground/10 last:border-b-0"
                                             >
-                                                <Link
+                                                <IntentLink
                                                     href={`/commerce/orders/${o.id}?storefront=${o.store.id}`}
                                                     className="flex items-center gap-3 px-4 py-3 transition-colors duration-fast hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                                                 >
@@ -199,7 +198,7 @@ export default async function CustomerPage({
                                                             o.currency,
                                                         )}
                                                     </span>
-                                                </Link>
+                                                </IntentLink>
                                             </li>
                                         );
                                     })}
@@ -214,7 +213,7 @@ export default async function CustomerPage({
                                             key={p.store.id}
                                             className="border-b border-foreground/10 last:border-b-0"
                                         >
-                                            <Link
+                                            <IntentLink
                                                 href={customerHref(
                                                     p.store.id,
                                                     p.customer.id,
@@ -229,7 +228,7 @@ export default async function CustomerPage({
                                                         ? "1 order"
                                                         : `${p.customer.orderCount} orders`}
                                                 </span>
-                                            </Link>
+                                            </IntentLink>
                                         </li>
                                     ))}
                                 </ul>
@@ -329,15 +328,13 @@ async function otherPlaces(
     customer: Customer,
 ): Promise<{ store: Store; customer: CustomerListItem }[]> {
     const others = stores.filter((s) => s.id !== here.id);
-    const lists = await Promise.all(
-        others.map((s) => listCustomers(s.id).catch(() => [])),
-    );
     const email = customer.email.trim().toLowerCase();
+    const matches = await Promise.all(
+        others.map((s) => findCustomerByEmail(s.id, email).catch(() => null)),
+    );
     const out: { store: Store; customer: CustomerListItem }[] = [];
     for (let i = 0; i < others.length; i++) {
-        const match = lists[i].find(
-            (c) => c.email.trim().toLowerCase() === email,
-        );
+        const match = matches[i];
         if (match) out.push({ store: others[i], customer: match });
     }
     return out;

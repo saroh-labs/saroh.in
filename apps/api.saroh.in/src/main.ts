@@ -19,12 +19,16 @@ import "./env";
 
 import { ValidationPipe } from "@nestjs/common";
 import { NestFactory, Reflector } from "@nestjs/core";
-import { getTrustedOrigins } from "@saroh/auth";
+import { getTrustedOrigins, sessionCookieDomain } from "@saroh/auth";
 import helmet from "helmet";
 
 import { AppModule } from "./app.module";
+import { pinForwardedFor } from "./common/client-ip";
 import { corsDelegate } from "./common/cors";
+import { onQuietSendFailed } from "./common/email";
+import { emailSendFailed } from "./common/email-send-health";
 import { AllExceptionsFilter } from "./common/filters/all-exceptions.filter";
+import { gateEpochMiddleware } from "./common/gate-epoch";
 import { globalAccessGate } from "./common/global-access";
 import { OriginGuard } from "./common/guards/origin.guard";
 import { TestHostWriteGuard } from "./common/guards/test-host.guard";
@@ -38,11 +42,18 @@ import {
     flushTelemetry,
     installTelemetry,
 } from "./common/observability/posthog";
+import { BodyDepthPipe } from "./common/pipes/body-depth.pipe";
+import { NulPipe } from "./common/pipes/nul.pipe";
 import { robotsNoindex } from "./common/robots-header";
 import { trustProxy } from "./common/trust-proxy";
 import { validationPipeOptions } from "./common/validation";
 import { env } from "./env";
 import { ApiKeyGuard } from "./modules/api-keys/api-key.guard";
+import { modulesCacheMiddleware } from "./modules/capabilities/modules-cache.middleware";
+import {
+    META_WEBHOOK_PATH,
+    metaWebhookBody,
+} from "./modules/messaging/meta-webhook-body";
 
 /**
  * Last line of defence against a library's own timers killing the process.
@@ -100,6 +111,7 @@ const DEV_HOSTNAMES = [
 ];
 
 async function bootstrap() {
+    onQuietSendFailed((security) => emailSendFailed(security));
     installProcessGuards();
 
     // Better Auth reads the raw request body, so Nest's body parser must be
@@ -109,10 +121,27 @@ async function bootstrap() {
     // The client's address from behind the proxies in front (#508), before
     // anything reads `req.ip`.
     trustProxy(app, env.TRUST_PROXY);
+    // ...and only the address Cloudflare vouches for, never one a caller
+    // wrote into X-Forwarded-For through its own Worker (03-M2).
+    app.use(pinForwardedFor(env.TRUST_PROXY));
+
+    // Meta batches webhook entries up to 3 MB; every other route keeps the
+    // API parser's default limit (03-L7).
+    app.use(META_WEBHOOK_PATH, metaWebhookBody());
 
     // Runs first so every request (incl. the mounted Better Auth handler) gets
     // a correlation id and its logs/error envelope can be traced.
     app.use(correlationIdMiddleware);
+
+    // A write forgets the module lists it may have changed (60 s cache).
+    app.use(modulesCacheMiddleware);
+    // ...and a browser's own write tells app.saroh.in's gate memo the same.
+    app.use(
+        gateEpochMiddleware(
+            sessionCookieDomain(env.BETTER_AUTH_URL),
+            env.BETTER_AUTH_URL?.startsWith("https:") ?? false,
+        ),
+    );
 
     // Global's addresses only for the saroh.tech sites' key holders until it
     // opens (GLOBAL_API_ACCESS_KEY, owner 16 Nov 2026).
@@ -153,6 +182,10 @@ async function bootstrap() {
     );
 
     app.useGlobalPipes(
+        // A body nested too deeply is a 400 before anything walks it.
+        new BodyDepthPipe(),
+        // A NUL character anywhere is a 400, never a failed query (I-1).
+        new NulPipe(),
         // Shared with DTO specs, so what a test accepts is what the API accepts
         // (#286). Read common/validation.ts on implicit boolean conversion.
         new ValidationPipe(validationPipeOptions),

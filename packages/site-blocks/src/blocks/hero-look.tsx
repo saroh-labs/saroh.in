@@ -2,6 +2,8 @@ import type { LookId, RenderedHero } from "@saroh/block-contract";
 import Link from "next/link";
 import type { ReactNode } from "react";
 
+import { EditableText } from "../editable-text";
+import { withElement } from "../element-theme";
 import { siteImage } from "../lib/site-image";
 import { cn } from "../lib/utils";
 import type { LiveToday } from "../live/next-free";
@@ -19,6 +21,7 @@ import {
 } from "./look-front";
 import { OwnerPhotoNote } from "./no-photo";
 import type { PublicToday } from "./on-today";
+import { PhoneText } from "./phone-text";
 
 /**
  * The hero under a look (DEC-172, plan U6, #1094), as each look's fixed
@@ -90,9 +93,15 @@ export default function LookHero({
     apiUrl,
     today,
     now,
+    row = null,
+    byline = null,
 }: {
     content: RenderedHero;
     look: LookId;
+    /** The Answer row, under the buttons (`answer-row.tsx`). */
+    row?: ReactNode;
+    /** The Byline, under the line (`byline.tsx`). */
+    byline?: ReactNode;
     level?: HeroLevel;
     priority?: boolean;
     isOwnerPreview?: boolean;
@@ -124,14 +133,35 @@ export default function LookHero({
                     level={level}
                     className={cn(HEADING[look], "[overflow-wrap:anywhere]")}
                 >
-                    {content.heading}
+                    <EditableText field="heading">
+                        {content.heading}
+                    </EditableText>
                 </HeroHeading>
             </>
         ),
-        line: content.subheading ? (
-            <p className={LINE[look]}>{content.subheading}</p>
-        ) : null,
-        button:
+        line:
+            content.subheading || byline ? (
+                <div
+                    className={cn(
+                        "flex flex-col gap-5",
+                        look === "quiet" && "min-[700px]:items-center",
+                    )}
+                >
+                    {content.subheading ? (
+                        <p className={LINE[look]}>
+                            <PhoneText
+                                text={content.subheading}
+                                field="subheading"
+                                phone={content.phoneLine}
+                            />
+                        </p>
+                    ) : null}
+                    {byline}
+                </div>
+            ) : null,
+        button: withRow(
+            look,
+            row,
             content.cta || second ? (
                 <div className={SECOND_ROW[look]}>
                     {content.cta ? (
@@ -149,6 +179,7 @@ export default function LookHero({
                     ) : null}
                 </div>
             ) : null,
+        ),
         door: frontDoor ? (
             <FrontDoorSlot
                 door={frontDoor}
@@ -180,11 +211,18 @@ export default function LookHero({
                     width={src.width}
                     height={src.height}
                     data-hero-photo=""
-                    {...siteImage(priority ? "first-hero" : "below", {
-                        src: src.src,
-                        width: src.width,
-                        sizes,
-                    })}
+                    {...withElement(
+                        "image",
+                        src,
+                        siteImage(priority ? "first-hero" : "below", {
+                            src: src.src,
+                            width: src.width,
+                            placeholder: src.placeholder,
+                            widths: src.widths,
+                            sizes,
+                            focus: src.focus,
+                        }),
+                    )}
                     className={cn(
                         "rounded-site-photo bg-site-surface block w-full object-cover",
                         aspect,
@@ -220,6 +258,22 @@ export default function LookHero({
                 <LiveHero {...parts} />
             )}
         </section>
+    );
+}
+
+/** The buttons with the Answer row under them, or either alone. */
+function withRow(look: LookId, row: ReactNode, buttons: ReactNode): ReactNode {
+    if (!row) return buttons;
+    return (
+        <div
+            className={cn(
+                "flex flex-col gap-3",
+                look === "quiet" && "min-[700px]:items-center",
+            )}
+        >
+            {buttons}
+            {row}
+        </div>
     );
 }
 
@@ -339,12 +393,15 @@ function FolioHero({
                     {proof}
                 </div>
             ) : null}
+            {/* Tighter on a phone than the board's 18px and 20px: a
+                three-line "Next open … Mon 30 Nov at 9:00 am" pushed the
+                photo past 844px (D-04: photo in the first screen). */}
             {card ? (
-                <div className="max-[699px]:order-3 max-[699px]:pt-[18px] min-[700px]:[grid-area:c]">
+                <div className="max-[699px]:order-3 max-[699px]:pt-3 min-[700px]:[grid-area:c]">
                     {card}
                 </div>
             ) : null}
-            <div className="empty:hidden max-[699px]:order-4 max-[699px]:pt-5 min-[700px]:self-end min-[700px]:[grid-area:p]">
+            <div className="empty:hidden max-[699px]:order-4 max-[699px]:pt-3 min-[700px]:self-end min-[700px]:[grid-area:p]">
                 {photo(
                     "aspect-[3/2] min-[700px]:aspect-[4/5]",
                     "(min-width: 700px) 420px, 100vw",
@@ -403,7 +460,7 @@ function QuietHero({
                 )}
             >
                 {photo(
-                    "aspect-[3/2] min-[700px]:aspect-video max-[699px]:rounded-none",
+                    "aspect-[3/2] min-[700px]:aspect-video max-[699px]:rounded-[var(--site-image-radius,0px)]",
                     "(min-width: 1280px) 1184px, 100vw",
                 )}
             </div>

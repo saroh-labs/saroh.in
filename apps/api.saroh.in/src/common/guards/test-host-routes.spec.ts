@@ -44,6 +44,9 @@ const EXEMPT = [
     "POST public/webhooks/:provider/:organizationId",
     "POST public/webhooks/msg91",
     "POST public/webhooks/meta",
+    // Saroh Social: Meta's deauthorize and data deletion, per login.
+    "POST public/webhooks/meta/deauthorize/:kind",
+    "POST public/webhooks/meta/data-deletion/:kind",
 ];
 
 /** Refused from a test host with 409 TEST_RELEASE. */
@@ -265,6 +268,21 @@ export class ReadsController {
                 allowed: true,
             },
         ]);
+    });
+
+    it("reads a long path Prettier wrapped, trailing comma and all", () => {
+        const wrapped = `
+@Controller(
+    "organizations/:organizationId/things/:thingId/uses",
+)
+export class UsesController {
+    @Post()
+    add() {}
+}
+`;
+        expect(
+            writeRoutesIn(wrapped, "uses.controller.ts").map((r) => r.key),
+        ).toEqual(["POST organizations/:organizationId/things/:thingId/uses"]);
     });
 
     it("refuses a computed controller path rather than miss its routes", () => {

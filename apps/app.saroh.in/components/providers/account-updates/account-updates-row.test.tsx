@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * Settings › Providers' "Updates in Messages" (12 Oct 2026), read first:
+ * Settings › Integrations' "Updates in Messages" (12 Oct 2026), read first:
  * the row says what is saved and what that leaves the customers with, and
  * is drawn only while the choice can have an effect. Edit opens a side
  * sheet with the two choices and one Save. Saved, it closes with a toast
@@ -132,7 +132,8 @@ describe("the sheet", () => {
         expect(setAccountUpdates).toHaveBeenCalledTimes(1);
         expect(setAccountUpdates).toHaveBeenCalledWith(false);
         expect(s.sheet()).toBe(null);
-        expect(refresh).toHaveBeenCalled();
+        // On React Query (DEC-259) the tab reads again; never a server render.
+        expect(refresh).not.toHaveBeenCalled();
         expect(showError).not.toHaveBeenCalled();
         expect(showUndo).toHaveBeenCalledTimes(1);
         const [message, undo] = showUndo.mock.calls[0] as [

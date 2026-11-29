@@ -16,6 +16,9 @@ import { LevelsPanel } from "./levels-panel";
 vi.mock("next/navigation", () => ({
     useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
 }));
+vi.mock("@/lib/stock/use-stock", () => ({
+    useStockSave: () => ({ orgId: "org_1", saved: vi.fn() }),
+}));
 vi.mock("@/lib/stock/screen-actions", () => ({
     resolveStockCheck: vi.fn(),
     undoStock: vi.fn(),
@@ -35,7 +38,7 @@ function hrefAt(tab: "levels" | "checks", page: number, size: number) {
         stockHref(
             {
                 tab,
-                show: "all",
+                show: "",
                 q: "",
                 kind: "all",
                 store: "all",
@@ -90,7 +93,7 @@ function drawLevels(of: StockLevels, page = 1, size = 10) {
             levels={of}
             allStorefronts={of.storefronts}
             needsYou={0}
-            show="all"
+            show=""
             q=""
             href={hrefAt("levels", page, size)}
             counting={false}
@@ -158,6 +161,7 @@ function drawChecks(total: number, shown: number, page = 1) {
             checks={checks}
             href={hrefAt("checks", page, 25)}
             paging={{ page, size: 25 }}
+            onRetry={() => undefined}
         />,
     );
 }

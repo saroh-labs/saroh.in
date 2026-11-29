@@ -57,6 +57,16 @@ const CLASS_LEVEL: Record<string, string> = {
     "sites/site-icon.controller.ts": "WEBSITE",
     // A site's QR codes (Settings › Share).
     "sites/qr-codes.controller.ts": "WEBSITE",
+    // Old page links that forward (KTD-3).
+    "sites/site-redirects.controller.ts": "WEBSITE",
+    // A site's Overview (website area U4).
+    "sites/site-overview.controller.ts": "WEBSITE",
+    // The editor's page results, service uses and Undo one change (U47a).
+    "sites/page-results.controller.ts": "WEBSITE",
+    "sites/service-uses.controller.ts": "WEBSITE",
+    "sites/change-revert.controller.ts": "WEBSITE",
+    // Restore a version as the draft (owner, 20 Nov 2026).
+    "sites/version-restore.controller.ts": "WEBSITE",
     "share-posts/share-posts.controller.ts": "WEBSITE",
     // The booking page's card with the sheet's headline (#1375).
     "share-posts/share-cards.controller.ts": "WEBSITE",
@@ -135,6 +145,8 @@ const CLASS_LEVEL_WITHIN: Record<string, string[]> = {
  * finishing the rollout and would in fact break the thing the runbook protects.
  */
 const NEVER: Record<string, string> = {
+    "sites/website-area.controller.ts":
+        "the deployment's one Website area switch (DEC-240), read by every signed-in app before any business is open",
     "messaging/messaging.controller.ts":
         "Saroh-sent codes are paid from the wallet with their own per-module switch, not a plan module",
     "product-reviews/public-product-reviews.controller.ts":
@@ -162,6 +174,11 @@ const NEVER: Record<string, string> = {
         "a customer's data removal request: the law's, whichever modules are on",
     "contacts/contact-search.controller.ts":
         "the customer picker in New booking and New order (B13) works whichever of CRM, Appointments and Commerce is on",
+    // #1047: a person's own Google connection. The service asks the
+    // GOOGLE_CALENDAR flag, the plan's integrations row and
+    // calendar:connect-own; disconnecting must work whatever is on.
+    "calendar-sync/calendar-connect.controller.ts":
+        "a person's own Google Calendar connection, not a capability module",
     "notifications/notifications.controller.ts": "cross-cutting",
     // F14: a person's own alert choices; the rows follow their role and
     // the modules on, read by the service.
@@ -319,6 +336,10 @@ const NEVER: Record<string, string> = {
     // when its module is off.
     "share-posts/public-share.controller.ts":
         "a published site's share picture — each kind's own read checks its module",
+    // W2: a post's Offer card on a published site. The site's own page, not
+    // a share picture, so it shows on every site; an ended offer is a 404.
+    "share-posts/public-site-offer.controller.ts":
+        "a published site's Offer card in a post — an ended or another business's offer is a 404",
     // U23: "Tell me when it's back" and its stop page on a published site.
     "stock/stock-watch.controller.ts":
         "a published site's back-in-stock sign-up and stop page — Commerce checked by the service",
@@ -467,6 +488,13 @@ const NEVER: Record<string, string> = {
         "Ask AI's Report this answer — the asker's own history, no module holds it",
     "ai/ops/ai-admin.controller.ts":
         "staff control plane (Ask AI's settings, halt, requests and reports), not a tenant surface",
+    // Saroh Social (plan saroh-social 2026-11-18-001): not a registry module.
+    "social/channels/channels.controller.ts":
+        "Saroh Social's access, Channels and Meta's return — MODULE_SOCIAL, the plan's social row and social:* gate them in SocialAccess; disconnecting stays open",
+    "social/posts/posts.controller.ts":
+        "Saroh Social's posts — MODULE_SOCIAL, the plan's social row and social:* gate them in SocialAccess; cancelling and deleting stay open",
+    "social/meta/meta-callbacks.controller.ts":
+        "Meta's deauthorize and data deletion callbacks and the deletion status: signed by Meta, never a business's surface",
 };
 
 /** Controllers with a test of their own below, not a row above. */

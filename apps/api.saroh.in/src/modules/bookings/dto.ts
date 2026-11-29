@@ -17,6 +17,10 @@ import {
     ValidateNested,
 } from "class-validator";
 
+import { INT_COLUMN_MAX } from "../../common/validation";
+import type { MeetAccess } from "../calendar-sync/google/google-calendar.port";
+import { MEET_ACCESS } from "../calendar-sync/google/google-calendar.port";
+
 import type { GstPriceMode } from "../invoices/gst-price";
 import { GST_PRICE_MODES } from "../invoices/gst-price";
 import type { DatePreset } from "../orders/date-presets";
@@ -36,6 +40,13 @@ export type ServiceStatus = (typeof SERVICE_STATUSES)[number];
  * nothing is in person.
  */
 export const LOCATION_TYPES = ["IN_PERSON", "ONLINE", "EITHER"] as const;
+/**
+ * Where an online booking's link comes from (#1048): the typed link, or a
+ * Google Meet made for each booking on the Google Calendar of whoever
+ * takes it.
+ */
+export const MEETING_LINKS = ["MANUAL", "GOOGLE_MEET"] as const;
+export type MeetingLink = (typeof MEETING_LINKS)[number];
 export type LocationType = (typeof LOCATION_TYPES)[number];
 
 /** Where one booking happens (`Booking.locationType`): never EITHER. */
@@ -142,11 +153,13 @@ export class CreateServiceDto {
     @IsOptional()
     @IsInt()
     @Min(1)
+    @Max(10_000)
     capacity?: number;
 
     @IsOptional()
     @IsInt()
     @Min(0)
+    @Max(INT_COLUMN_MAX)
     priceCents?: number;
 
     @IsOptional()
@@ -208,6 +221,23 @@ export class CreateServiceDto {
     @IsString()
     @MaxLength(500)
     meetingUrl?: string | null;
+
+    /**
+     * MANUAL: the typed `meetingUrl`. GOOGLE_MEET: a Meet link per booking
+     * (#1048), the typed link kept as the fallback for anyone not
+     * connected. Checked in the service.
+     */
+    @IsOptional()
+    @IsIn(MEETING_LINKS)
+    meetingLink?: MeetingLink;
+
+    /**
+     * Who may join its Meet links without knocking (DEC-233): RESTRICTED,
+     * TRUSTED or OPEN. `null`: the business's default.
+     */
+    @IsOptional()
+    @IsIn(MEET_ACCESS)
+    meetAccess?: MeetAccess | null;
 
     /**
      * How many visits one booking of it is, 1 to 12 (E1). More than one
@@ -275,11 +305,13 @@ export class UpdateServiceDto {
     @IsOptional()
     @IsInt()
     @Min(1)
+    @Max(10_000)
     capacity?: number;
 
     @IsOptional()
     @IsInt()
     @Min(0)
+    @Max(INT_COLUMN_MAX)
     priceCents?: number;
 
     @IsOptional()
@@ -339,6 +371,23 @@ export class UpdateServiceDto {
     @IsString()
     @MaxLength(500)
     meetingUrl?: string | null;
+
+    /**
+     * MANUAL: the typed `meetingUrl`. GOOGLE_MEET: a Meet link per booking
+     * (#1048), the typed link kept as the fallback for anyone not
+     * connected. Checked in the service.
+     */
+    @IsOptional()
+    @IsIn(MEETING_LINKS)
+    meetingLink?: MeetingLink;
+
+    /**
+     * Who may join its Meet links without knocking (DEC-233): RESTRICTED,
+     * TRUSTED or OPEN. `null`: the business's default.
+     */
+    @IsOptional()
+    @IsIn(MEET_ACCESS)
+    meetAccess?: MeetAccess | null;
 
     /**
      * How many visits one booking of it is, 1 to 12 (E1). More than one
@@ -539,6 +588,15 @@ export class BookByHandDto {
     @IsString()
     @MaxLength(64)
     staffId?: string;
+
+    /**
+     * Where = Google Meet (DEC-233): a Meet link of its own, made on the
+     * Google Calendar of whoever takes it, whatever the service says.
+     * Refused when they have no Google Calendar connected here.
+     */
+    @IsOptional()
+    @IsIn(["GOOGLE_MEET"])
+    meetingLink?: "GOOGLE_MEET";
 
     /**
      * How it is paid (U3). PACK is the same as `useClassPack`; MEMBERSHIP

@@ -2,9 +2,13 @@ import { describe, expect, it } from "vitest";
 
 import {
     ASK_AI_CARD_ITEMS,
+    ASK_AI_IMAGE_MAX_BYTES,
+    ASK_AI_IMAGES_MAX,
     askAiEvent,
     askAiInfoCard,
     askAiMessage,
+    askAiTurnBody,
+    isAskAiStarter,
 } from "./ask-ai";
 
 const table = {
@@ -68,5 +72,77 @@ describe("Ask AI's answer cards", () => {
                 },
             }).success,
         ).toBe(false);
+    });
+});
+
+describe("Ask AI's page and common questions", () => {
+    it("takes a question about a page, and refuses an unknown kind", () => {
+        const about = { kind: "customer", id: "c1", label: "Kavya Menon" };
+        expect(askAiTurnBody.parse({ question: "Hi", about }).about).toEqual(
+            about,
+        );
+        expect(
+            askAiTurnBody.safeParse({
+                question: "Hi",
+                about: { kind: "admin", label: "x" },
+            }).success,
+        ).toBe(false);
+    });
+
+    it("tells a common question by its words alone", () => {
+        expect(isAskAiStarter("What's my busiest day this week?")).toBe(true);
+        expect(isAskAiStarter("  What's my busiest day this week? ")).toBe(
+            true,
+        );
+        expect(isAskAiStarter("What's my busiest day this year?")).toBe(false);
+        expect(
+            isAskAiStarter("How could this section's words be clearer?"),
+        ).toBe(true);
+    });
+
+    it("takes a page, a section and a post of the website", () => {
+        for (const about of [
+            { kind: "site_page", id: "s1:p1", label: "Home page" },
+            {
+                kind: "site_section",
+                id: "s1:p1:hero-1",
+                label: "Home · Top of the page",
+            },
+            { kind: "post", id: "s1:post1", label: "Our new menu" },
+        ]) {
+            expect(
+                askAiTurnBody.parse({ question: "Hi", about }).about,
+            ).toEqual(about);
+        }
+    });
+});
+
+describe("images on a turn (owner, 22 Nov)", () => {
+    const ids = (n: number) => Array.from({ length: n }, (_, i) => `m${i}`);
+
+    it("takes up to ten images, and refuses an eleventh", () => {
+        expect(
+            askAiTurnBody.safeParse({ question: "Hi", images: ids(10) })
+                .success,
+        ).toBe(true);
+        expect(
+            askAiTurnBody.safeParse({ question: "Hi", images: ids(11) })
+                .success,
+        ).toBe(false);
+    });
+
+    it("lets images go without words, but not nothing at all", () => {
+        expect(
+            askAiTurnBody.safeParse({ question: "  ", images: ["m1"] }).success,
+        ).toBe(true);
+        expect(askAiTurnBody.safeParse({ question: "  " }).success).toBe(false);
+        expect(
+            askAiTurnBody.safeParse({ question: "", images: [] }).success,
+        ).toBe(false);
+    });
+
+    it("says the limits the composer and the media store share", () => {
+        expect(ASK_AI_IMAGES_MAX).toBe(10);
+        expect(ASK_AI_IMAGE_MAX_BYTES).toBe(5 * 1024 * 1024);
     });
 });

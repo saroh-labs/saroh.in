@@ -1,11 +1,11 @@
 "use client";
 
 import { Refusal } from "@/components/shared/states/refusal";
+import { useBookingSave } from "@/lib/bookings/use-bookings";
 import { formatClock, formatWeekday } from "@/lib/format/datetime";
 import { FormSheet, FormSheetBody, FormSheetFoot } from "@saroh/ui/form-sheet";
 import { cn } from "@saroh/ui/lib/utils";
 import { showUndo } from "@saroh/ui/toast";
-import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
 
 import { runAction } from "@/lib/api/run-action";
@@ -104,7 +104,7 @@ function Form({
     today: LocalDate;
     onClose: () => void;
 }) {
-    const router = useRouter();
+    const { refresh, org } = useBookingSave();
     const ids = { len: useId(), repeat: useId() };
     const { staff, date, from, windows, blocks } = target;
     const who = firstName(staff.name);
@@ -151,14 +151,18 @@ function Form({
             const before = staff.hours;
             const res = await runAction(
                 () =>
-                    replaceStaffHours(staff.id, [
-                        ...before,
-                        {
-                            dayOfWeek: weekdayOf(date),
-                            startMinute: from,
-                            endMinute: to,
-                        },
-                    ]),
+                    replaceStaffHours(
+                        staff.id,
+                        [
+                            ...before,
+                            {
+                                dayOfWeek: weekdayOf(date),
+                                startMinute: from,
+                                endMinute: to,
+                            },
+                        ],
+                        ...org,
+                    ),
                 { setBusy: setSaving },
             );
             if (!res) return;
@@ -168,15 +172,16 @@ function Form({
             // sheet opened.
             const saved = res.data.staff.hours;
             onClose();
-            router.refresh();
+            refresh();
             showUndo(
                 `Opened ${range} for ${who}, every ${weekday}.`,
                 async () => {
                     const back = await replaceStaffHours(
                         staff.id,
                         withoutRange(saved, weekdayOf(date), from, to),
+                        ...org,
                     );
-                    router.refresh();
+                    refresh();
                     return back;
                 },
             );
@@ -184,11 +189,15 @@ function Form({
         }
         const res = await runAction(
             () =>
-                addExtraHours(staff.id, {
-                    date,
-                    startMinute: from,
-                    endMinute: to,
-                }),
+                addExtraHours(
+                    staff.id,
+                    {
+                        date,
+                        startMinute: from,
+                        endMinute: to,
+                    },
+                    ...org,
+                ),
             { setBusy: setSaving },
         );
         if (!res) return;
@@ -200,13 +209,13 @@ function Form({
                 x.endMinute === to,
         );
         onClose();
-        router.refresh();
+        refresh();
         showUndo(
             `Opened ${range} for ${who}${onTheDay(date, today)}`,
             async () => {
                 if (!added) return false;
-                const back = await removeExtraHours(staff.id, added.id);
-                router.refresh();
+                const back = await removeExtraHours(staff.id, added.id, ...org);
+                refresh();
                 return back;
             },
         );

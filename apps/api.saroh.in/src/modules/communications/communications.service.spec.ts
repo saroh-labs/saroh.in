@@ -57,6 +57,7 @@ import {
 import { prisma } from "@saroh/database";
 
 import type { CredentialCheck } from "../../common/providers/provider-attention";
+import { LIST_LIMIT } from "../../common/store-list-query";
 import type { OrganizationContext } from "../../common/types/organization-context";
 import { decryptSecret } from "../payments/crypto";
 import { CommunicationsService } from "./communications.service";
@@ -68,6 +69,7 @@ const providerFindUnique = prisma.communicationProvider.findUnique as jest.Mock;
 const providerUpdate = prisma.communicationProvider.update as jest.Mock;
 const consentUpsert = prisma.consent.upsert as jest.Mock;
 const consentFindUnique = prisma.consent.findUnique as jest.Mock;
+const consentFindMany = prisma.consent.findMany as jest.Mock;
 const messageCreate = prisma.message.create as jest.Mock;
 const messageFindUnique = prisma.message.findUnique as jest.Mock;
 const messageFindMany = prisma.message.findMany as jest.Mock;
@@ -180,6 +182,22 @@ describe("CommunicationsService.connectProvider", () => {
         expect(providerUpsert).not.toHaveBeenCalled();
     });
 
+    it("refuses a relay address, which would skip the key check (04 S12)", async () => {
+        const service = new CommunicationsService();
+        await expect(
+            service.connectProvider(ctx(), {
+                channel: "WHATSAPP",
+                provider: "META",
+                credentials: {
+                    accessToken: SECRET,
+                    phoneNumberId: "123",
+                    baseUrl: "https://relay.example.com",
+                },
+            }),
+        ).rejects.toBeInstanceOf(BadRequestException);
+        expect(providerUpsert).not.toHaveBeenCalled();
+    });
+
     it("denies a MEMBER (comms:manage is OWNER/ADMIN-only) before any I/O", async () => {
         const service = new CommunicationsService();
         await expect(
@@ -254,6 +272,28 @@ describe("CommunicationsService.connectProvider — the key checked first (UX-01
         });
     });
 
+    // 07 F12: WhatsApp's form has no API key field; the refusal goes under
+    // the access token it does have.
+    it("refuses a WhatsApp token under the access token field", async () => {
+        const { service } = serviceAnswering("REJECTED");
+
+        const err = await service
+            .connectProvider(ctx(), {
+                channel: "whatsapp",
+                provider: "meta",
+                credentials: { accessToken: SECRET, phoneNumberId: "123" },
+            })
+            .catch((e: unknown) => e);
+
+        expect((err as BadRequestException).getResponse()).toEqual({
+            message: expect.stringContaining(
+                "WhatsApp didn't accept this access token",
+            ),
+            field: "accessToken",
+        });
+        expect(providerUpsert).not.toHaveBeenCalled();
+    });
+
     it("refuses a sending address whose domain Resend hasn't verified, under that field", async () => {
         const { service } = serviceAnswering("DOMAIN_UNVERIFIED");
 
@@ -310,16 +350,24 @@ describe("CommunicationsService.connectProvider — the key checked first (UX-01
         providerFindUnique.mockReset();
     });
 
-    it("lets through a provider the adapter can't check (an SMTP relay)", async () => {
+    it("refuses SendGrid, an SMTP relay or Twilio: none can send (review 04 H1)", async () => {
         const { service } = serviceAnswering(null);
 
-        await service.connectProvider(ctx(), {
-            ...RESEND,
-            provider: "smtp",
-            credentials: { host: "smtp.example.in", pass: "x" },
-        });
-
-        expect(providerUpsert).toHaveBeenCalledTimes(1);
+        for (const [channel, provider] of [
+            ["EMAIL", "smtp"],
+            ["EMAIL", "sendgrid"],
+            ["WHATSAPP", "twilio"],
+        ]) {
+            await expect(
+                service.connectProvider(ctx(), {
+                    ...RESEND,
+                    channel,
+                    provider,
+                    credentials: { host: "smtp.example.in", pass: "x" },
+                }),
+            ).rejects.toThrow(/Unsupported provider/);
+        }
+        expect(providerUpsert).not.toHaveBeenCalled();
     });
 });
 
@@ -382,6 +430,20 @@ describe("CommunicationsService.listProviders / disconnect", () => {
         await expect(
             service.disconnectProvider(ctx(), "WHATSAPP"),
         ).rejects.toBeInstanceOf(NotFoundException);
+    });
+});
+
+describe("CommunicationsService.listConsents", () => {
+    beforeEach(() => jest.clearAllMocks());
+
+    it("reads the business's newest LIST_LIMIT consents, never all of them", async () => {
+        consentFindMany.mockResolvedValue([]);
+        await new CommunicationsService().listConsents(ctx());
+        expect(consentFindMany).toHaveBeenCalledWith({
+            where: { organizationId: "org_1" },
+            orderBy: { createdAt: "desc" },
+            take: LIST_LIMIT,
+        });
     });
 });
 
@@ -673,6 +735,7 @@ describe("CommunicationsService reads (auditable lifecycle)", () => {
             where: { organizationId: "org_1", leadId: "lead_1" },
             include: { deliveries: { orderBy: { createdAt: "asc" } } },
             orderBy: { createdAt: "desc" },
+            take: LIST_LIMIT,
         });
     });
 
@@ -746,6 +809,7 @@ describe("CommunicationsService.queueTransactional (D17)", () => {
         });
         accountFindFirst.mockResolvedValue(null);
         providerFindUnique.mockResolvedValue({
+            channel: "EMAIL",
             provider: "RESEND",
             status: "CONNECTED",
         });
@@ -934,6 +998,7 @@ describe("CommunicationsService.queueTransactional — review invitation", () =>
         });
         linkFindFirst.mockResolvedValue({ contactId: "contact_1" });
         providerFindUnique.mockResolvedValue({
+            channel: "EMAIL",
             provider: "RESEND",
             status: "CONNECTED",
         });

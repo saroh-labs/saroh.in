@@ -53,6 +53,7 @@ import {
     syncStorefrontFulfilmentTypes,
     writeSite,
 } from "./helpers";
+import { seedNewcomer } from "./newcomer";
 import { seedPlanEndingBusiness } from "./plan-ending";
 import { seedPreviousAddress } from "./previous-address";
 import { seedPlanId } from "./pricing";
@@ -342,7 +343,7 @@ export async function seed(): Promise<void> {
 
     // A connected-but-disabled provider: a merchant who set Razorpay up and
     // then turned it off. Kept alongside the live Cashfree connection below so
-    // `/settings/providers` has a provider set that is genuinely mixed rather
+    // `/settings/integrations` has a provider set that is genuinely mixed rather
     // than uniformly healthy.
     await prisma.merchantPaymentProvider.upsert({
         where: {
@@ -388,6 +389,8 @@ export async function seed(): Promise<void> {
             `[seed] the operator console as staff: ${STAFF_EMAIL} / ${passwordHint(seedPassword())}`,
         );
     }
+    // Kiran, in no business, for Help's setup shots. Local and CI only.
+    await seedNewcomer(prisma);
     // Three with no email of their own, Communications rolled out for them
     // alone, one on an enforced entry plan (#850; `email-setup-prompt.spec.ts`).
     await seedEmailPromptBusinesses(prisma, founderId, now);
@@ -1346,7 +1349,7 @@ async function seedWebsite(
 
 /**
  * The external services the org depends on, in three different states, so
- * `/settings/providers` shows the surface doing its job rather than three
+ * `/settings/integrations` shows the surface doing its job rather than three
  * identical cards.
  */
 async function seedProviders(
@@ -1364,7 +1367,7 @@ async function seedProviders(
     });
     if (!standIns) {
         console.log(
-            "[seed] not this machine's database: no stand-in provider connections (connect real test keys in Settings › Providers)",
+            "[seed] not this machine's database: no stand-in provider connections (connect real test keys in Settings › Integrations)",
         );
     }
     await seedStandInCommunicationProvider(prisma, {
@@ -1661,6 +1664,10 @@ export async function deleteSeeded(
                 where: { organizationId: { startsWith: prefix } },
             }),
         () => prisma.organization.deleteMany({ where }),
+        // Sam's console grant: `Restrict` from its user (review A5), so it
+        // goes first; its role rows would cascade, but are counted here.
+        () => prisma.platformAdminRoleAssignment.deleteMany({ where }),
+        () => prisma.platformAdmin.deleteMany({ where }),
         () => prisma.account.deleteMany({ where }),
         () => prisma.user.deleteMany({ where }),
     ];

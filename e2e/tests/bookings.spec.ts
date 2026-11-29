@@ -169,11 +169,16 @@ async function openPeek(
         .toISOString()
         .slice(0, 10);
     await page.goto(`/bookings?date=${day}&layout=agenda`);
-    await page
-        .getByRole("button", { name: new RegExp(booking.bookerName ?? "") })
-        .first()
-        .click();
-    return page.getByRole("dialog");
+    const sheet = page.getByRole("dialog");
+    // A row pressed before the agenda hydrates opens nothing: press until
+    // the sheet answers (`fixtures/press.ts`).
+    await pressUntil(
+        page
+            .getByRole("button", { name: new RegExp(booking.bookerName ?? "") })
+            .first(),
+        sheet,
+    );
+    return sheet;
 }
 
 async function diaries(request: APIRequestContext, from: string, to: string) {
@@ -201,8 +206,9 @@ test.describe("bookings calendar", () => {
         // A press before the calendar hydrates is lost on CI's slower phone
         // runs: press until the sheet answers (`fixtures/press.ts`).
         await pressUntil(title, sheet);
-        // Day, Week and List live under Show as, and nowhere else.
-        const views = sheet.getByRole("navigation", { name: "Bookings view" });
+        // Day, Week and Agenda live under Show as; List is the register,
+        // in the header's Calendar | List switch.
+        const views = sheet.getByRole("navigation", { name: "Show as" });
         await expect(views.getByRole("link", { name: "Day" })).toHaveAttribute(
             "aria-current",
             "page",
@@ -215,20 +221,21 @@ test.describe("bookings calendar", () => {
             }),
         ).toBeVisible();
         await page.goto("/bookings?layout=agenda");
-        await page
-            .getByRole("button", { name: /Change the day or the view$/ })
-            .click();
+        // A fresh page: the same press-until-it-answers as above (CI, 22 Nov 2026).
+        await pressUntil(
+            page.getByRole("button", { name: /Change the day or the view$/ }),
+            sheet,
+        );
         await expect(
-            page
-                .getByRole("dialog", { name: "Go to a day" })
-                .getByRole("navigation", { name: "Bookings view" })
-                .getByRole("link", { name: "List" }),
+            sheet
+                .getByRole("navigation", { name: "Show as" })
+                .getByRole("link", { name: "Agenda" }),
         ).toHaveAttribute("aria-current", "page");
         // The standing sentence under the diary is gone.
         await expect(page.getByText(/Customers can book/)).toHaveCount(0);
     });
 
-    test("the … sheet holds cancelled, All bookings, hours and what the colours mean", async ({
+    test("the … sheet holds cancelled, All bookings, hours, the colours and your settings as rows", async ({
         page,
     }) => {
         await signIn(page);
@@ -244,6 +251,7 @@ test.describe("bookings calendar", () => {
         await expect(
             sheet.getByRole("switch", { name: "Show cancelled bookings" }),
         ).toBeVisible();
+        // Back in the sheet (owner, 22 Nov).
         await expect(
             sheet.getByRole("link", { name: "All bookings" }),
         ).toBeVisible();
@@ -252,7 +260,13 @@ test.describe("bookings calendar", () => {
         await expect(
             sheet.getByRole("link", { name: /hours and time off$/i }),
         ).toBeVisible();
-        await expect(sheet.getByText("What the colours mean")).toBeVisible();
+        await expect(
+            sheet.getByRole("button", { name: "What the colours mean" }),
+        ).toBeVisible();
+        // A setting is a row that says its value and opens its choices.
+        await sheet
+            .getByRole("button", { name: /^Start Bookings on: .+\. Change$/ })
+            .click();
         await expect(
             sheet.getByRole("radiogroup", { name: "Start Bookings on" }),
         ).toBeVisible();
@@ -261,7 +275,7 @@ test.describe("bookings calendar", () => {
         await expect(
             page
                 .getByRole("status")
-                .filter({ hasText: /booked/ })
+                .filter({ hasText: /session|booked/ })
                 .first(),
         ).toBeVisible();
     });
@@ -272,17 +286,28 @@ test.describe("bookings calendar", () => {
         await signIn(page);
         await page.goto("/bookings?layout=week");
         if (test.info().project.name.startsWith("phone")) {
-            const strip = page.getByRole("radiogroup", {
-                name: "Pick a day of the week",
-            });
-            await expect(strip.getByRole("radio")).toHaveCount(7);
-            // Wednesday: picked at once, kept in the address, and the
-            // list's count is the strip's.
-            const wed = strip.getByRole("radio", { name: /^Wed / });
-            await wed.click();
-            await expect(wed).toHaveAttribute("aria-checked", "true");
-            await expect(page).toHaveURL(/layout=week/);
+            // The header's week strip, the one Day has (critique, 25 Nov).
+            const strip = page.getByRole("navigation", { name: "This week" });
+            await expect(strip.getByRole("link")).toHaveCount(7);
+            // Wednesday (Thursday when Wednesday is the day shown): it goes
+            // there in the week, kept in the address, and the list's count
+            // is the strip's.
+            const wednesday = strip.getByRole("link", { name: /^Wed / });
+            const picked =
+                (await wednesday.getAttribute("aria-current")) === "date";
+            const wed = picked
+                ? strip.getByRole("link", { name: /^Thu / })
+                : wednesday;
+            // The strip is drawn before the diary is read: its label says the
+            // count (or Closed) once the read lands.
+            await expect(wed).toHaveAttribute(
+                "aria-label",
+                /, (closed|nothing booked|\d+ sessions? · )/,
+            );
             const label = (await wed.getAttribute("aria-label")) ?? "";
+            await wed.click();
+            await expect(wed).toHaveAttribute("aria-current", "date");
+            await expect(page).toHaveURL(/layout=week/);
             const date = label.split(",")[0] ?? "";
             await expect(page).toHaveURL(
                 new RegExp(
@@ -295,14 +320,21 @@ test.describe("bookings calendar", () => {
                     name: new RegExp(`^${date}`),
                 }),
             ).toBeVisible();
-            const n = /(\d+) booking/.exec(label)?.[1];
-            if (n !== undefined) {
+            const words = /, (\d+ sessions? · \d+ (?:person|people))$/.exec(
+                label,
+            )?.[1];
+            if (words !== undefined) {
                 await expect(
-                    page.getByText(new RegExp(`^${n} bookings?( · |$)`)),
+                    page
+                        .locator('[data-week-view="phone"]')
+                        .getByText(new RegExp(`^${words}( · |$)`)),
                 ).toBeVisible();
             } else {
                 await expect(
-                    page.getByText("Closed", { exact: true }),
+                    page
+                        .getByText(/^(Closed|Nothing booked)/)
+                        .filter({ visible: true })
+                        .first(),
                 ).toBeVisible();
             }
             // The 880px grid never draws on a phone, and nothing hides
@@ -319,7 +351,7 @@ test.describe("bookings calendar", () => {
                 .filter({ visible: true });
             await expect(headings).toHaveCount(7);
             await expect(headings.first()).toHaveAccessibleName(
-                /^Mon \d+ \w+(, today)?, (closed|\d+ booked)/,
+                /^Mon \d+ \w+(, today)?, (closed|nothing booked|\d+ sessions?)/,
             );
             await expect(
                 page.getByText(/The bar under each day shows how full it is\./),
@@ -544,7 +576,7 @@ test.describe("bookings calendar", () => {
                 await page.goto(
                     `/bookings?date=${day}&layout=day&person=${person.id}`,
                 );
-                // Closed time says "Closed · click to open" (a phone: tap)
+                // Closed time says "Closed · Open these hours"
                 // and opens from the half hour pressed (U4).
                 await page
                     .getByRole("button", {
@@ -1059,19 +1091,23 @@ test.describe("availability and services", () => {
                     await expectNothingHiddenSideways(page);
                 }
 
-                // Leaving never asks: there is no draft to lose. The page
-                // header has no breadcrumb (U17), so leave by the menu: the
-                // rail at a desk, the More sheet's Bookings group on a phone.
+                // Leaving never asks: there is no draft to lose. Leave by
+                // the menu: the rail at a desk; on a phone, Bookings' tab
+                // or its row in the More sheet (DEC-263), whichever it has.
                 if (test.info().project.name.startsWith("phone")) {
-                    await page
-                        .getByRole("navigation", { name: "Main" })
-                        .getByRole("button", { name: /^More/ })
-                        .click();
-                    await page
-                        .getByRole("dialog", { name: "Everything else" })
-                        .getByRole("group", { name: "Bookings", exact: true })
-                        .locator('a[href="/bookings"]')
-                        .click();
+                    const bar = page.getByRole("navigation", { name: "Main" });
+                    const tab = bar.locator('a[href="/bookings"]');
+                    if ((await tab.count()) > 0) {
+                        await tab.click();
+                    } else {
+                        await bar
+                            .getByRole("button", { name: /^More/ })
+                            .click();
+                        await page
+                            .getByRole("dialog", { name: "Everything else" })
+                            .locator('a[href="/bookings"]')
+                            .click();
+                    }
                 } else {
                     await page
                         .getByRole("navigation", { name: "Primary" })
@@ -1327,7 +1363,7 @@ test.describe("the Service Editor on Northwind (E2)", () => {
 });
 
 test.describe("All bookings (U11)", () => {
-    test("views are chips with counts, search and More filters narrow, nothing scrolls sideways", async ({
+    test("one Showing picker with counts, search and Filters narrow, nothing scrolls sideways", async ({
         page,
     }) => {
         // Read on Pulse: nothing is saved.
@@ -1336,7 +1372,11 @@ test.describe("All bookings (U11)", () => {
         await expect(
             page.getByRole("heading", { level: 1, name: "All bookings" }),
         ).toBeVisible();
+        // The six chips are one picker, with the counts inside it.
+        const picker = page.getByRole("button", { name: /^Showing: Upcoming/ });
+        await expect(picker).toBeVisible();
         const views = page.getByRole("radiogroup", { name: "Show" });
+        await pressUntil(picker, views);
         await expect(
             views.getByRole("radio", { name: /^Upcoming\s*\d+$/ }),
         ).toHaveAttribute("aria-checked", "true");
@@ -1353,31 +1393,44 @@ test.describe("All bookings (U11)", () => {
                 }),
             ).toBeVisible();
         }
-        await expect(
-            page.getByText(/Times in \w+, your business's time zone\./),
-        ).toBeVisible();
+        // On a phone the zone is said in the "…" sheet (critique, 25 Nov;
+        // bookings-list-switch.spec.ts opens it), not in the header.
+        if (test.info().project.name.startsWith("phone")) {
+            await expect(
+                page.getByText(/^Times in \w+$/).filter({ visible: true }),
+            ).toHaveCount(0);
+        } else {
+            await expect(page.getByText(/^Times in \w+$/)).toBeVisible();
+        }
+        // "23 in all" and "Back to the calendar" are gone.
+        await expect(page.getByText(/\d+ in all$/)).toHaveCount(0);
+        await expect(page.getByText("Back to the calendar")).toHaveCount(0);
 
         // A view is kept in the address.
         await views.getByRole("radio", { name: /^All\s*\d+$/ }).click();
         await expect(page).toHaveURL(/view=all/);
 
-        // More filters: Service, With and Status, then Show closes it.
-        await page.getByRole("button", { name: /More filters/ }).click();
-        const panel = page.getByRole("dialog", { name: "More filters" });
+        // Filters: Sort, Dates, Service and Status in one button, then Show
+        // closes it.
+        await page.getByRole("button", { name: /^Filters/ }).click();
+        const panel = page.getByRole("dialog", { name: "Filters" });
+        await expect(panel.getByText("Sort by")).toBeVisible();
         await expect(panel.getByText("Service", { exact: true })).toBeVisible();
-        await expect(panel.getByText("With", { exact: true })).toBeVisible();
         await panel.getByRole("button", { name: "Cancelled" }).click();
-        await panel.getByRole("button", { name: /^Show \d+$/ }).click();
+        await panel
+            .getByRole("button", { name: /^Show \d+ bookings?$/ })
+            .click();
         await expect(panel).toBeHidden();
-        await page.getByRole("button", { name: "Clear filters" }).click();
+        await page.getByRole("button", { name: "Clear all" }).click();
 
         // A search that finds nothing says so, and clears.
-        await page.getByLabel("Search bookings").fill("zzzz-nobody");
-        await page.getByLabel("Search bookings").press("Enter");
+        await page.getByRole("button", { name: "Search bookings" }).click();
+        await page.getByPlaceholder("Search bookings").fill("zzzz-nobody");
+        await page.getByPlaceholder("Search bookings").press("Enter");
         await expect(
             page.getByText("No bookings match “zzzz-nobody”"),
         ).toBeVisible();
-        // The toolbar's Clear search, and the empty panel's beside it.
+        // The narrowing line's Clear all, and the empty panel's beside it.
         await page
             .getByRole("button", { name: "Clear search" })
             .first()
@@ -1414,8 +1467,9 @@ test.describe("All bookings (U11)", () => {
         const booked = await bookOwn(owner, who.id, 2);
         try {
             await page.goto("/bookings/all");
-            await page.getByLabel("Search bookings").fill(stamp);
-            await page.getByLabel("Search bookings").press("Enter");
+            await page.getByRole("button", { name: "Search bookings" }).click();
+            await page.getByPlaceholder("Search bookings").fill(stamp);
+            await page.getByPlaceholder("Search bookings").press("Enter");
             await page
                 .getByRole("button", { name: `More for ${who.name}` })
                 .filter({ visible: true })
@@ -1562,7 +1616,10 @@ test.describe("a booking's page (U12)", () => {
                 .last()
                 .click();
             await sheet.getByRole("button", { name: /^Move to / }).click();
-            await expect(page.getByText(/^Moved .+ to /)).toBeVisible();
+            // The toast: "What happened" now also says "Moved from … to …" at once.
+            await expect(
+                page.locator("[data-sonner-toast]").getByText(/^Moved .+ to /),
+            ).toBeVisible();
             const after = await northwind(owner).get<{ startAt: string }>(
                 `/services/bookings/${booked.id}`,
             );

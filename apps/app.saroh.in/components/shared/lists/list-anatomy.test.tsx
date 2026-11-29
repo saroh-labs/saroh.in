@@ -410,6 +410,7 @@ describe("a list filtered on the server through DataView: Products", () => {
     const filters = (q = query) =>
         html(
             <CatalogueFilters
+                stores={[]}
                 query={q}
                 go={go}
                 storefronts={{
@@ -457,7 +458,8 @@ describe("a list filtered on the server through DataView: Products", () => {
     it('every unnarrowed filter reads "All {plural}": one way, never "Any"', () => {
         const out = filters(readProductsQuery({}));
         expect(says(out, "Location")).toBe("All locations");
-        expect(says(out, "Status")).toBe("All statuses");
+        // Products opens on live and draft (DEC-268), said as such.
+        expect(says(out, "Status")).toBe("Live and draft");
         expect(says(out, "Category")).toBe("All categories");
         expect(out).not.toMatch(/>Any /);
         expect(says(filters(), "Status")).toBe("Draft");
@@ -466,6 +468,7 @@ describe("a list filtered on the server through DataView: Products", () => {
     it("a list of choices that couldn't be read says so, with Try again, in the filter's place", () => {
         const out = html(
             <CatalogueFilters
+                stores={[]}
                 query={query}
                 go={go}
                 storefronts={{ everywhere: 3, byStorefront: [] }}
@@ -580,7 +583,7 @@ describe("a hand-built table takes the one look", () => {
                         lastAt: null,
                         lastStorefront: null,
                     },
-                    spent: [],
+                    spent: [{ currency: "INR", amount: "300.00" }],
                 },
             ],
             total: 1,
@@ -615,7 +618,7 @@ describe("a hand-built table takes the one look", () => {
         );
         // Figures: right-aligned, tabular.
         expect(out).toMatch(
-            /class="[^"]*text-right[^"]*tabular-nums[^"]*"[^>]*>3</,
+            /class="[^"]*text-right[^"]*tabular-nums[^"]*"[^>]*>₹300</,
         );
     });
 

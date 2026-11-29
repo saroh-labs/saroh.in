@@ -10,6 +10,8 @@ import { renewPhoneOnEmailSignIn } from "../../modules/account-phone/phone-fresh
 import { signedUp } from "../../modules/analytics/product-milestones";
 import { noticeProfilesOfDeletedOwnerInTx } from "../../modules/billing/billing-profile-owner";
 import { oauthGate } from "../../modules/mcp/oauth-gate";
+import { authLimitStorage } from "../../modules/rate-limits/auth-limit-storage";
+import { sharedRedis } from "../../modules/rate-limits/redis-client";
 import {
     sendChangeEmailConfirmationEmail,
     sendDeleteAccountEmail,
@@ -24,9 +26,12 @@ import {
     otherAuthAddress,
 } from "./auth-address";
 import { claimCodeMail } from "./code-mail-limits";
+import { refusedCodeMail } from "./code-mail-origin";
 import { clearStaffVerification } from "./email-verification";
+import { passwordTries } from "./password-tries";
 import { reportAuthServerError } from "./report-auth-error";
 import { mayStartSession } from "./sign-in-holds";
+import { noteFailedStaffSignIn } from "./staff-sign-in-failed";
 import { deliverVerificationOtp } from "./verification-otp";
 
 /**
@@ -58,15 +63,24 @@ const authServices: Parameters<typeof createAuth>[0] = {
             noticeProfilesOfDeletedOwnerInTx(tx, deletionLogger, id),
         );
     },
+    // A refused sign-in to a Saroh staff account is on the admin ledger
+    // (review B4), at most once in ten minutes per account.
+    onSignInFailed: noteFailedStaffSignIn,
     // A 5xx inside Better Auth, which answers /api/auth/* itself and so
     // never reaches AllExceptionsFilter. Never a 4xx.
     onServerError: reportAuthServerError,
     // The sign-in rate limit counts the same client the API's `req.ip` does.
     trustedProxies: trustedProxyRanges(env.TRUST_PROXY),
+    // ...and counts it in Redis, across replicas and deploys (03-M7).
+    rateLimitStorage: authLimitStorage(sharedRedis()),
     // Per address too, not only per caller: many callers can't flood one
     // mailbox; past the cap a code needs the bot challenge (`code-mail-limits.ts`).
-    mayMailCode: (email, { turnstileToken }) =>
-        claimCodeMail(email, turnstileToken),
+    // A password sign-in asks only once the password is right and the
+    // address unproven, so a wrong password is never counted or refused here.
+    // Wrong passwords per account, from any address (A-03).
+    passwordTries: passwordTries(),
+    mayMailCode: (email, { turnstileToken, host }) =>
+        claimCodeMail(email, turnstileToken, undefined, undefined, host),
 };
 
 const githubWarned = new Set<Edition>();
@@ -162,6 +176,7 @@ export function authOfEdition(edition: Edition | null | undefined): Auth {
 export const mountedAuth: Auth = {
     ...auth,
     handler: async (request) =>
+        refusedCodeMail(request) ??
         (await oauthGate(request)) ??
         authFor(request.headers.get("host")).handler(request),
 };

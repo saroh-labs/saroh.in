@@ -176,9 +176,10 @@ into access; `EntitlementService`, module availability and
   once `pendingFrom` has passed. A catalogue row (`catalog.<plan>`) is read on
   its own version; a legacy row (`business`, `pro`, `free`) as the plan
   `LEGACY_PLAN_KEYS` maps it to, on the live version. With no live
-  subscription it is Free on the live version — if it has a cancelled
-  catalogue row or a live plan override. Otherwise (no row, no override) it
-  reads `FREE_ENTITLEMENTS`.
+  subscription it is Free on the live version, with no row at all too
+  (04-F2, 18 Nov 2026): a business the Free-rows backfill missed is held to
+  Free, never read as unlimited. Only with no live version does it read
+  `FREE_ENTITLEMENTS`.
 - **Then** its live overrides (plan, remove, grant, limit, raise) and the
   add-ons on its subscription, read from the same version: each one
   offered on the plan it is billed on, for all that is held (DEC-157).
@@ -215,9 +216,10 @@ and the admin's usage lines and impact (`ImpactService`).
   connecting a new provider; making a custom role; changing the site's
   theme; turning on "Publishing needs approval". The site's checkout is a
   soft cap: never refused, the business is told.
-- **Who is never refused:** a business the catalogue doesn't reach yet
-  (no subscription row, no plan override); any business when its plan
-  can't be read (logged `plan_meter_unresolved`).
+- **Who is never refused:** any business when no version is live or its
+  plan can't be read (logged `plan_meter_unresolved`). A business with no
+  subscription row is held to Free (04-F2), so grandfather an existing
+  business with a plan override before it would meet Free's caps.
 - **Notices:** `plan.limit.notice` at 80%, at the limit and past a soft
   cap, once each per limit and month (`backend-jobs.md`).
 - **A cap inside one thing (DEC-158):** the row `variants` caps how many
@@ -234,6 +236,15 @@ and the admin's usage lines and impact (`ImpactService`).
   `variants`; "Add module" makes an id of its own, which governs nothing):
   it arrives with no limit on any plan and hidden from the pricing page,
   so adding it changes nothing until a number is set and published.
+  Every other row the product reads by id (`MODULE_MAP`) is offered the
+  same way when missing, with cells that keep every answer the API gives
+  without it (`missingReads`, `knownRowCells`): a row read as off when
+  missing (`social`, `ask-ai`, `google-accounts`, the API keys and
+  webhooks, `site-trackers`) arrives off on every plan; any other arrives
+  on with no limit, on the plans its registry module is on for today (a
+  paid-only one on priced plans only). Rows no cell can match (`sites`,
+  `locations`, `payments`, `subscriptions`) are never offered.
+  `billing/known-row.spec.ts` checks each row on every sample plan.
 
 ## A business's own domain (DEC-139)
 
@@ -401,11 +412,27 @@ Code: `checkout-quote.ts` (the rule), `checkout.service.ts`, `offers.ts`,
       month's end (`cancelAtPeriodEnd`); the move-down notice tells it.
 - **Yearly** is the plan's yearly row ("pay for N months, get 12", priced
   at publish) on its yearly provider plan, sold only while yearly is on.
+  A plan's `yearlyOfferPaise` (DEC-239) is what that row is priced at
+  instead (`chargedYearlyPaise`; the regular price is
+  `regularYearlyPaise`); the quote carries the regular price as
+  `regularPricePaise` to strike, and the automatic coupon is skipped on it
+  (`yearlyOfferRegular`; its code typed is refused, other typed codes
+  apply as before).
 - **Coupons** (`?coupon=` on the quote, `coupon` on the change) apply to a
   checkout that starts a plan (`NEW`, `TRIAL`). Refused (400, field
   `coupon`): unknown or archived, paused, expired, not for the plan, used by
-  this business, or used up — redemptions plus other businesses' OPEN
-  checkouts with it, counted across businesses (`outsideOrgContext`).
+  this business, or used up. **Used up** counts places, one per other
+  business that redeemed it, completed a checkout with it (a trial holds
+  its place until its first charge redeems it) or has an open checkout with
+  it that hasn't lapsed (`couponPlacesTaken`, across businesses,
+  `outsideOrgContext`): one count for the quote, checkout and the public
+  offers. The checkout's insert re-counts under a per-coupon advisory lock
+  (`takeCouponPlaceInTx`), so two businesses at once can't both take the
+  last place; the loser's provider subscription is cancelled and a typed
+  code is refused (409 "has just been used up"). The redemption write
+  takes the same lock and logs `coupon_redeemed_past_max` if a redemption
+  ever lands past the limit (it can't be refused there: the discount is
+  charged). Known limit: a trial that ends without paying keeps its place.
   Monthly: its discount off each of its months; yearly: that many months'
   worth once, off the first yearly charge, never more than the charge. The
   checkout keeps `couponId`, `discountPaise`, `discountCharges`; the
@@ -418,6 +445,47 @@ Code: `checkout-quote.ts` (the rule), `checkout.service.ts`, `offers.ts`,
   subscription's first `discountCharges` charges. Coupon tries are limited
   per business and per address (in-process, a speed bump). A coupon a
   checkout was quoted with is archived on delete, never removed.
+- **Automatic and percent coupons (owner, 18 Nov 2026; migration
+  `20270217120000_coupon_automatic`).** A coupon marked **Applies
+  automatically** is taken off a `NEW`/`TRIAL` checkout when no code is
+  typed (`findAutomaticCoupon`), silently skipped when this business can't
+  use it; a typed code wins. One active automatic coupon per edition and
+  plan (`checkOneAutomatic`, an advisory lock); India's needs its Razorpay
+  Offer. `GET /public/pricing` lists them as `offers` (never the code), only
+  while a place is free by the same count checkout uses, and the pricing
+  cards say them in place of the trial. The quote never returns its code
+  either (`coupon.code` is null; the dialog says "Offer"). A coupon is an
+  amount (`discountPaise` > 0) **or** a whole percent (`percentOff` 1–90,
+  `discountPaise` 0; the CHECK `PricingCoupon_amounts_positive`). A percent
+  is worked out at checkout from the target plan's monthly price before GST,
+  half up to the paisa (`couponMonthPaise`), and then runs exactly as an
+  amount: the checkout, invoices, reminders and redemption keep that amount.
+  Yearly, it is that many months' worth of the monthly price, once, capped
+  at the charge.
+  Hardened after the 18 Nov 2026 review:
+    - **Once per business, across every automatic coupon.** A business that
+      has had a Saroh invoice for a plan, is on a paid plan now (a renewal
+      that failed restarts as `NEW` from there), or has redeemed any
+      automatic coupon never gets an automatic coupon again, whichever plan
+      or coupon (`hadPaidPlanOrLaunchOffer`). Typing an automatic coupon's
+      code is held to the same rule; other typed codes are not. Moving
+      from a trial to a dearer plan during the first month is on a paid
+      plan, so it gets no automatic coupon either.
+    - **Held an hour.** A checkout with an automatic coupon lapses after
+      `AUTOMATIC_COUPON_HOLD_MS` (an hour, not a day), and its provider
+      subscription's `expire_by` with it, so unpaid checkouts from
+      throwaway businesses can't hold a limited offer's places for long.
+    - **Never blocks a plan.** When the provider refuses the checkout's
+      discount (Razorpay refusing the Offer: expired, used up at Razorpay,
+      deleted, or not for this plan) or the last place went to another
+      business first, the checkout starts again at the full price, once,
+      with no coupon. The quote and checkout returned are the full price's.
+      A refusal logs `billing_automatic_coupon_refused` (WARN, the coupon,
+      the Offer and Razorpay's words) and raises one Needs-action row per
+      coupon and Offer (`billing_coupon_offer_refused`). Only the Offer
+      differs between the two calls, so a full-price call that is refused
+      too was never about the Offer and fails as any provider refusal does.
+      A typed code keeps its 409 "Try without it".
 - **Add-ons** — `GET …/billing/addons`, `PUT …/billing/addons/:id
 {quantity}` (zero removes; `billing:manage`). On a paid catalogue plan
   billed through the provider, trialing or paid up; definitions from the
@@ -508,14 +576,35 @@ withGstPaise(price − discount)` the quote shows;
 - valid on the plans the coupon names, for at least as long as the coupon
   (`expiresAt`), and not limited to a payment method a business might use.
 
-There is **no check** that the two match: Razorpay documents no endpoint to
-read an Offer back (`GET /v1/offers/:id` isn't in its API reference; only
-the list `GET /v1/offers` was seen in the spike, and the shape of an
-Offer's discount fields in it is unverified). Unverified as well: that
-Razorpay refuses an unknown or expired `offer_id` with a 4xx (it would then
-read as REFUSED, the same 409), and how the Offer's discount shows on the
-`subscription.charged` amount. Check both with a test payment before the
-first real coupon.
+A **percent** coupon is a different flat amount on each plan (its percent
+of that plan's price), and one coupon holds one Offer id. So on Razorpay
+a percent coupon serves **one plan** (or plans at the same price): for a
+launch offer on two plans, make one coupon per plan, each with its own
+flat Offer. A Razorpay _percentage_ Offer is not the answer: it is taken
+off the GST-inclusive charge and can round a paisa away from Saroh's
+invoice (unverified in test mode).
+
+Saroh **can't check the two match before a charge**: Razorpay documents no
+endpoint to read an Offer back (`GET /v1/offers/:id` isn't in its API
+reference; only the list `GET /v1/offers` was seen in the spike, and the
+shape of an Offer's discount fields in it is unverified). So:
+
+- **On save**, a coupon that names an Offer can't change what it takes off
+  (amount, percent, months or plans) unless the same save pastes a new
+  Offer's ID (`offerTermsChanged`, 400 on `razorpayOfferId`): the Offer was
+  made for the old terms. A coupon whose yearly discount would leave less
+  than one month's price to pay is refused too (`yearlyOffTooMuch`).
+- **On the first discounted charge**, the invoice's amount check
+  (`keepProviderAmountInTx`) that finds the payment differs from a
+  discounted invoice also raises `billing_coupon_offer_mismatch`, once per
+  coupon and Offer: pause the coupon, then fix the Offer or paste a new
+  one's ID. Every later invoice that differs still gets its own
+  `saroh_invoice_amount_mismatch` row.
+
+Unverified: that Razorpay refuses an unknown or expired `offer_id` with a
+4xx (the adapter keeps its `error.field` and `description` for the log),
+and how the Offer's discount shows on the `subscription.charged` amount.
+Check both with a test payment before the first real coupon.
 
 ## Checkout and term (DEC-093, DEC-161)
 

@@ -1,5 +1,6 @@
 import type { BookingOutcome, BookingStatus } from "./booking-state";
 import type { DeskTake } from "./desk-pay";
+import type { BookingPay } from "./money-answer";
 
 /**
  * The bookings calendar read (U4), as the API sends it, and the pure shaping
@@ -61,6 +62,11 @@ export interface DiaryBooking {
     } | null;
     staff: { id: string; name: string } | null;
     paidWith: PaidWith | null;
+    /**
+     * Booked at a price of 0 (DEC-261): nothing to pay, said "Free". Not a
+     * money figure, so every viewer has it. Absent from an older API.
+     */
+    free?: boolean;
     /** The pack paying for it, while its class is still spent on it. */
     packName: string | null;
     subscriptionId: string | null;
@@ -81,6 +87,11 @@ export interface DiaryBooking {
      * something to take, never how much (DEC-098). Absent from an older API.
      */
     toTake?: boolean;
+    /**
+     * The one money answer (DEC-272): the payment word for everyone, the
+     * amounts only for a viewer who reads money. Absent from an older API.
+     */
+    pay?: BookingPay;
 }
 
 /** One start of a class: places, who holds them and how each paid. */

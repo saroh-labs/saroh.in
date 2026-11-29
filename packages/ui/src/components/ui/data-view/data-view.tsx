@@ -1,11 +1,11 @@
 "use client";
 
 import { ArrowDown, ArrowUp, LayoutGrid, List, Table2 } from "lucide-react";
-import Link from "next/link";
 import { useMemo, useState } from "react";
 import { cn } from "../../../lib/utils";
 import { Checkbox } from "../checkbox";
 import { EmptyState } from "../data-state";
+import { IntentLink } from "../intent-link";
 import { ListSearch } from "../list-search";
 import { listTable } from "../list-table";
 import { ListFilter, ListPaging, ListToolbar, pagesOf } from "../list-toolbar";
@@ -59,6 +59,7 @@ export function DataView<TRow>({
     filterLabel = "Show",
     initialFilterId,
     isLoading = false,
+    loading,
     error = null,
     noun,
     showTotal = true,
@@ -468,12 +469,12 @@ export function DataView<TRow>({
                                                  * otherwise nest inside it.
                                                  */}
                                                 {href && colIndex === 0 ? (
-                                                    <Link
+                                                    <IntentLink
                                                         href={href}
                                                         className="block rounded-sm underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
                                                     >
                                                         {col.cell(row)}
-                                                    </Link>
+                                                    </IntentLink>
                                                 ) : onRowClick &&
                                                   colIndex === 0 ? (
                                                     // A real button, so the row
@@ -534,7 +535,14 @@ export function DataView<TRow>({
                     // declare only `detail` columns, leaving this empty,
                     // and index access would type as always-present.
                     const primary = listColumns.at(0);
-                    const rest = listColumns.slice(1);
+                    const rest = listColumns
+                        .slice(1)
+                        .filter((c) => c.listPlace !== "end");
+                    // Money first in the stack: the figure scanned for.
+                    const end = listColumns
+                        .slice(1)
+                        .filter((c) => c.listPlace === "end")
+                        .sort((a, b) => Number(!!b.money) - Number(!!a.money));
                     const href = rowHref?.(row);
                     const body = (
                         <div className="flex min-h-[3.25rem] w-full items-center justify-between gap-3 py-[11px] pl-[14px]">
@@ -548,13 +556,13 @@ export function DataView<TRow>({
                                         // (`after:`), so the row is one
                                         // tap target with one link, never
                                         // two links on the same pixels.
-                                        <Link
+                                        <IntentLink
                                             href={href}
                                             data-row-link=""
                                             className="block min-w-0 truncate rounded-sm outline-none after:absolute after:inset-0 after:content-[''] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                                         >
                                             {primary?.cell(row)}
-                                        </Link>
+                                        </IntentLink>
                                     ) : onRowClick ? (
                                         // A real button, as in the table:
                                         // the row's name and its one
@@ -589,6 +597,23 @@ export function DataView<TRow>({
                                     </div>
                                 ) : null}
                             </div>
+                            {end.length ? (
+                                <div className="grid shrink-0 justify-items-end gap-0.5 text-right">
+                                    {end.map((col) => (
+                                        <span
+                                            key={col.id}
+                                            className={cn(
+                                                col.numeric && "tabular-nums",
+                                                col.money
+                                                    ? "font-display text-[15px] font-semibold text-foreground"
+                                                    : "text-xs",
+                                            )}
+                                        >
+                                            {col.cell(row)}
+                                        </span>
+                                    ))}
+                                </div>
+                            ) : null}
                         </div>
                     );
                     return (
@@ -807,6 +832,8 @@ export function DataView<TRow>({
                 >
                     {error}
                 </p>
+            ) : isLoading && loading ? (
+                <>{loading}</>
             ) : isLoading ? (
                 <div className="space-y-2" aria-busy="true">
                     {/* The shared Skeleton, not a local animate-pulse block:

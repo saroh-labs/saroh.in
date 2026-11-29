@@ -1,7 +1,13 @@
 import { randomUUID } from "node:crypto";
 
-import { HttpException, Injectable, NotFoundException } from "@nestjs/common";
+import {
+    ForbiddenException,
+    HttpException,
+    Injectable,
+    NotFoundException,
+} from "@nestjs/common";
 import type {
+    AskAiBookBody,
     AskAiConfirmBody,
     AskAiDraftCard,
     AskAiDraftContent,
@@ -19,6 +25,7 @@ import {
     MODULE_LOCKED,
     PLAN_LIMIT_REACHED,
 } from "../../billing/plan-limit-errors";
+import { BookingsService } from "../../bookings/bookings.service";
 import { businessTimezone } from "../../bookings/staff-availability";
 import { McpActivityService } from "../../mcp/activity.service";
 import type { McpCall, McpTool } from "../../mcp/tool-registry";
@@ -31,6 +38,7 @@ import {
 } from "../../mcp/tool-registry";
 import { markdownToHtml } from "../../mcp/tools/blog.tools";
 import { siteIdOf } from "../../mcp/tools/site.tools";
+import { when } from "../../mcp/tools/v1-bridge";
 import { OrderKitchenService } from "../../orders/order-kitchen.service";
 import { assertWorkspaceWrite } from "../../organizations/organization-lifecycle.gate";
 import { sanitizeRichHtml } from "../../sites/sanitize";
@@ -45,6 +53,8 @@ import { askAiCall, refused, textOf } from "../tools/ask-ai-call";
 import type { AiToolRun, AiTurnRef } from "../tools/toolbox.port";
 import type { DraftSpec, ReadContext, TargetState } from "./draft-targets";
 import { DRAFT_SPECS, labelOf } from "./draft-targets";
+import type { Fact } from "./fact-checks";
+import { basedOnFor, checksFor, givenFacts, unconfirmed } from "./fact-checks";
 
 /** A create's request_id while it is only drafted (rolled back, so never kept). */
 const DRAFTING = "ask-ai-draft";
@@ -60,6 +70,8 @@ interface DraftBody {
     applied?: TargetState | null;
     /** After Confirm of an order step: the step Undo names. */
     eventId?: string;
+    /** After Confirm of several orders' steps: each order's step, by order. */
+    eventIds?: Record<string, string>;
 }
 
 const asBusiness = <T>(organizationId: string, fn: () => Promise<T>) =>
@@ -113,7 +125,78 @@ export class DraftsService {
         private readonly access: AskAiAccess,
         private readonly kitchen: OrderKitchenService,
         private readonly activity: McpActivityService,
+        private readonly bookings: BookingsService,
     ) {}
+
+    /**
+     * Book here (AF 4): a booking drafted from a free-times card, without
+     * the model and without using a question. The service and time come
+     * from the card; who it is for is asked on the draft card itself. Every
+     * check a turn's draft makes is made here too, and nothing is saved.
+     */
+    async book(
+        ctx: OrganizationContext,
+        body: AskAiBookBody,
+    ): Promise<AskAiDraftCard> {
+        const org = ctx.organizationId;
+        const mine = await asBusiness(org, () =>
+            prisma.aiConversation.findFirst({
+                where: {
+                    id: body.conversationId,
+                    organizationId: org,
+                    userId: ctx.userId,
+                },
+                select: { id: true },
+            }),
+        );
+        if (!mine) throw new NotFoundException("That conversation isn't here");
+        const tool = this.registry.get("create_booking");
+        const spec = DRAFT_SPECS.create_booking as DraftSpec | undefined;
+        if (!tool || !spec) throw new NotFoundException("Booking isn't here");
+        const gate = await this.gate(ctx, tool);
+        if (typeof gate === "string") throw new ForbiddenException(gate);
+        const service = await asBusiness(org, () =>
+            prisma.service.findFirst({
+                where: {
+                    id: body.serviceId,
+                    organizationId: org,
+                    deletedAt: null,
+                },
+                select: { name: true, timezone: true },
+            }),
+        );
+        if (!service) throw new NotFoundException("That service isn't here");
+        const run = await this.keep({
+            id: randomUUID(),
+            asker: gate,
+            tool,
+            spec,
+            turn: { conversationId: mine.id, turnId: `book:${randomUUID()}` },
+            input: {
+                service_id: body.serviceId,
+                starts_at: body.startsAt,
+                request_id: DRAFTING,
+            },
+            previous: null,
+            after: { name: service.name, updatedAt: null, fields: {} },
+            fields: [
+                {
+                    field: "service",
+                    label: labelOf("service"),
+                    old: null,
+                    new: service.name,
+                },
+                {
+                    field: "when",
+                    label: labelOf("when"),
+                    old: null,
+                    new: when(new Date(body.startsAt), service.timezone, "h12"),
+                },
+            ],
+            missing: ["customer_id"],
+        });
+        return run.card?.data as AskAiDraftCard;
+    }
 
     /**
      * A write tool's call in a turn: a draft card for the person, or a
@@ -139,6 +222,14 @@ export class DraftsService {
                 ? { ...(raw as Record<string, unknown>) }
                 : {};
         delete given.business;
+        // Undo's own field, never the model's (place_image puts a photo back with it).
+        delete given.restore;
+        if (spec.notYoursWords && !this.registry.allows(tool, asker.ctx)) {
+            const owner = await this.access.ownerName(org);
+            return refused(
+                `Say this to the person, in their language, and nothing else: "${spec.notYoursWords}${owner ? ` Ask ${owner} to put it on.` : ""} This didn't use a question." Make no card.`,
+            );
+        }
         if (!spec.targetOf) given.request_id = DRAFTING;
         const parsed = parseInProcess(tool, given);
         const draft: NewDraft = {
@@ -194,6 +285,9 @@ export class DraftsService {
                 output: `Nothing would change: ${spec.kind} ${targetId} is already like that. Tell the person.`,
             };
         }
+        const checked = await this.checksOf(asker, spec, parsed, draft.fields);
+        draft.checks = checked.checks;
+        draft.basedOn = checked.basedOn;
         return this.keep(draft);
     }
 
@@ -278,6 +372,26 @@ export class DraftsService {
             return this.refuse(row, kept, "changed", CHANGED);
         }
 
+        // Check this (RULES §5): every fact the business never gave is
+        // confirmed by the person, decided here, never by the browser.
+        if (spec.pageText) {
+            const { checks } = await this.checksOf(
+                asker,
+                spec,
+                input,
+                kept.card.fields,
+            );
+            const open = unconfirmed(checks, body.confirmed);
+            if (open.length) {
+                return refusedResult(
+                    kept.card,
+                    row.status,
+                    `Check ${open.map((c) => JSON.stringify(c.words)).join(", ")} first: nothing on your page or in Saroh says it.`,
+                    "missing",
+                );
+            }
+        }
+
         // One Confirm wins; a second, or one racing it, finds it taken.
         const confirmedAt = new Date();
         if (
@@ -317,6 +431,10 @@ export class DraftsService {
             row.tool === "update_order_status" && madeId
                 ? await this.lastStep(org, madeId)
                 : undefined;
+        const eventIds =
+            row.tool === "update_orders_status" && madeId
+                ? await this.lastSteps(org, madeId.split(","))
+                : undefined;
         const card: AskAiDraftCard = {
             ...kept.card,
             status: "confirmed",
@@ -337,6 +455,7 @@ export class DraftsService {
                         card,
                         applied,
                         ...(eventId ? { eventId } : {}),
+                        ...(eventIds ? { eventIds } : {}),
                     }),
                 },
             }),
@@ -345,11 +464,15 @@ export class DraftsService {
             outcome: create ? "added" : "done",
             card,
             words: create
-                ? [`Added ${card.targetName}.`, spec.addedNote]
+                ? [
+                      `${row.tool === "create_booking" ? "Booked" : "Added"} ${card.targetName}.`,
+                      spec.addedNote,
+                  ]
                       .filter(Boolean)
                       .join(" ")
-                : "Done.",
-            canUndo: !create && !!spec.undo,
+                : (spec.doneWords ?? "Done."),
+            // A create has no Undo, but a booking, which can be called off (AF 4).
+            canUndo: !!spec.undo,
             open: create && madeId ? { kind: spec.kind, id: madeId } : null,
         };
     }
@@ -365,7 +488,8 @@ export class DraftsService {
             row.status !== "CONFIRMED" ||
             !spec.undo ||
             !row.targetId ||
-            !kept.previous ||
+            // A create has nothing before it; an edit puts its before back.
+            (spec.targetOf && !kept.previous) ||
             !kept.applied
         ) {
             return refusedResult(
@@ -400,7 +524,11 @@ export class DraftsService {
                 "changed",
             );
         }
-        const plan = spec.undo(targetId, kept.previous, kept.applied);
+        const plan = spec.undo(
+            targetId,
+            kept.previous ?? kept.applied,
+            kept.applied,
+        );
         if ("cannot" in plan) {
             return refusedResult(
                 kept.card,
@@ -436,6 +564,44 @@ export class DraftsService {
                 words = back.told
                     ? "Put back. They've already been told."
                     : "Put back.";
+            } else if ("orderStages" in plan) {
+                const eventIds = kept.eventIds ?? {};
+                const ids = targetId.split(",");
+                if (ids.some((id) => !eventIds[id])) {
+                    throw new ToolError("No step to undo.");
+                }
+                const told = await runInOrgContext(org, async () => {
+                    await assertWorkspaceWrite(org, "wind-down");
+                    let anyTold = false;
+                    for (const id of ids) {
+                        const back = await this.kitchen.undoStage(
+                            asker.ctx,
+                            id,
+                            eventIds[id],
+                        );
+                        anyTold = anyTold || back.told;
+                    }
+                    await this.activity.record(asker, {
+                        tool: "update_orders_status",
+                        target: `order:${targetId}`,
+                        summary: `Undid ${ids.length} orders' steps.`,
+                    });
+                    return anyTold;
+                });
+                words = told
+                    ? "Put back. Some customers were already told."
+                    : "Put back.";
+            } else if ("bookingCancel" in plan) {
+                // The app's own cancel: its refund and notice rules apply.
+                await runInOrgContext(org, async () => {
+                    await assertWorkspaceWrite(org, "wind-down");
+                    await this.bookings.cancelBooking(asker.ctx, targetId);
+                    await this.activity.record(asker, {
+                        tool: "create_booking",
+                        target: `booking:${targetId}`,
+                        summary: `Undid a booking made from Ask AI: cancelled booking ${targetId}.`,
+                    });
+                });
             } else {
                 const inverse = this.registry.get(plan.tool) ?? tool;
                 const result = await this.registry.callInProcess(
@@ -665,6 +831,25 @@ export class DraftsService {
             : null;
     }
 
+    /** The new words' facts the business never gave (Check this). */
+    private async checksOf(
+        asker: McpCall,
+        spec: DraftSpec,
+        input: Record<string, unknown>,
+        fields: AskAiDraftField[],
+    ): Promise<{ checks: Fact[]; basedOn: string | null }> {
+        const pageText = spec.pageText;
+        if (!pageText) return { checks: [], basedOn: null };
+        const org = asker.ctx.organizationId;
+        const given = await asBusiness(org, async () =>
+            givenFacts(org, await pageText(this.reader(asker), input)),
+        );
+        return {
+            checks: checksFor(fields, given),
+            basedOn: basedOnFor(fields, given),
+        };
+    }
+
     private reader(asker: McpCall): ReadContext {
         return {
             ctx: asker.ctx,
@@ -708,6 +893,12 @@ export class DraftsService {
             refusal: d.refusal ?? null,
             note: d.spec.note ?? null,
             expiresAt: expiresAt.toISOString(),
+            ...(d.spec.pageText
+                ? {
+                      checks: (d.checks ?? []).map(({ key: _, ...c }) => c),
+                      basedOn: d.basedOn ?? d.spec.basedOn ?? null,
+                  }
+                : {}),
         };
         const row = {
             id: d.id,
@@ -737,10 +928,13 @@ export class DraftsService {
                 },
             }),
         );
+        const checking = d.checks?.length
+            ? ` The card marks ${d.checks.map((c) => JSON.stringify(c.words)).join(", ")} as Check this: facts the business never gave, which the person must confirm. Say so in one line.`
+            : "";
         return {
             output: d.refusal
                 ? `Saroh won't make this change: ${d.refusal.words} The person sees why on a card.`
-                : "Drafted. The person sees a card and confirms it; nothing is saved until they do.",
+                : `Drafted. The person sees a card and confirms it; nothing is saved until they do.${checking}`,
             card: { kind: "draft", data: card },
         };
     }
@@ -823,6 +1017,19 @@ export class DraftsService {
         );
     }
 
+    /** Each order's last kitchen step, for an Undo of several (AF 8). */
+    private async lastSteps(
+        org: string,
+        orderIds: string[],
+    ): Promise<Record<string, string> | undefined> {
+        const steps: Record<string, string> = {};
+        for (const id of orderIds) {
+            const step = await this.lastStep(org, id);
+            if (step) steps[id] = step;
+        }
+        return Object.keys(steps).length ? steps : undefined;
+    }
+
     /** The order's last kitchen step: what an Undo of a confirmed step names. */
     private async lastStep(
         org: string,
@@ -858,6 +1065,10 @@ interface NewDraft {
     fields: AskAiDraftField[];
     missing: string[];
     refusal?: Refusal;
+    /** Check this: new facts the business never gave. */
+    checks?: Fact[];
+    /** What the card says it is based on, from the facts it used. */
+    basedOn?: string | null;
 }
 
 const CHANGED =

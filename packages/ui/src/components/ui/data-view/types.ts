@@ -49,6 +49,13 @@ export interface DataColumn<TRow> {
     money?: boolean;
     /** A fixed width for the table column, e.g. "118px". Omit on the one flexible column. */
     width?: string;
+    /**
+     * Where the list (a phone) draws it: `under` the name with the other
+     * columns (the default), or at the row's `end`, stacked on the right
+     * as a figure people scan down — a price, what is in stock. Money
+     * leads the stack.
+     */
+    listPlace?: "under" | "end";
     /** Hide from the table only; useful for a list-only summary line. */
     tableHidden?: boolean;
     /**
@@ -141,6 +148,11 @@ export interface DataViewProps<TRow> {
      */
     initialFilterId?: string;
     isLoading?: boolean;
+    /**
+     * The screen's own row skeleton while `isLoading`, so it matches its
+     * route's loader (owner, 25 Nov). Left out: five plain bars.
+     */
+    loading?: ReactNode;
     error?: string | null;
     /**
      * What a row is, in the thing's own word, for counts and states:

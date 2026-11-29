@@ -242,6 +242,45 @@ describe("products (DB, U13)", () => {
         ).resolves.toBeDefined();
     });
 
+    it("lets only the free places through when archived products come back at once (04-F6)", async () => {
+        const b = await business("free");
+        const scope = await scopeOf(b);
+        await products.createIn(scope, { name: "Live", price: "10" });
+        const archived = [];
+        for (let i = 0; i < 5; i++) {
+            archived.push(
+                await products.createIn(scope, {
+                    name: `Old ${i}`,
+                    price: "10",
+                    status: "ARCHIVED",
+                }),
+            );
+        }
+        const rows = await prisma.product.findMany({
+            where: { id: { in: archived.map((p) => p.id) } },
+            select: { id: true, name: true, slug: true },
+        });
+        // Cap 3, one live: two places. Both the patch and the full save race.
+        const results = await Promise.allSettled(
+            rows.map((p, i) =>
+                i % 2 === 0
+                    ? products.patchIn(scope, p.id, { status: "PUBLISHED" })
+                    : products.updateIn(scope, p.id, {
+                          name: p.name,
+                          slug: p.slug,
+                          price: "10",
+                          status: "PUBLISHED",
+                      }),
+            ),
+        );
+        expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(2);
+        expect(
+            await prisma.product.count({
+                where: { organizationId: b.orgId, status: { not: "ARCHIVED" } },
+            }),
+        ).toBe(3);
+    });
+
     it("an import row that brings a product back from the archive counts as one more", async () => {
         const b = await business("free");
         const scope = await scopeOf(b);
@@ -475,6 +514,26 @@ describe("team members (DB, U13)", () => {
         });
         await expect(invite(asha)).resolves.toBeDefined();
     });
+
+    // 07 F4: a refused invite used to use up the mail budget too.
+    it("counts no invitation send for an invite the seats refuse", async () => {
+        const b = await business("free");
+        const sends = { take: jest.fn(() => Promise.resolve()) };
+        const counted = new OrganizationMembersService(
+            new AuditService(),
+            sends as never,
+        );
+        const invite = (email: string) =>
+            counted.invite(b.owner, { email, role: "MEMBER" } as never);
+        await invite(`${uniq("asha")}@example.test`);
+        await refused(invite(`${uniq("ravi")}@example.test`));
+        expect(sends.take).toHaveBeenCalledTimes(1);
+        expect(sends.take).toHaveBeenCalledWith(
+            b.orgId,
+            b.ownerId,
+            expect.stringContaining("asha"),
+        );
+    });
 });
 
 describe("bookable staff use team seats (DB, DEC-111, UX-053)", () => {
@@ -526,7 +585,7 @@ describe("integrations (DB, U13)", () => {
         const body = await refused(
             comms.connectProvider(b.owner, {
                 channel: "WHATSAPP",
-                provider: "TWILIO",
+                provider: "META",
                 credentials: { apiKey: "fake-key" },
             }),
         );

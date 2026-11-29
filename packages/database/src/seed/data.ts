@@ -105,6 +105,14 @@ export const CALENDAR_ONLY_EMAIL = "tara.calendar@saroh.dev";
 export const FOUNDER_EMAIL = "founder@saroh.dev";
 
 /**
+ * Kiran, who has just signed up: verified, in no business. Help's "Create
+ * your business" shots open Set up Saroh as them, as a first-time owner
+ * sees it (`e2e/marketing-shots`). Seeded on a database on this machine
+ * only (`seed/newcomer.ts`).
+ */
+export const NEWCOMER_EMAIL = "new.owner@saroh.dev";
+
+/**
  * Sam, Saroh staff: a Platform owner on the operator console (admin plan
  * U23), and in no business. The console's browser specs sign in as them
  * (`e2e/tests/admin-*.spec.ts`). Seeded on a database on this machine only
@@ -765,7 +773,7 @@ export const POSTS: readonly {
  * A second payment provider, the one Northwind takes money through.
  *
  * The RAZORPAY row the seed already writes is DISABLED, which on its own makes
- * `/settings/providers` report Payments as "Not working" — a true reading of a
+ * `/settings/integrations` report Payments as "Not working" — a true reading of a
  * merchant who has connected nothing that works. CASHFREE is a stand-in
  * connection (`stand-in-providers.ts`): CONNECTED on a throwaway database,
  * where the browser specs need Pay now, pay links and Send to work, and not

@@ -1,18 +1,19 @@
 "use client";
 
+import { IntentLink } from "@saroh/ui/intent-link";
 import { cn } from "@saroh/ui/lib/utils";
 import { MoreHorizontal } from "lucide-react";
-import Link from "next/link";
-import { usePathname } from "next/navigation";
 
 import type {
     NavCounts,
     NavRole,
 } from "@/components/shared/navigation/nav-items";
-import { navFor, navPathname } from "@/components/shared/navigation/nav-items";
+import { navFor } from "@/components/shared/navigation/nav-items";
 import type { MobileTab } from "@/lib/nav/mobile-nav";
 import { buildMobileNav } from "@/lib/nav/mobile-nav";
+import { useNavPathname } from "@/lib/nav/use-nav-pathname";
 import { CountBadge } from "@saroh/ui/count-badge";
+import { Skeleton } from "@saroh/ui/skeleton";
 import { TabBarSheet } from "./tab-bar-sheet";
 
 /**
@@ -26,7 +27,7 @@ import { TabBarSheet } from "./tab-bar-sheet";
  *
  * Built from `navFor` like the rail and the command menu, so role, permission
  * and module filtering are the same everywhere; `buildMobileNav` only decides
- * which rows get a seat. The shell pads its scroll container by
+ * which rows get a seat, in one order on every page (DEC-263). The shell pads its scroll container by
  * `--tab-bar-inset` (workspace.css) so nothing ends up underneath it.
  */
 export function TabBar({
@@ -39,7 +40,13 @@ export function TabBar({
     storefronts = null,
     stockTracked = null,
     kind,
+    pending = false,
+    userId,
 }: {
+    /** Whose menu: the More sheet's folds are this person's (DEC-279). */
+    userId?: string;
+    /** The modules aren't read yet: the tabs are skeleton pieces. */
+    pending?: boolean;
     /** What is being set up (DEC-070); see `navFor`. */
     kind?: string | null;
     /** The role as stored; see `navFor`. */
@@ -69,7 +76,7 @@ export function TabBar({
     });
     const nav = buildMobileNav({
         groups,
-        pathname: navPathname(usePathname(), groups),
+        pathname: useNavPathname(groups),
         counts,
         unread,
     });
@@ -86,13 +93,19 @@ export function TabBar({
                 "min-[760px]:hidden print:hidden",
             )}
         >
-            {nav.tabs.map((tab) => (
-                <TabLink key={tab.key} tab={tab} />
-            ))}
-            {nav.more ? (
+            {pending
+                ? Array.from({ length: 5 }, (_, i) => (
+                      <span key={i} aria-hidden className={tabClass(false)}>
+                          <Skeleton className="size-[21px] rounded-md" />
+                          <Skeleton className="h-2.5 w-10" />
+                      </span>
+                  ))
+                : nav.tabs.map((tab) => <TabLink key={tab.key} tab={tab} />)}
+            {nav.more && !pending ? (
                 <TabBarSheet
                     groups={nav.groups}
                     note={nav.note}
+                    userId={userId}
                     trigger={(open) => (
                         // While the sheet is open, More takes the current
                         // style: it is where you are.
@@ -163,7 +176,7 @@ function TabCount({ count }: { count: number }) {
 function TabLink({ tab }: { tab: MobileTab }) {
     const Icon = tab.icon;
     return (
-        <Link
+        <IntentLink
             href={tab.href}
             aria-current={tab.current ? "page" : "false"}
             aria-label={tabLabel(tab.label, tab.count, tab.current)}
@@ -179,6 +192,6 @@ function TabLink({ tab }: { tab: MobileTab }) {
                 <TabCount count={tab.count} />
             </span>
             <span className="max-w-full truncate">{tab.label}</span>
-        </Link>
+        </IntentLink>
     );
 }

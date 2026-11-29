@@ -1,10 +1,14 @@
 "use client";
 
+import {
+    PendingRegion,
+    useScreenGo,
+    useScreenLink,
+} from "@/components/shared/page/screen-pending";
 import { count as countOf, plural } from "@/lib/format/plural";
 import { Button } from "@saroh/ui/button";
 import { PageHeader } from "@saroh/ui/page-header";
 import { dismissToasts, showError, showUndo } from "@saroh/ui/toast";
-import { useRouter } from "next/navigation";
 import { useCallback, useRef, useState } from "react";
 
 import { countSaved } from "@/lib/stock/levels";
@@ -19,6 +23,7 @@ import {
 } from "@/lib/stock/screen";
 import { countStock, undoStock } from "@/lib/stock/screen-actions";
 import type { StockChecks, StockLevels, StockLog } from "@/lib/stock/service";
+import { useStockSave } from "@/lib/stock/use-stock";
 import type { DateRange } from "@/lib/views/date-range";
 import { useLeaveGuard } from "@saroh/ui/use-leave-guard";
 
@@ -41,6 +46,11 @@ type Tab = "levels" | "log" | "checks";
  * filters and pages are addresses; the count is this screen's own state
  * until saved, so what was typed on one page of Levels is still there on
  * the next.
+ *
+ * Before the first read (`levels` and `checks` null) the header, its
+ * buttons, the tabs and each list's toolbar are drawn and work; the rows
+ * are skeletons and the tabs' counts wait, and Count stock waits for the
+ * rows it counts (owner, 25 Nov).
  */
 export function StockScreen({
     business,
@@ -56,23 +66,31 @@ export function StockScreen({
     products,
     canWrite,
     pages,
+    reload,
 }: {
     business: string | null;
     tab: Tab;
     show: string;
     q: string;
-    levels: StockLevels;
-    needsYou: number;
+    /** Null until the first read lands. */
+    levels: StockLevels | null;
+    /** Null until the levels are read. */
+    needsYou: number | null;
     storefronts: { id: string; name: string }[];
-    checks: StockChecks | "failed";
+    checks: StockChecks | "failed" | null;
     log: StockLog | "failed" | null;
     logFilter: { kind: LogKindId; store: string; product: string } & DateRange;
     products: { id: string; name: string }[];
     canWrite: boolean;
     /** Each list's page and rows per page, as the address has them. */
     pages: StockPages;
+    /** Read the log or the checks again, after a failed read. */
+    reload: { log: () => void; checks: () => void };
 }) {
-    const router = useRouter();
+    const stock = useStockSave();
+    // The tabs, filters and pages change the address in place (DEC-259).
+    const go = useScreenGo();
+    const screenLink = useScreenLink();
     const [saving, setSaving] = useState(false);
     const [moving, setMoving] = useState(false);
     const [recording, setRecording] = useState(false);
@@ -92,7 +110,7 @@ export function StockScreen({
     // Cancel offers Undo, which puts the typed numbers back (`useCountMode`).
     const count = useCountMode({
         onBack: () => {
-            if (tab !== "levels") router.push(href({ tab: undefined }));
+            if (tab !== "levels") go(href({ tab: undefined }));
         },
     });
     const { counting, values, logSays, onValue } = count;
@@ -116,14 +134,17 @@ export function StockScreen({
         setSaving(true);
         let res: Awaited<ReturnType<typeof countStock>>;
         try {
-            res = await countStock({
-                counts: draft.entered.map((e) => ({
-                    ...parseCountKey(e.key),
-                    expected: e.expected,
-                    counted: e.counted,
-                })),
-                idempotencyKey: attempt.current,
-            });
+            res = await countStock(
+                {
+                    counts: draft.entered.map((e) => ({
+                        ...parseCountKey(e.key),
+                        expected: e.expected,
+                        counted: e.counted,
+                    })),
+                    idempotencyKey: attempt.current,
+                },
+                stock.orgId,
+            );
         } catch {
             // The count stays on screen, and its key with it: a retry of
             // one that landed isn't counted twice.
@@ -154,22 +175,24 @@ export function StockScreen({
         showUndo(
             countSaved(counted, changed),
             async () => {
-                const u = await undoStock({
-                    entryIds,
-                    idempotencyKey: crypto.randomUUID(),
-                });
-                router.refresh();
+                const u = await undoStock(
+                    { entryIds, idempotencyKey: crypto.randomUUID() },
+                    stock.orgId,
+                );
+                if (u.ok) await stock.saved();
                 return u;
             },
             notes.length ? { description: notes.join(" ") } : {},
         );
-        router.refresh();
+        await stock.saved();
     };
 
     const checkCount =
-        checks === "failed"
-            ? null
-            : Object.values(checks.counts).reduce((a, b) => a + b, 0);
+        checks === null
+            ? undefined
+            : checks === "failed"
+              ? null
+              : Object.values(checks.counts).reduce((a, b) => a + b, 0);
     // Both counts mean "this needs you now", so both wear the one
     // attention tone (Ink) and say so in their name: how many lines are
     // running low, how many checks are open. Checks that couldn't be read
@@ -184,31 +207,35 @@ export function StockScreen({
         {
             id: "levels",
             label: "Levels",
-            count: needsYou > 0 ? needsYou : undefined,
+            count: needsYou && needsYou > 0 ? needsYou : undefined,
             tone: "strong",
-            says: plural(needsYou, "needs you", "need you"),
+            says: plural(needsYou ?? 0, "needs you", "need you"),
         },
         { id: "log", label: "Log" },
         {
             id: "checks",
             label: "Checks",
             count:
-                checkCount === null
-                    ? null
-                    : checkCount > 0
-                      ? checkCount
-                      : undefined,
+                checkCount === undefined
+                    ? undefined
+                    : checkCount === null
+                      ? null
+                      : checkCount > 0
+                        ? checkCount
+                        : undefined,
             tone: "strong",
             says: plural(checkCount ?? 0, "check needs you", "checks need you"),
         },
     ];
 
+    // A filter, a page or a search changes the address in place, the rows
+    // greyed until it lands (the container's `ScreenPending`).
     return (
         <div className="flex flex-col gap-5">
             <PageHeader
                 holdsData="description"
                 className="mb-0"
-                breadcrumb={["Sell", "Stock"]}
+                breadcrumb={["Stock"]}
                 title="Stock"
                 description={stockSubline(business, storefronts) || undefined}
                 actions={
@@ -232,7 +259,8 @@ export function StockScreen({
                             ) : null}
                             <Button
                                 type="button"
-                                disabled={counting}
+                                // Counting is typed into the rows.
+                                disabled={counting || !levels}
                                 onClick={startCount}
                             >
                                 Count stock
@@ -245,17 +273,23 @@ export function StockScreen({
             <TabStrip
                 label="Stock views"
                 value={tab}
-                tabs={tabs.map((t) => ({
-                    value: t.id,
-                    label: t.label,
-                    href: href({ tab: t.id === "levels" ? undefined : t.id }),
-                    count: t.count,
-                    countTone: t.tone,
-                    countSays: t.says,
-                }))}
+                tabs={tabs.map((t) => {
+                    const to = href({
+                        tab: t.id === "levels" ? undefined : t.id,
+                    });
+                    return {
+                        value: t.id,
+                        label: t.label,
+                        href: to,
+                        onNavigate: screenLink(to),
+                        count: t.count,
+                        countTone: t.tone,
+                        countSays: t.says,
+                    };
+                })}
             />
 
-            <div className="flex flex-col gap-3.5">
+            <PendingRegion rows className="flex flex-col gap-3.5">
                 {tab === "levels" ? (
                     <>
                         {counting ? (
@@ -288,7 +322,7 @@ export function StockScreen({
                         />
                     </>
                 ) : null}
-                {tab === "log" && log ? (
+                {tab === "log" ? (
                     <LogList
                         log={log}
                         filter={logFilter}
@@ -296,6 +330,7 @@ export function StockScreen({
                         products={products}
                         href={href}
                         paging={pages.log}
+                        onRetry={reload.log}
                     />
                 ) : null}
                 {tab === "checks" ? (
@@ -303,9 +338,10 @@ export function StockScreen({
                         checks={checks}
                         href={href}
                         paging={pages.checks}
+                        onRetry={reload.checks}
                     />
                 ) : null}
-            </div>
+            </PendingRegion>
 
             {counting && tab === "levels" ? (
                 <CountBar

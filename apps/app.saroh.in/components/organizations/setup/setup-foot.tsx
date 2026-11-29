@@ -2,11 +2,12 @@
 
 import { authClient } from "@saroh/auth/client";
 import { Button } from "@saroh/ui/button";
+import { IntentLink } from "@saroh/ui/intent-link";
 import { ProgressBar } from "@saroh/ui/progress-bar";
-import Link from "next/link";
 
 import { accountsLoginUrl } from "@/lib/accounts";
 import { clearSetupDraft } from "@/lib/organizations/setup-steps";
+import { afterSignOut } from "@/lib/query/invalidate";
 
 /**
  * The foot of every setup step, in the same order on each: how far along
@@ -72,7 +73,7 @@ export function SetupFoot({
                         variant="ghost"
                         className="sm:-ml-4 sm:mr-auto"
                     >
-                        <Link href={backTo}>Back</Link>
+                        <IntentLink href={backTo}>Back</IntentLink>
                     </Button>
                 ) : null}
                 <Button
@@ -99,6 +100,7 @@ export function SetupFoot({
                         // The draft is this account's: it goes with it.
                         clearSetupDraft();
                         void authClient.signOut().then(() => {
+                            afterSignOut();
                             window.location.href = accountsLoginUrl;
                         });
                     }}

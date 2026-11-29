@@ -4,6 +4,7 @@ import { isSafeHref, resolveVariant } from "@saroh/block-contract";
 import { siteImage } from "../lib/site-image";
 import { cn } from "../lib/utils";
 import type { LookProps } from "../look-context";
+import { SiteLink } from "../site-link";
 import { listCard, listPhoto } from "./list-layout";
 import { RhythmGallery } from "./projects-rhythm";
 import { ProjectRows, projectsCount } from "./projects-rows";
@@ -162,6 +163,8 @@ function ProjectCard({ item, over }: { item: Project; over: boolean }) {
                     {...siteImage("below", {
                         src,
                         width: item.image?.width,
+                        placeholder: item.image?.placeholder,
+                        widths: item.image?.widths,
                         sizes: "(min-width: 1024px) 33vw, (min-width: 640px) 50vw, 100vw",
                     })}
                     className="mb-1.5 aspect-[4/3] w-full object-cover"
@@ -184,6 +187,8 @@ function ProjectRow({ item }: { item: Project }) {
                     {...siteImage("below", {
                         src,
                         width: item.image?.width,
+                        placeholder: item.image?.placeholder,
+                        widths: item.image?.widths,
                         sizes: "(min-width: 640px) 240px, 40vw",
                     })}
                     className={listPhoto}
@@ -215,6 +220,8 @@ function ProjectPlate({ item, src }: { item: Project; src: string }) {
                     {...siteImage("below", {
                         src,
                         width: item.image?.width,
+                        placeholder: item.image?.placeholder,
+                        widths: item.image?.widths,
                         sizes: "(min-width: 1024px) 33vw, (min-width: 640px) 50vw, 100vw",
                     })}
                     className="aspect-[4/3] w-full object-cover"
@@ -272,7 +279,7 @@ function ProjectWords({
                 </p>
             ) : null}
             {href ? (
-                <a
+                <SiteLink
                     href={href}
                     rel={/^https?:\/\//i.test(href) ? "noopener" : undefined}
                     className={linkClasses}
@@ -280,7 +287,7 @@ function ProjectWords({
                     {PROJECTS_LINK}
                     <span className="sr-only">: {title}</span>
                     <span aria-hidden="true">→</span>
-                </a>
+                </SiteLink>
             ) : null}
         </>
     );

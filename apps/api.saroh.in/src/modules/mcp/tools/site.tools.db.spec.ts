@@ -16,6 +16,7 @@ import { AuditService } from "../../audit/audit.service";
 import type { EntitlementService } from "../../billing/entitlement.service";
 import { FeatureFlagService } from "../../feature-flags/feature-flags.service";
 import { MediaService } from "../../media/media.service";
+import { mediaStorages } from "../../media/object-storage.provider";
 import type { OrgAction } from "../../organizations/organization-actions";
 import { OrganizationContextService } from "../../organizations/organization-context.service";
 import { SitePreviewLinksService } from "../../sites/site-preview-links.service";
@@ -50,8 +51,7 @@ const fetchImage = jest.fn();
 const deps: SiteToolDeps = {
     sites,
     previews: new SitePreviewLinksService(sites),
-    media: new MediaService(createMemoryStorage({})),
-    storage: createMemoryStorage({}),
+    media: new MediaService(mediaStorages(createMemoryStorage({}), null)),
     restorePoints: new RestorePointService(),
     queue: {
         enqueue: (input) =>
@@ -70,8 +70,6 @@ const requests = new PublishRequestsService(
     new TestReleasesService(sites, new FeatureFlagService()),
     new AuditService(),
 );
-// The media service and the tool share one store, as in Nest.
-deps.media = new MediaService(deps.storage);
 
 const registry = new McpToolRegistry(
     new McpActivityService(new AuditService()),
@@ -105,7 +103,7 @@ const data = <T = Record<string, unknown>>(r: Result) =>
     r.structuredContent as T;
 
 /** A business with a site made from the starter, connected as `role`. */
-async function connect(role: "OWNER" | "MEMBER" = "OWNER") {
+async function connect(role: "OWNER" | "MEMBER" | "REVIEWER" = "OWNER") {
     const org = await prisma.organization.create({
         data: { name: uniq("Rye Bakery"), slug: uniq("rye") },
     });
@@ -295,6 +293,63 @@ describe("MCP website tools (U11)", () => {
         });
         expect(bad.isError).toBe(true);
         expect(textOf(bad)).toContain("Next: Call get_page");
+    });
+
+    it("edit_section changes only a section's words, in the draft, never live (Ask AI's Apply)", async () => {
+        const { siteId, homeId, as } = await connect();
+        const live = await liveOf(siteId);
+        const before = await sectionsOf(homeId);
+        const hero = before.find((s) => s.type === "hero");
+        if (!hero?.key) throw new Error("The starter has no hero");
+        const r = await call(as, "edit_section", {
+            site_id: siteId,
+            page_id: homeId,
+            section_key: hero.key,
+            heading: "Bread from the wood oven",
+            button_label: "See today's loaves",
+        });
+        expect(r.isError).toBeFalsy();
+        const after = (await sectionsOf(homeId)).find(
+            (s) => s.key === hero.key,
+        );
+        const was = hero.content as Record<string, unknown>;
+        const now = after?.content as Record<string, unknown>;
+        expect(now.heading).toBe("Bread from the wood oven");
+        expect((now.cta as { label: string }).label).toBe("See today's loaves");
+        // Everything else as it was: the line under it, the button's link.
+        // A v1 starter hero's `href` is lifted to v2's `action` on touch
+        // (liftToLatest), pointing at the same place.
+        expect(now.subheading).toEqual(was.subheading);
+        const wasCta = was.cta as { href?: string; action?: unknown };
+        expect((now.cta as { action: unknown }).action).toEqual(
+            wasCta.action ?? { kind: "url", href: wasCta.href },
+        );
+        // The live site is untouched.
+        expect(await liveOf(siteId)).toBe(live);
+
+        const none = await call(as, "edit_section", {
+            site_id: siteId,
+            page_id: homeId,
+            section_key: "nope",
+            heading: "x",
+        });
+        expect(none.isError).toBe(true);
+    });
+
+    it("edit_section is refused to a Reviewer, as editing in the editor is", async () => {
+        const { siteId, homeId, as } = await connect("REVIEWER");
+        const hero = (await sectionsOf(homeId)).find((s) => s.type === "hero");
+        const r = await call(as, "edit_section", {
+            site_id: siteId,
+            page_id: homeId,
+            section_key: hero?.key ?? "x",
+            heading: "Not mine to change",
+        });
+        expect(r.isError).toBe(true);
+        expect(
+            (await sectionsOf(homeId)).find((s) => s.key === hero?.key)
+                ?.content,
+        ).toEqual(hero?.content);
     });
 
     it("prepares a publish without publishing: what goes live, preview, a link into Saroh, the token kept only as a digest", async () => {

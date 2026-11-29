@@ -91,6 +91,11 @@ export const TEAM_ALERT_TYPE = "team.alert";
  *   the one who did it. `change` "moved-away" and a "new" from a
  *   reassignment (#1157) are email only: the reassigning write put the
  *   bell's notice in their alerts already. Keyed to the event and person.
+ * - `social`: Saroh Social (`social-alerts.ts`): a channel that needs
+ *   reconnecting (`about` "channel", keyed to the channel and when it
+ *   started needing it), or a post that didn't go out on a channel
+ *   (`about` "post", keyed to the post and the run). Told once each, on
+ *   the Saroh Social row.
  * - `member`: a member cancelled or paused their own membership from their
  *   account (`eventId`, the SubscriptionEvent), or their bank cancelled its
  *   autopay (`mandateId`, once per mandate), DEC-174 U19 (#1150), on the
@@ -146,6 +151,16 @@ export type TeamAlertPayload =
     | { event: "review"; about: "approval"; approvalId: string }
     | { event: "review"; about: "note"; commentId: string }
     | { event: "review"; about: "release"; testReleaseId: string }
+    /** A post sent for approval (O7): its `sent` revision. */
+    | { event: "review"; about: "post"; revisionId: string }
+    | {
+          event: "review";
+          about: "change";
+          /** One of the rows asking (DEC-226, U9). */
+          changeApprovalId: string;
+          /** Whose changes were asked about: told alone. */
+          editorUserId: string;
+      }
     | { event: "webhook"; webhookEventId: string }
     | {
           event: "domain";
@@ -160,6 +175,14 @@ export type TeamAlertPayload =
           requestId: string;
           step: "asked" | "answered";
           notificationId: string;
+      }
+    | { event: "social"; about: "channel"; channelId: string; since: string }
+    | { event: "social"; about: "post"; postId: string; at: string }
+    | {
+          event: "social";
+          about: "deleted";
+          kind: "INSTAGRAM" | "FACEBOOK" | "THREADS";
+          at: string;
       }
     | {
           event: "site";

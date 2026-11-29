@@ -21,10 +21,11 @@ vi.mock("@/lib/customer-workspace/data-request-actions", () => ({
     closeDataRequestAction: (...a: unknown[]) =>
         closeDataRequestAction(...a) as unknown,
 }));
+// A finished request reads Customers again (React Query), never a page refresh.
 const refresh = vi.fn();
-const replace = vi.fn();
-vi.mock("next/navigation", () => ({
-    useRouter: () => ({ push: vi.fn(), replace, refresh }),
+const onFilter = vi.fn();
+vi.mock("@/lib/customers/use-customers", () => ({
+    useCustomerSave: () => ({ orgId: "org_1", saved: refresh }),
 }));
 const showSuccess = vi.fn();
 vi.mock("@saroh/ui/toast", () => ({
@@ -80,7 +81,10 @@ const UNLINKED: DataRequestRow = {
 };
 
 const s = stage();
-const view = (rows: DataRequestRow[] | null, filter: "open" | "all" = "open") =>
+const view = (
+    rows: DataRequestRow[] | null | undefined,
+    filter: "open" | "all" = "open",
+) =>
     s.render(
         <RequestsView
             heading={<h1>Customers</h1>}
@@ -88,6 +92,8 @@ const view = (rows: DataRequestRow[] | null, filter: "open" | "all" = "open") =>
             filter={filter}
             rows={rows}
             canRemove
+            onFilter={onFilter}
+            onChanged={refresh}
         />,
     );
 const row = (name: RegExp) =>
@@ -118,7 +124,7 @@ async function pressAndSettle(name: string, el: ParentNode | null) {
 
 beforeEach(() => {
     s.mount();
-    for (const m of [closeDataRequestAction, refresh, replace, showSuccess])
+    for (const m of [closeDataRequestAction, refresh, onFilter, showSuccess])
         m.mockReset();
 });
 afterEach(() => s.unmount());
@@ -140,6 +146,15 @@ describe("the Requests tab", () => {
         expect(s.text()).toContain("No open requests");
         view([], "all");
         expect(s.text()).toContain("No requests yet");
+    });
+
+    it("before the rows land, the frame and Show are here, the rows skeletons", () => {
+        view(undefined);
+        expect(s.text()).toContain("Customers");
+        expect(document.querySelector('[aria-label="Show"]')).not.toBe(null);
+        expect(document.querySelector('[data-shape="rows"]')).not.toBe(null);
+        expect(s.text()).not.toContain("No open requests");
+        expect(s.text()).not.toContain("Couldn't load requests");
     });
 
     it("a failed read says so with Try again, never an empty list", () => {
@@ -238,7 +253,7 @@ describe("Close without removal", () => {
         expect(closeDataRequestAction).toHaveBeenCalledWith(
             "cdr_1",
             "They asked us to keep it after all",
-            "c1",
+            "org_1",
         );
         expect(showSuccess).toHaveBeenCalledWith(
             "Request closed. We've emailed them.",

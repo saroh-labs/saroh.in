@@ -1,13 +1,13 @@
 "use client";
 
 import { Button } from "@saroh/ui/button";
+import { IntentLink } from "@saroh/ui/intent-link";
 import { Layers, Package, Search, Store } from "lucide-react";
-import Link from "next/link";
 
 import { newProductHref } from "@/lib/products/links";
 import type { EmptyCopy, ListQuery } from "@/lib/products/list-query";
 import { newCollectionHref } from "@/lib/products/list-query";
-import { newStorefrontHref } from "@/lib/stores/links";
+import { importProductsHref, newStorefrontHref } from "@/lib/stores/links";
 import { EmptyState } from "@saroh/ui/data-state";
 
 /** A business with no storefront: nothing to sell from yet. */
@@ -24,7 +24,9 @@ export function NoStorefront({ canWrite }: { canWrite: boolean }) {
             action={
                 canWrite ? (
                     <Button asChild>
-                        <Link href={newStorefrontHref}>New location</Link>
+                        <IntentLink href={newStorefrontHref}>
+                            New location
+                        </IntentLink>
                     </Button>
                 ) : undefined
             }
@@ -71,14 +73,24 @@ export function emptyState(
                 Show all products
             </Button>
         ) : empty.action === "add-product" && canWrite ? (
-            <Button asChild>
-                <Link href={newProductHref(storeId)}>New product</Link>
-            </Button>
+            // Both ways in (HPProductsEmptyDesk): one at a time, or a list.
+            <span className="flex flex-wrap justify-center gap-2">
+                <Button asChild>
+                    <IntentLink href={newProductHref(storeId)}>
+                        New product
+                    </IntentLink>
+                </Button>
+                <Button asChild variant="outline">
+                    <IntentLink href={importProductsHref(storeId)}>
+                        Import from a spreadsheet
+                    </IntentLink>
+                </Button>
+            </span>
         ) : empty.action === "new-collection" && canWrite ? (
             <Button asChild>
-                <Link href={newCollectionHref(query)} scroll={false}>
+                <IntentLink href={newCollectionHref(query)} scroll={false}>
                     New collection
-                </Link>
+                </IntentLink>
             </Button>
         ) : undefined;
     return {

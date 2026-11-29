@@ -25,6 +25,7 @@ import {
     cleanAddressInput,
     MAX_ADDRESS_LENGTH,
 } from "@/lib/organizations/address";
+import { useOrgIdOrNull } from "@/lib/query/org";
 import { createSite } from "@/lib/sites/actions";
 import type { NewSiteDefaults, Template } from "@/lib/sites/service";
 import type { TemplateKind } from "@saroh/templates";
@@ -34,6 +35,7 @@ import { lostNew, useLeaveGuard } from "@saroh/ui/use-leave-guard";
 
 import { TemplateChoice } from "@/components/sites/templates/template-choice";
 import { PAGE_FORM, toFirstError } from "@/lib/hooks/page-form";
+import { afterSettingsSave } from "@/lib/query/invalidate";
 import { TextLink } from "@saroh/ui/text-link";
 
 /**
@@ -104,7 +106,13 @@ export function CreateSiteForm({
     kind,
     modules = null,
     canSetTrade = false,
+    onRetry,
+    onCreated,
 }: {
+    /** Read the catalogue again (its own read, not the page's). */
+    onRetry?: () => void;
+    /** After the site was made: the Website reads are stale. */
+    onCreated?: () => void;
     /** `org:update`: with no trade, the picker offers to set it (DEC-216). */
     canSetTrade?: boolean;
     /** The catalogue; null when it could not be read (said, not hidden). */
@@ -127,6 +135,7 @@ export function CreateSiteForm({
     modules?: ModuleStates | null;
 }) {
     const router = useRouter();
+    const orgId = useOrgIdOrNull() ?? undefined;
     const listed = choice ? (templates ?? []) : [];
     const form = useForm<FormValues>({
         resolver: zodResolver(formSchema),
@@ -157,13 +166,16 @@ export function CreateSiteForm({
         )
             ? values.styleId
             : undefined;
-        const res = await createSite({
-            name: values.name,
-            subdomain: values.subdomain,
-            templateId: template?.id,
-            templateVersion: template?.version,
-            ...(styleId ? { styleId } : {}),
-        });
+        const res = await createSite(
+            {
+                name: values.name,
+                subdomain: values.subdomain,
+                templateId: template?.id,
+                templateVersion: template?.version,
+                ...(styleId ? { styleId } : {}),
+            },
+            orgId,
+        );
         if (!res.ok) {
             setSuggestion(res.suggestion ?? null);
             if (res.field === "subdomain" || res.field === "name") {
@@ -173,6 +185,9 @@ export function CreateSiteForm({
             }
             return;
         }
+        // The command menu's sites.
+        afterSettingsSave();
+        onCreated?.();
         router.push(`/sites/${res.data.siteId}`);
     }
 
@@ -296,7 +311,7 @@ export function CreateSiteForm({
                 ) : choice ? (
                     <NoTemplates
                         failed={templates === null}
-                        onRetry={() => router.refresh()}
+                        onRetry={() => onRetry?.()}
                     />
                 ) : (
                     <p className="text-sm text-muted-foreground">

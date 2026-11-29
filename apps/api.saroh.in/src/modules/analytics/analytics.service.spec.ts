@@ -7,6 +7,11 @@ jest.mock("@saroh/database", () => {
         prisma: {
             site: { findUnique: jest.fn() },
             siteLink: { findMany: jest.fn() },
+            socialPost: {
+                findMany: jest.fn(() =>
+                    Promise.resolve([{ ref: "social-abcdefghij" }]),
+                ),
+            },
             analyticsEvent: { create: jest.fn(), findFirst: jest.fn() },
             analyticsDailyAggregate: { findMany: jest.fn() },
         },
@@ -174,6 +179,20 @@ describe("AnalyticsService.ingestPublic — org derived from the Site", () => {
         expect(status).toBe(429);
         // The 429 short-circuits before a third write.
         expect(eventCreate).toHaveBeenCalledTimes(2);
+    });
+
+    // 03-L10: the key was the raw address, so every IPv6 address in one /64
+    // was a fresh window.
+    it("counts every address in one IPv6 /64 as one caller", async () => {
+        const service = new AnalyticsService(
+            new FixedWindowRateLimiter(2, 60_000),
+        );
+        wireSite();
+        await service.ingestPublic("site_1", viewInput, "2001:db8:1:2::1");
+        await service.ingestPublic("site_1", viewInput, "2001:db8:1:2::2");
+        await expect(
+            service.ingestPublic("site_1", viewInput, "2001:db8:1:2::3"),
+        ).rejects.toMatchObject({ status: 429 });
     });
 });
 
@@ -382,6 +401,21 @@ describe("AnalyticsService.ingestPublic — only the site's own links count as a
             },
             select: { label: true },
         });
+    });
+
+    it("keeps a Saroh Social post's ref as its business's label", async () => {
+        wireSite();
+        linkFindMany.mockResolvedValue([]);
+
+        expect(await stepWith("social-abcdefghij")).toEqual({
+            source: "instagram",
+            ref: "social-abcdefghij",
+        });
+        expect(prisma.socialPost.findMany).toHaveBeenCalledWith(
+            expect.objectContaining({
+                where: expect.objectContaining({ organizationId: "org_SITE" }),
+            }),
+        );
     });
 
     it("counts any other label under its group, never refusing the step", async () => {

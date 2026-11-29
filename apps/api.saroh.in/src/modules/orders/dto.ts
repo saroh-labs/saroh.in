@@ -34,6 +34,17 @@ export const LIST_TABS = ["all", "open", "refunded"] as const;
 export type ListTab = (typeof LIST_TABS)[number];
 
 /**
+ * How the list is ordered (DEC-265): newest placed first, or by when each
+ * order turns late, soonest first (the open view's default).
+ */
+export const LIST_SORTS = ["placed", "due"] as const;
+export type ListSort = (typeof LIST_SORTS)[number];
+
+/** Open orders placed a month ago or more: folded away, or alone. */
+export const LIST_OLDER = ["hide", "only"] as const;
+export type ListOlder = (typeof LIST_OLDER)[number];
+
+/**
  * How the money on an order stands, as one word for the row and the filter.
  * Derived from payments and refunds the way Order Detail's `refundStanding`
  * is, so the list and the order never disagree (`order-list-filters.ts`).
@@ -172,6 +183,9 @@ export class DeliveryAddressInput {
     country?: string | null;
 }
 
+/** The most of one item on a merchant's order line, as on an invoice line. */
+export const ORDER_LINE_QUANTITY_MAX = 9999;
+
 export class OrderItemInput {
     @Transform(trim)
     @IsString()
@@ -186,6 +200,9 @@ export class OrderItemInput {
     @Type(() => Number)
     @IsInt({ message: "Quantity must be a whole number" })
     @Min(1, { message: "Quantity must be at least 1" })
+    @Max(ORDER_LINE_QUANTITY_MAX, {
+        message: `Quantity is at most ${ORDER_LINE_QUANTITY_MAX}`,
+    })
     quantity!: number;
 }
 
@@ -359,6 +376,9 @@ export class OrderLineChangeInput {
 
     @IsInt({ message: "Quantity must be a whole number" })
     @Min(0, { message: "Quantity cannot be negative" })
+    @Max(ORDER_LINE_QUANTITY_MAX, {
+        message: `Quantity is at most ${ORDER_LINE_QUANTITY_MAX}`,
+    })
     quantity!: number;
 }
 
@@ -618,7 +638,24 @@ export class ListOrdersQuery {
     @IsISO8601({ strict: true }, { message: "since is an ISO date and time" })
     since?: string;
 
-    /** An order number or a customer's name; phone or email with `contact:read`. */
+    /** Newest placed first (the default), or by when each turns late. */
+    @IsOptional()
+    @IsIn(LIST_SORTS, { message: "Unknown sort" })
+    sort?: ListSort;
+
+    /**
+     * Open orders placed a month ago or more (DEC-265): "hide" leaves them
+     * out of the rows, "only" lists nothing else. The counts are the same
+     * either way, with `stale` counting them.
+     */
+    @IsOptional()
+    @IsIn(LIST_OLDER, { message: "older is hide or only" })
+    older?: ListOlder;
+
+    /**
+     * An order number, a customer's name or a product on it; phone or
+     * email with `contact:read`.
+     */
     @IsOptional()
     @Transform(blankToUndefined)
     @IsString()

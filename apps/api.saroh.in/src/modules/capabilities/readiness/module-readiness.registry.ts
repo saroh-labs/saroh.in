@@ -14,6 +14,7 @@ import { prisma } from "@saroh/database";
 
 import { KEYS_REFUSED } from "../../../common/providers/provider-attention";
 import { planTakesOnlinePayment } from "../../billing/online-payments-plan";
+import { sendable } from "../../communications/providers/provider.port";
 import { lacksWebhookSecret } from "../../payments/webhook-setup";
 import {
     SHOP_AWAITS_SELLS_FROM,
@@ -389,13 +390,13 @@ export class ModuleReadinessRegistry {
                         return attention(
                             PAYMENTS_KEYS_REFUSED,
                             "Your payment provider refused its keys. Enter them again to take payments.",
-                            "/settings/providers",
+                            "/settings/integrations",
                         );
                     if (rows.length > 0 && rows.every(lacksWebhookSecret))
                         return attention(
                             PAYMENTS_WEBHOOK_SECRET_MISSING,
                             "Payments can't be confirmed. Add the webhook signing secret to your payment provider's connection.",
-                            "/settings/providers",
+                            "/settings/integrations",
                         );
                     return active();
                 }
@@ -403,7 +404,7 @@ export class ModuleReadinessRegistry {
                     return attention(
                         "PAYMENTS_PROVIDER_DISABLED",
                         "A connected provider is disabled. Re-enable it to take payments.",
-                        "/settings/providers",
+                        "/settings/integrations",
                     );
                 // On a plan without online payments (catalogue row
                 // `payments`), Payments is the offline kind: invoices,
@@ -419,7 +420,7 @@ export class ModuleReadinessRegistry {
                 return setup(
                     "PAYMENTS_NO_PROVIDER",
                     "Connect a payment provider to accept payments.",
-                    "/settings/providers",
+                    "/settings/integrations",
                 );
             },
             deactivationBlockers: () => Promise.resolve([]),
@@ -445,15 +446,25 @@ export class ModuleReadinessRegistry {
                 if (connected > 0) {
                     // Refused keys on a live call (UX-012, FB-7): connected,
                     // but nothing sends until they are entered again.
+                    // A SendGrid, SMTP or Twilio row can't send either:
+                    // it is reconnected the same way (F2).
                     const rows = await this.db.communicationProvider.findMany({
                         where: { organizationId, status: CONNECTED },
-                        select: { attentionReason: true },
+                        select: {
+                            attentionReason: true,
+                            status: true,
+                            channel: true,
+                            provider: true,
+                        },
                     });
-                    if (rows.length > 0 && rows.every(keysRefused))
+                    if (
+                        rows.length > 0 &&
+                        rows.every((r) => keysRefused(r) || !sendable(r))
+                    )
                         return attention(
                             COMMUNICATIONS_KEYS_REFUSED,
                             "Your messaging provider refused its keys. Enter them again to send messages.",
-                            "/settings/providers",
+                            "/settings/integrations",
                         );
                     return active();
                 }
@@ -461,12 +472,12 @@ export class ModuleReadinessRegistry {
                     return attention(
                         "COMMUNICATIONS_PROVIDER_DISABLED",
                         "A connected provider is disabled. Re-enable it to send messages.",
-                        "/settings/providers",
+                        "/settings/integrations",
                     );
                 return setup(
                     "COMMUNICATIONS_NO_PROVIDER",
                     "Connect a provider to send messages.",
-                    "/settings/providers",
+                    "/settings/integrations",
                 );
             },
             deactivationBlockers: () => Promise.resolve([]),
@@ -505,9 +516,17 @@ export class ModuleReadinessRegistry {
             // that has sold has something to see before its site is visited.
             evaluate: async ({ organizationId }) => {
                 const where = { organizationId };
+                // Whether there is any, not how many: a busy site's count
+                // walks every event it has, on every module read.
                 const [events, aggregates, order, invoice] = await Promise.all([
-                    this.db.analyticsEvent.count({ where }),
-                    this.db.analyticsDailyAggregate.count({ where }),
+                    this.db.analyticsEvent.findFirst({
+                        where,
+                        select: { id: true },
+                    }),
+                    this.db.analyticsDailyAggregate.findFirst({
+                        where,
+                        select: { id: true },
+                    }),
                     this.db.order.findFirst({
                         where: { organizationId, paymentStatus: "PAID" },
                         select: { id: true },
@@ -517,7 +536,7 @@ export class ModuleReadinessRegistry {
                         select: { id: true },
                     }),
                 ]);
-                if (events > 0 || aggregates > 0 || order || invoice) {
+                if (events || aggregates || order || invoice) {
                     return active();
                 }
                 return setup(

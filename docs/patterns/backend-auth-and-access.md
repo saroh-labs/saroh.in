@@ -31,12 +31,12 @@ what the API allows.
 `OrgRole` has four values (`common/types/organization-context.ts`), and
 `organization-policy.ts` maps each to a closed set of actions.
 
-| Role       | What it may do                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `OWNER`    | Everything, including `org:delete`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `ADMIN`    | Everything except the owner-only powers: `org:delete`, `org:address:update`, `billing:manage` and `apikey:manage` (it reads Plan and billing with `billing:read`), and `webhook:manage`, which is the Owner's by default but may be given to an Admin as an extra or to a custom role (`OWNER_DEFAULT_ACTIONS`).                                                                                                                                                                                                                                                                                                                      |
-| `MEMBER`   | The read-only floor: `org:read`, `member:read`, `store:read`, `site:read`, `media:read`, `module:read`, and the diary — `booking:read`, `service:read`, `contact:read` (DEC-020) — plus `order:stage` (DEC-024, adopted): an order's kitchen view without money, and moving its stage; and the front desk (DEC-170): `booking:write` (book, mark Came / Didn't come, move, cancel) and `hours:write` (anyone's weekly hours, extra hours and time off); and `notification:read-own` (the alerts addressed to them alone, DEC-170). No leads, no pipeline, no money: "Paid now", desk payments and pay links also ask `invoice:write`. |
-| `REVIEWER` | `site:read`, `site:comment`, `site:approve` — and nothing else, not even the floor.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| Role       | What it may do                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `OWNER`    | Everything, including `org:delete`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `ADMIN`    | Everything except the owner-only powers: `org:delete`, `org:address:update`, `billing:manage` and `apikey:manage` (it reads Plan and billing with `billing:read`), and `webhook:manage`, which is the Owner's by default but may be given to an Admin as an extra or to a custom role (`OWNER_DEFAULT_ACTIONS`).                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `MEMBER`   | The read-only floor: `org:read`, `member:read`, `store:read`, `site:read`, `media:read`, `module:read`, and the diary — `booking:read`, `service:read`, `contact:read` (DEC-020) — plus `order:stage` (DEC-024, adopted): an order's kitchen view without money, and moving its stage; and the front desk (DEC-170): `booking:write` (book, mark Came / Didn't come, move, cancel) and `hours:write` (anyone's weekly hours, extra hours and time off); `notification:read-own` (the alerts addressed to them alone, DEC-170); and `calendar:connect-own` (their own Google Calendar, #1047, which Calendar only and every stored role that can change bookings hold too). No leads, no pipeline, no money: "Paid now", desk payments and pay links also ask `invoice:write`. |
+| `REVIEWER` | `site:read`, `site:comment`, `site:approve` — and nothing else, not even the floor.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 
 - **Current** — **REVIEWER is enumerated, never derived** (#276). The read-only
   floor includes the roster, the stores and the media library; a reviewer is an
@@ -387,7 +387,8 @@ what the API allows.
   cancel, outcome or pay link on another's booking is a 403 ("Your role
   changes only your own bookings."), and a booking by hand is with
   themselves. They hear no business-wide booking alerts. A new booking read
-  or write spreads the same. **Seats:** they use one, as everyone does
+  or write spreads the same, in whatever module it lives (Google
+  Calendar's meeting routes call `assertOwnBooking` too). **Seats:** they use one, as everyone does
   (DEC-155); an open invite naming a diary person with no login
   is that person, counted once (`countedOnDiary` in `billing/seats.ts`, read
   by metering, the invite's meter check and Team's count line).
@@ -591,10 +592,16 @@ adding)` (`billing/item-limits.ts`), under that thing's own lock. It is
   never capped, and the booking page reads `paused` before its form,
   DEC-095), in the business's
   month in its zone (many businesses at once: `billing/metering-across.ts`,
-  the same rules). The site's checkout is never refused (a soft cap,
-  OQ-8); a payment once captured never is (OQ-7). A catalogue cell marked
-  `soft` (storage, site visits) is soft wherever it's checked — counted and
-  told, never refused — whatever the call site passes. Websites (`sites`)
+  the same rules). Every path that makes an order (by hand, the site's
+  checkout, the storefront API, a treatment's visit order) follows the
+  orders cell: hard refuses past it, the site's customer told only that the
+  shop isn't taking more orders this month (`ORDERS_PAUSED`); soft counts
+  and tells (DEC-227). A payment once captured is never refused (OQ-7).
+  Storage follows its cell too, checked when an upload starts (at its
+  stated size, held while PENDING) and again at confirm (DEC-227). A
+  catalogue cell marked `soft` (site visits, and storage where a plan says
+  so) is soft wherever it's checked — counted and told, never refused —
+  and no call site makes a hard cell soft. Websites (`sites`)
   and places customers visit (`locations` → `shopLocations`, metered when a
   storefront's kind becomes SHOP) are the catalogue's where `enforcedRow`
   answers for the row; elsewhere the old one-website and `storefronts`
@@ -698,7 +705,35 @@ adding)` (`billing/item-limits.ts`), under that thing's own lock. It is
   API sends `origin: requestOrigin(await headers())`** (`@saroh/auth/origins`),
   as `apiFetch` and `adminFetch` do. A new server-side client that forgets it
   gets a 403 on every write. So does a Playwright test that writes through
-  `request`: put `origin: urls.APP_URL` in its headers.
+  `request`: put `origin: urls.APP_URL` in its headers. An `/admin` write
+  takes only the admin console's origin (`adminOrigins()`, from `ADMIN_URL`
+  or `BETTER_AUTH_URL`; an admin spec sends `urls.ADMIN_URL`), and in
+  production an API address with no edition serves no console.
+- **Current** — **A Saroh account code goes only where it can be used, and
+  only from accounts** (owner, 18 Nov 2026). A phone sign-in code on WhatsApp
+  goes only to a number already verified on an account; any other number
+  (no account, a phone saved without a verify, Saroh staff) gets nothing and
+  the same answer, after the same limits, ceiling and one lookup. The send
+  runs after the answer (`AccountPhoneService.start`, `settled()` in specs),
+  so neither timing nor a failed send tells the two apart. New people sign
+  up with email and add the phone in Account (`account/phone/start`, a
+  code to any new Indian number for the signed-in person, 5 a day); no path
+  makes an account or a session from a phone alone. The SMS widget is handed
+  out either way: its id is public and it sends from the browser, so its
+  stop stays the provider's own caps. The phone start routes
+  (`AccountsOriginGuard`) and Better Auth's code-mailing routes
+  (`refusedCodeMail`, all of `CODE_MAIL_PATHS` but the password sign-in)
+  refuse with 403 an `Origin`, or `Referer` without one, that isn't an
+  accounts site (`common/accounts-origins.ts`, from env), and a request with
+  neither. That is a cheap filter, not authentication: scripts set any
+  header. Turnstile for these sends is asked with the accounts hostnames,
+  so a token solved on a merchant site or saroh.tech (one key serves all
+  three) is refused. Merchant-site customer codes (`site-accounts/`) are a
+  different path and keep their own rules. **A sign-in step answers alike
+  for unknown, unproven and proven accounts**: anything that depends on the
+  account (a password sign-in's code mail and its cap, a site code with
+  email off) runs only after the credential is proven, or takes the same
+  limits, rows and time for every address (26 Nov 2026).
 - **Current** — **Frontend session reads keep "signed out" and "could not check"
   apart.** Edge middleware checks cookie presence only
   (`@saroh/auth/middleware`); Server Components use `requireSession()`, and only

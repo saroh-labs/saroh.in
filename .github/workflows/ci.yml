@@ -230,6 +230,10 @@ jobs:
       - name: mktemp templates
         run: pnpm run check:mktemp
 
+      # The Website area has one switch, the api's (DEC-240).
+      - name: Website area switch
+        run: pnpm run check:website-area-switch
+
       # No new hard-coded addresses in shared code (DEC-204)
       - name: Hard-coded domains
         run: pnpm run check:domains
@@ -258,6 +262,14 @@ jobs:
       - name: Native selects
         run: pnpm run check:native-selects
 
+      # An app's overlays are @saroh/ui's, never a hand-built dialog.
+      - name: Overlays
+        run: pnpm run check:overlays
+
+      # One of several in an app is @saroh/ui's, never a hand-built radio group.
+      - name: Choices
+        run: pnpm run check:choices
+
       # An address written in place is one Next's router follows (null state).
       - name: History state
         run: pnpm run check:history-state
@@ -269,6 +281,17 @@ jobs:
       # A server component never calls a "use client" module's function.
       - name: Client calls from the server
         run: pnpm run check:client-calls
+
+      # React Query's boundary (DEC-259): keys from domainKey in a queries
+      # file, fetchers that send the key's org, read routes built only with
+      # readRoute, every read with its freshness tier, and no router.refresh()
+      # on a React Query route.
+      - name: Query keys
+        run: pnpm run check:query-keys
+      - name: Read routes
+        run: pnpm run check:rq-routes
+      - name: No refresh on React Query routes
+        run: pnpm run check:rq-refresh
 
       # An IconButton is its own tooltip: no <Tip> drawing a second one.
       - name: Icon button tooltips
@@ -738,9 +761,14 @@ jobs:
       NEXT_PUBLIC_SOCIAL: "on"
       NEXT_PUBLIC_DEVELOPERS: "on"
       NEXT_PUBLIC_DOCS: "on"
+      NEXT_PUBLIC_WEBSITE_LIBRARY: "on"
       # Settings › API and AI apps, which the role specs list. Unset, as
       # production, hides it until the area ships (#1357).
       NEXT_PUBLIC_API_AREA: "on"
+      # The redesigned Website area (plan 2026-11-18-001), which the site
+      # specs walk: the api's switch, which the app asks (DEC-240). Unset,
+      # as production, keeps today's tabs and publishing.
+      WEBSITE_AREA: "on"
       # Share as a post and Create post (DEC-217), in the app and the API.
       # Unset, as production, hides the screens and the API answers 404.
       NEXT_PUBLIC_SHARE_POSTS: "on"
@@ -752,6 +780,8 @@ jobs:
       # Where the API's emails send someone to accounts: a staff invite's
       # link (admin plan U24) opens this stack's, never production's.
       ACCOUNTS_URL: http://localhost:3000
+      # The only origin the API takes an /admin write from: this stack's console.
+      ADMIN_URL: http://localhost:3006
       # Site sign-in (round-2 A9): every booking page asks for an emailed
       # code at the last step. The built apps have no development fallback
       # for the relay and code secrets, so the stack gets throwaway ones (the
@@ -767,6 +797,12 @@ jobs:
       # runner alike, so the account specs (the data-removal request among
       # them, review #25) run here instead of skipping themselves.
       SITE_ACCOUNT_AREA: "on"
+      # Many browser-test workers share one seeded login: the per-person
+      # request ceiling (04-F9) would refuse them. Off here only.
+      MEMBER_REQUESTS_PER_MINUTE: "0"
+      # Asha (`founder`) sets up a business in every setup spec, far past a
+      # person's set-ups a day (DEC-227). Off here only.
+      BUSINESS_CREATES_PER_DAY: "0"
       # The link preview spec serves its pages on this runner, which the
       # API's SSRF guard refuses; this test-only list lets it reach them.
       # The API refuses to boot with it under NODE_ENV=production.
@@ -781,6 +817,8 @@ jobs:
       # without calling Stripe; only the signed webhook settles. Test only,
       # as above; the stripe-checkout spec runs when it sees it too.
       STRIPE_FAKE: "1"
+      # A business's email keys connect without asking Resend (test only).
+      COMMS_KEYS_FAKE: "1"
       # Every real environment has a payments key, and sending an invoice
       # seals its pay link with it (D17): without one, Send answered 500 on
       # this stack. The same throwaway key the API specs use; it opens
@@ -791,6 +829,21 @@ jobs:
       # key is a throwaway too: it seals only this stack's test conversations.
       AI_PROVIDER_FAKE: "1"
       AI_TEXT_ENC_KEY: fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210 # gitleaks:allow (test key, this stack only)
+      # Saroh Social on an in-memory Meta (the social spec): connecting
+      # comes straight back with a made-up account, posts are kept in
+      # memory, nothing calls Meta. Test only, as above. Its key is a
+      # throwaway too: it seals only this stack's test channels.
+      SOCIAL_FAKE: "1"
+      # Connecting a channel sends Meta (the fake too) back to the API's own
+      # callback, built from this; unset, Connect answers 503.
+      API_PUBLIC_URL: http://localhost:3333
+      SOCIAL_ENC_KEY: 0011223344556677889900aabbccddeeff0011223344556677889900aabbccdd # gitleaks:allow (test key, this stack only)
+      # Google Calendar on an in-memory Google (the google-calendar spec):
+      # consent comes straight back, events and Meet links are made up,
+      # nothing calls Google. Test only, as above. Its key is a throwaway
+      # that seals only this stack's test connections.
+      GOOGLE_CALENDAR_FAKE: "1"
+      CALENDAR_ENC_KEY: 2233445566778899aabbccddeeff00112233445566778899aabbccddeeff0011 # gitleaks:allow (test key, this stack only)
 
     steps:
       - uses: actions/checkout@v4

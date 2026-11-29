@@ -297,6 +297,7 @@ describe("block rendering", () => {
     it("booking", async () => {
         const { container } = render(
             <BookingSection
+                siteId="site_1"
                 content={BLOCK_META.booking.fixtures.default as RenderedBooking}
             />,
         );
@@ -378,6 +379,30 @@ describe("block rendering", () => {
             />,
         );
         expect(container.innerHTML).toMatchSnapshot();
+    });
+
+    it("testimonials draw stars only when a quote has a rating", () => {
+        const { container } = render(
+            <TestimonialsSection
+                content={{
+                    ...(BLOCK_META.testimonials.fixtures
+                        .default as RenderedTestimonials),
+                    items: [
+                        { quote: "Quick.", name: "Sam", rating: 4 },
+                        { quote: "Kind.", name: "Ola" },
+                    ],
+                }}
+            />,
+        );
+        const stars = container.querySelectorAll("[data-review-stars]");
+        expect(stars).toHaveLength(1);
+        const first = stars[0];
+        expect(first.getAttribute("aria-label")).toBe("4 of 5 stars");
+        // Four filled and one outline: the count reads without colour.
+        expect(first.querySelectorAll('svg[fill="currentColor"]')).toHaveLength(
+            4,
+        );
+        expect(first.querySelectorAll('svg[fill="none"]')).toHaveLength(1);
     });
 
     it("contact", () => {
@@ -648,6 +673,7 @@ describe("the merchant's type (H1)", () => {
     it("sets the booking flow's headings in font-site-heading", () => {
         render(
             <BookingFlow
+                siteId="site_1"
                 page={PAGE}
                 apiUrl="https://api.test"
                 account={{
@@ -686,6 +712,7 @@ describe("the merchant's type (H1)", () => {
     it("sets the closed booking page's heading in font-site-heading", () => {
         render(
             <BookingFlow
+                siteId="site_1"
                 page={{ ...PAGE, open: false }}
                 apiUrl="https://api.test"
                 account={{

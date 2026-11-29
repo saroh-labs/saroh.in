@@ -92,7 +92,14 @@ export interface ShopListingCard {
      * itself the amount to pay (`cardSaving`).
      */
     saving?: MrpSaving | null;
-    image: { url: string; alt: string } | null;
+    /** Its photo; its own width, blur and copies' widths when made at upload (DEC-246). */
+    image: {
+        url: string;
+        alt: string;
+        width?: number | null;
+        placeholder?: string | null;
+        widths?: readonly number[] | null;
+    } | null;
     variantTitles: string[];
     /**
      * What the options are ("Size", DEC-073 #12). Absent from an API before
@@ -364,6 +371,10 @@ export default function ShopListing({
                                                         : "below",
                                                     {
                                                         src: p.image.url,
+                                                        width: p.image.width,
+                                                        placeholder:
+                                                            p.image.placeholder,
+                                                        widths: p.image.widths,
                                                         sizes: "(min-width: 1024px) 25vw, 50vw",
                                                     },
                                                 )}
@@ -393,11 +404,11 @@ export default function ShopListing({
                                         ) : null}
                                         {anyEyebrow ? (
                                             <span className="flex min-h-5 items-center gap-2">
-                                                <span className="text-site-muted min-w-0 flex-1 truncate text-[11.5px] font-bold uppercase tracking-[0.08em]">
+                                                <span className="text-site-muted min-w-0 flex-1 truncate text-[12px] font-bold uppercase tracking-[0.08em]">
                                                     {eyebrow}
                                                 </span>
                                                 {p.soldOut ? (
-                                                    <span className="bg-site-fg text-site-bg shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold">
+                                                    <span className="bg-site-fg text-site-bg shrink-0 rounded-full px-2 py-0.5 text-[12px] font-bold">
                                                         Sold out
                                                     </span>
                                                 ) : null}

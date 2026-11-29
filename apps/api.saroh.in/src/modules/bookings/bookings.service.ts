@@ -10,6 +10,7 @@ import type { Booking, Service } from "@saroh/database";
 import { Prisma, prisma } from "@saroh/database";
 import { IANAZone } from "luxon";
 
+import { LIST_LIMIT } from "../../common/store-list-query";
 import type { OrganizationContext } from "../../common/types/organization-context";
 import { ActivationEvents } from "../analytics/activation-events";
 import type { PricedItem, PriceHistoryPage } from "../audit/price-history";
@@ -20,6 +21,15 @@ import {
     serviceFacts,
 } from "../audit/price-history";
 import { assertPlanTakesOnlinePayment } from "../billing/online-payments-plan";
+import type { ReassignCalendarNote } from "../calendar-sync/calendar-target";
+import {
+    hasTarget,
+    reassignNote,
+    staffWithTargets,
+} from "../calendar-sync/calendar-target";
+import { takeGoogleChange } from "../calendar-sync/google-changes";
+import { resyncMeetAccess } from "../calendar-sync/meet-access";
+import { googleMeetReady } from "../calendar-sync/meet-ready";
 import { ModuleSetupService } from "../capabilities/setup/module-setup.service";
 import { redeemPackInTx } from "../class-packs/redeem-pack";
 import { assertBusinessDetails } from "../invoices/business-details";
@@ -33,7 +43,7 @@ import { OPENS_CHECKOUT } from "../payments/public-key";
 import { isValidSlotStart } from "./availability";
 import {
     CANT_USE_PACKS,
-    mayTakeDeskPayment,
+    readsMoney,
     requireBookingPower,
 } from "./booking-access";
 import type { PersonDiary } from "./booking-calendar";
@@ -46,7 +56,7 @@ import { isExpiredHold } from "./booking-hold";
 import type { WithoutIntakeNote } from "./booking-intake";
 import { intakeNoteFor } from "./booking-intake";
 import type { BookingMoney } from "./booking-money";
-import { bookingMoney, bookingPrice } from "./booking-money";
+import { bookingMoney, bookingPrice, payWords } from "./booking-money";
 import { moveFoundBooking } from "./booking-move";
 import { lockVisitOrderInTx, writeOutcomeInTx } from "./booking-outcome";
 import { bookingPayLinkInTx } from "./booking-pay-link";
@@ -81,6 +91,7 @@ import type {
     BookingOutcome,
     CreateServiceDto,
     LocationType,
+    MeetingLink,
     PaidWith,
     UpdateServiceDto,
 } from "./dto";
@@ -103,6 +114,7 @@ import type { ServiceView } from "./service-fields";
 import {
     assertDepositPriced,
     assertServiceChargeTakes,
+    isFreeService,
     toServiceView,
 } from "./service-fields";
 import { businessZone } from "./staff-availability";
@@ -172,6 +184,50 @@ export type BookingDetailView = (
     | Omit<BookingDetail, "order">
     | WithoutIntakeNote<Omit<BookingDetail, "order">>
 ) & { money: BookingMoney; treatment: TreatmentView | null };
+
+/**
+ * The booking as its viewer is sent it (DEC-098, DEC-274): the payment word
+ * everyone reads (`pay`); for a viewer who reads no money, no `money`, no
+ * `snapshot` (the price it froze) and the service's price nulled.
+ */
+export type BookingDetailShown =
+    | (BookingDetailView & { pay: BookingMoney["pay"] })
+    | (Omit<BookingDetailView, "money" | "snapshot"> & {
+          pay: Pick<BookingMoney["pay"], "word" | "how">;
+      });
+
+/**
+ * A refund line as a viewer who reads no money sees it: what happened
+ * ("Refunded to how they paid"), never how much or the refund's id.
+ */
+function withoutRefundMoney<E extends { type: string; data: unknown }>(
+    event: E,
+): E {
+    if (event.type !== "REFUNDED" && event.type !== "REFUND_FAILED") {
+        return event;
+    }
+    const data = event.data as { outcome?: unknown } | null;
+    return {
+        ...event,
+        data:
+            data && typeof data === "object" ? { outcome: data.outcome } : null,
+    };
+}
+
+/** {@link BookingDetailShown} of a booking, for this viewer. */
+export function detailFor(
+    ctx: OrganizationContext,
+    view: BookingDetailView,
+): BookingDetailShown {
+    if (readsMoney(ctx)) return { ...view, pay: view.money.pay };
+    const { snapshot: _terms, money, ...shown } = view;
+    return {
+        ...shown,
+        events: shown.events.map(withoutRefundMoney),
+        service: { ...shown.service, priceCents: null, gstRate: null },
+        pay: payWords(money.pay),
+    };
+}
 
 /** What the bookings calendar reads per booking (see {@link DiaryRow}). */
 const diarySelect = {
@@ -353,6 +409,9 @@ export class BookingsService {
         const location = resolveLocation(
             dto.locationType ?? "IN_PERSON",
             dto.meetingUrl ?? null,
+            dto.meetingLink ?? "MANUAL",
+            dto.meetingLink === "GOOGLE_MEET" &&
+                (await googleMeetReady(ctx.organizationId)),
         );
         const depositMode = dto.depositMode ?? "NONE";
         assertDepositPriced(dto.priceCents ?? null, depositMode);
@@ -395,6 +454,7 @@ export class BookingsService {
                     gstPriceMode: dto.gstPriceMode ?? null,
                     timezone: dto.timezone,
                     ...location,
+                    meetAccess: dto.meetAccess ?? null,
                     status: "ACTIVE",
                     visits: dto.visits ?? 1,
                     depositMode,
@@ -521,7 +581,13 @@ export class BookingsService {
         }
         if (dto.timezone !== undefined) data.timezone = dto.timezone;
         if (dto.status !== undefined) data.status = dto.status;
-        if (dto.locationType !== undefined || dto.meetingUrl !== undefined) {
+        if (
+            dto.locationType !== undefined ||
+            dto.meetingUrl !== undefined ||
+            dto.meetingLink !== undefined
+        ) {
+            const meetingLink =
+                dto.meetingLink ?? (service.meetingLink as MeetingLink);
             Object.assign(
                 data,
                 resolveLocation(
@@ -529,6 +595,9 @@ export class BookingsService {
                     dto.meetingUrl !== undefined
                         ? dto.meetingUrl
                         : service.meetingUrl,
+                    meetingLink,
+                    meetingLink === "GOOGLE_MEET" &&
+                        (await googleMeetReady(ctx.organizationId)),
                 ),
             );
         }
@@ -541,6 +610,14 @@ export class BookingsService {
             });
         }
         if (dto.visits !== undefined) data.visits = dto.visits;
+        if (
+            dto.meetAccess !== undefined &&
+            dto.meetAccess !== service.meetAccess
+        ) {
+            // Its upcoming Meets are synced again (L5): a Google change.
+            await takeGoogleChange(ctx);
+        }
+        if (dto.meetAccess !== undefined) data.meetAccess = dto.meetAccess;
         if (dto.showOnBookingPage !== undefined) {
             data.showOnBookingPage = dto.showOnBookingPage;
         }
@@ -602,6 +679,15 @@ export class BookingsService {
         const wasOnline =
             service.status === "ACTIVE" && service.showOnBookingPage;
         if (!wasOnline) await this.bookingPageFor(ctx, saved);
+        // Who may join changed: its upcoming Meets follow (DEC-233).
+        if (
+            dto.meetAccess !== undefined &&
+            dto.meetAccess !== service.meetAccess
+        ) {
+            await resyncMeetAccess(ctx.organizationId, {
+                serviceId: service.id,
+            });
+        }
         return toServiceView(
             saved,
             await loadPriceTerms(prisma, ctx.organizationId),
@@ -654,7 +740,8 @@ export class BookingsService {
 
     /**
      * Soft-delete a Service: set `deletedAt` + ARCHIVED so it stops accepting
-     * bookings while its historical bookings survive. `service:write`;
+     * bookings while its historical bookings survive, and take it off every
+     * team member who took it. `service:write`;
      * cross-tenant/missing → 404.
      */
     async removeService(
@@ -664,10 +751,20 @@ export class BookingsService {
         requireBookingPower(ctx, "service:write");
 
         const service = await this.requireOwnedService(ctx, serviceId);
-        await prisma.service.update({
-            where: { id: service.id },
-            data: { deletedAt: new Date(), status: "ARCHIVED" },
-        });
+        await prisma.$transaction([
+            prisma.service.update({
+                where: { id: service.id },
+                data: { deletedAt: new Date(), status: "ARCHIVED" },
+            }),
+            // Nobody takes it any more. Bookings keep their own staff and
+            // service, so their history doesn't hang on these links.
+            prisma.staffService.deleteMany({
+                where: {
+                    serviceId: service.id,
+                    organizationId: ctx.organizationId,
+                },
+            }),
+        ]);
         return { id: service.id, deleted: true };
     }
 
@@ -789,8 +886,8 @@ export class BookingsService {
     // ── Bookings (management) ──────────────────────────────────────────────
 
     /**
-     * List the org's bookings (optionally for one service), newest slot first.
-     * `booking:read`.
+     * List the org's bookings (optionally for one service), newest slot first,
+     * at most `LIST_LIMIT`. `booking:read`.
      *
      * The linked Contact travels with each row. A booking's `bookerName` is only
      * populated when someone typed one into the public form, so the management
@@ -821,6 +918,8 @@ export class BookingsService {
             // and read one booking at a time behind its gate.
             omit: { intakeNote: true },
             orderBy: { startAt: "desc" },
+            // The newest LIST_LIMIT slots; the calendar reads by date range.
+            take: LIST_LIMIT,
             include: {
                 contact: {
                     select: {
@@ -942,7 +1041,7 @@ export class BookingsService {
         }
         // Whoever may take payment at the desk sees what they take (DEC-098):
         // the figure follows the permission, not the role's name.
-        const money = allows(ctx, "payment:read") || mayTakeDeskPayment(ctx);
+        const money = readsMoney(ctx);
         return {
             from: from.toISOString(),
             to: to.toISOString(),
@@ -958,6 +1057,7 @@ export class BookingsService {
                 ),
                 people,
                 money,
+                now,
             ),
         };
     }
@@ -1125,6 +1225,38 @@ export class BookingsService {
     }
 
     /**
+     * Which visit this is for its customer (DEC-274): how many of their
+     * bookings at this business they came to before this one starts, and
+     * when the last of those was. One counted read; `booking:read` and
+     * `contact:read` (it is the person's history). Null with no contact.
+     */
+    async bookingVisits(
+        ctx: OrganizationContext,
+        bookingId: string,
+    ): Promise<{ before: number; lastAt: string | null } | null> {
+        requireBookingPower(ctx, "booking:read");
+        requireBookingPower(ctx, "contact:read");
+        const booking = await this.requireOwnedBooking(ctx, bookingId, "read");
+        if (!booking.contactId) return null;
+        const seen = await prisma.booking.aggregate({
+            where: {
+                organizationId: ctx.organizationId,
+                contactId: booking.contactId,
+                outcome: "ATTENDED",
+                status: { not: "CANCELLED" },
+                startAt: { lt: booking.startAt },
+                id: { not: booking.id },
+            },
+            _count: { _all: true },
+            _max: { startAt: true },
+        });
+        return {
+            before: seen._count._all,
+            lastAt: seen._max.startAt?.toISOString() ?? null,
+        };
+    }
+
+    /**
      * Move a booking to a different slot (#121).
      *
      * Cancelling was the only thing a merchant could do to a booking, so the
@@ -1215,7 +1347,7 @@ export class BookingsService {
         ctx: OrganizationContext,
         bookingId: string,
         input: { staffId: string; startAt?: string },
-    ): Promise<Booking> {
+    ): Promise<Booking & { googleCalendar?: ReassignCalendarNote }> {
         requireBookingPower(ctx, "booking:write");
         const booking = await this.requireOwnedBooking(ctx, bookingId);
         const person = await requireTeamPerson(
@@ -1247,7 +1379,15 @@ export class BookingsService {
                 { audience: "team" },
             );
         }
-        return moveFoundBooking(
+        const googleCalendar = await reassignNote(
+            ctx.organizationId,
+            booking.id,
+            person,
+        );
+        // Its event comes off one calendar and goes on another, a new
+        // Google invitation each time (L2): the Google change budget.
+        if (googleCalendar) await takeGoogleChange(ctx);
+        const moved = await moveFoundBooking(
             booking,
             service,
             startAt,
@@ -1257,6 +1397,7 @@ export class BookingsService {
                 reassign: { staffId: person.id, name: person.name },
             },
         );
+        return googleCalendar ? { ...moved, googleCalendar } : moved;
     }
 
     /**
@@ -1295,7 +1436,15 @@ export class BookingsService {
             startAt,
             opening,
         );
-        return { startAt: startAt.toISOString(), people };
+        // Whose bookings reach Google (DEC-233): the picker warns first.
+        const google = await staffWithTargets(ctx.organizationId);
+        return {
+            startAt: startAt.toISOString(),
+            people: people.map((p) => ({
+                ...p,
+                googleCalendar: google.has(p.id),
+            })),
+        };
     }
 
     /**
@@ -1363,6 +1512,7 @@ export class BookingsService {
             paidWith?: PaidWith;
             paidBy?: DeskMethod;
             subscriptionId?: string;
+            meetingLink?: "GOOGLE_MEET";
         },
     ): Promise<Booking> {
         requireBookingPower(ctx, "booking:write");
@@ -1405,6 +1555,23 @@ export class BookingsService {
         // Who can book it: "Your team" (Q5). The booking page reads only
         // its own tick.
         assertBookableByTeam(service);
+        // A free service (DEC-261) is booked with nothing to pay: no pack
+        // or membership is spent on it and nothing is taken. "Pays at the
+        // visit" from an older client is taken as no way at all.
+        const free = isFreeService(service);
+        if (
+            free &&
+            (withPack ||
+                withMembership ||
+                !!dto.paidBy ||
+                dto.paidWith === "PAID")
+        ) {
+            throw new BadRequestException({
+                message:
+                    "This service is free, so nothing is paid for it: no class pack, membership or payment.",
+                field: "paidWith",
+            });
+        }
         // A treatment is sold as one order (E9, DEC-050), paid on it: never
         // with a pack or a membership, and never without a storefront.
         const treatment = isTreatment(service);
@@ -1448,6 +1615,7 @@ export class BookingsService {
 
         // A customer, an email, or a name and phone (DEC-170).
         const booker = await handBooker(ctx, dto);
+        if (dto.meetingLink) booker.meetingLink = dto.meetingLink;
 
         // Its bill goes to an email (DEC-050): a contact with none is asked
         // for one.
@@ -1477,12 +1645,26 @@ export class BookingsService {
             undefined,
             opening,
         );
+        // Where = Google Meet (DEC-233): only where a Meet can be made.
+        if (
+            dto.meetingLink === "GOOGLE_MEET" &&
+            (service.capacity > 1 ||
+                !(await hasTarget(ctx.organizationId, person.staffId)))
+        ) {
+            throw new BadRequestException({
+                message:
+                    service.capacity > 1
+                        ? "Google Meet links are made for one-to-one bookings, not a class."
+                        : "Whoever takes it hasn't connected Google Calendar here, so Saroh can't make a Meet link.",
+                details: { field: "meetingLink" },
+            });
+        }
         // Paid now with how (DEC-170): written unpaid, then paid at the
         // desk on the same transaction, which marks it paid.
         const paidBy = dto.paidBy ?? null;
         const paidWith: PaidWith | null = withPack
             ? "PACK"
-            : paidBy
+            : paidBy || free
               ? null
               : (dto.paidWith ?? null);
 
@@ -1799,13 +1981,35 @@ export class BookingsService {
  * everyone who books online, so nothing that could run script or send them
  * somewhere unencrypted. Going back to in person drops the link rather than
  * leaving a credential lying in the row.
+ *
+ * Or a Google Meet link per booking (#1048, KTD8): GOOGLE_MEET needs no
+ * typed link once someone here has Google Calendar connected (`meetReady`);
+ * a typed one, when given, is still checked and is the fallback for a
+ * booking taken by someone who isn't. Not connected and no typed link is
+ * refused, as before.
  */
 export function resolveLocation(
     locationType: LocationType,
     meetingUrl: string | null,
-): { locationType: LocationType; meetingUrl: string | null } {
+    meetingLink: MeetingLink = "MANUAL",
+    meetReady = false,
+): {
+    locationType: LocationType;
+    meetingUrl: string | null;
+    meetingLink: MeetingLink;
+} {
     if (locationType === "IN_PERSON") {
-        return { locationType, meetingUrl: null };
+        return { locationType, meetingUrl: null, meetingLink: "MANUAL" };
+    }
+    if (!meetingUrl && meetingLink === "GOOGLE_MEET" && meetReady) {
+        return { locationType, meetingUrl: null, meetingLink };
+    }
+    if (!meetingUrl && meetingLink === "GOOGLE_MEET") {
+        throw new BadRequestException({
+            message:
+                "Connect Google Calendar to make Meet links, or add a meeting link",
+            details: { field: "meetingUrl" },
+        });
     }
     if (!meetingUrl) {
         throw new BadRequestException({
@@ -1831,7 +2035,7 @@ export function resolveLocation(
             details: { field: "meetingUrl" },
         });
     }
-    return { locationType, meetingUrl: parsed.toString() };
+    return { locationType, meetingUrl: parsed.toString(), meetingLink };
 }
 
 /** How early before the start the desk may check someone in. */

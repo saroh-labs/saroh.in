@@ -11,6 +11,7 @@ import { prismaErrorCode } from "../../common/prisma-errors";
 import type { ActivationEvents } from "../analytics/activation-events";
 import { planMeter } from "../billing/metering.service";
 import { bookingsPaused } from "../billing/plan-limit-errors";
+import { queueCalendarSyncInTx } from "../calendar-sync/queue-sync";
 import { isReservedContactEmail } from "../contacts/contact-email";
 import { phoneToFill } from "../customer-workspace/contact-phone-fill";
 import { resolveContact } from "../customer-workspace/resolve-contact";
@@ -84,6 +85,8 @@ export interface BookInput {
      * its snapshot, its job payload or a log.
      */
     intakeNote?: string;
+    /** A Google Meet of its own (DEC-233), chosen by the team on New booking. */
+    meetingLink?: "GOOGLE_MEET";
     /**
      * The tag the booking page's address carried when a QR code's scan
      * opened it (`qr-<code>`), as the page sent it. Only ever read by
@@ -663,6 +666,7 @@ export async function reserveInTx(
                 input.locationType,
             ),
             intakeNote: intakeNoteOf(input.intakeNote),
+            meetingLink: input.meetingLink ?? null,
             customerAccountId: by.account?.accountId ?? null,
             bookedOnline,
             sourceCode: by.sourceCode ?? null,
@@ -734,6 +738,12 @@ export async function reserveInTx(
                 eventId: booked.id,
             },
         },
+    });
+    // And copied to the Google Calendar of whoever takes it (#1047).
+    await queueCalendarSyncInTx(tx, {
+        organizationId,
+        bookingId: booking.id,
+        staffId: booking.staffId,
     });
 
     return booking;

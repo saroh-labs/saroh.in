@@ -1,10 +1,6 @@
 "use client";
 
-import type {
-    WebhookDeliveryView,
-    WebhookEndpointView,
-    WebhookEvent,
-} from "@saroh/api-contract";
+import type { WebhookEndpointView, WebhookEvent } from "@saroh/api-contract";
 import { Badge } from "@saroh/ui/badge";
 import { Button } from "@saroh/ui/button";
 import { CheckRow } from "@saroh/ui/check-row";
@@ -13,21 +9,20 @@ import { EmptyState } from "@saroh/ui/data-state";
 import { Field } from "@saroh/ui/field";
 import { FormSheet, FormSheetBody, FormSheetFoot } from "@saroh/ui/form-sheet";
 import { Input } from "@saroh/ui/input";
+import { IntentLink } from "@saroh/ui/intent-link";
 import { cn } from "@saroh/ui/lib/utils";
 import { listTable, ListTable, ListTableHead } from "@saroh/ui/list-table";
 import { Notice } from "@saroh/ui/notice";
 import { showError, showSuccess } from "@saroh/ui/toast";
 import { ChevronRight, Plus, Send } from "lucide-react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { runAction } from "@/lib/api/run-action";
 import { formatDate, formatDateTime } from "@/lib/format/datetime";
 import { relativeWhen } from "@/lib/notifications/when";
+import { asOrg, useSettingsSave } from "@/lib/settings/use-settings";
 import {
     createWebhook,
-    readDeliveries,
     removeWebhook,
     resendDelivery,
     rollWebhookSecret,
@@ -40,6 +35,8 @@ import {
     EVENT_WORDS,
     eventLabel,
 } from "@/lib/webhooks/events";
+import type { WebhookDelivery } from "@/lib/webhooks/queries";
+import { useWebhookDeliveries } from "@/lib/webhooks/use-webhooks";
 import { SecretOnce } from "./secret-once";
 
 export interface WebhooksProps {
@@ -112,7 +109,7 @@ export function Webhooks({
     docs,
     zone,
 }: WebhooksProps) {
-    const router = useRouter();
+    const save = useSettingsSave();
     const [openId, setOpenId] = useState<string | null>(null);
     const [adding, setAdding] = useState(false);
     const [secret, setSecret] = useState<string | null>(null);
@@ -136,13 +133,13 @@ export function Webhooks({
                 <p className="min-w-0 flex-1 basis-[280px] text-[13.5px] text-foreground/80">
                     Saroh tells your systems the moment something happens. The
                     address your payment provider sends updates to is in{" "}
-                    <Link
+                    <IntentLink
                         data-ph-unmask=""
-                        href="/settings/providers"
+                        href="/settings/integrations"
                         className="font-semibold underline underline-offset-[3px]"
                     >
-                        Settings › Providers
-                    </Link>
+                        Settings › Integrations
+                    </IntentLink>
                     .
                 </p>
                 <span className="text-[12.5px] text-muted-foreground">
@@ -268,7 +265,7 @@ export function Webhooks({
                 thing="secret"
                 onDone={() => {
                     setSecret(null);
-                    router.refresh();
+                    save.saved();
                 }}
             />
         </div>
@@ -368,6 +365,7 @@ function AddFields({
     events: WebhookEvent[];
     onAdded: (s: string) => void;
 }) {
+    const save = useSettingsSave();
     const [url, setUrl] = useState("https://");
     const [name, setName] = useState("");
     const [picked, setPicked] = useState<Set<string>>(new Set(events));
@@ -380,11 +378,14 @@ function AddFields({
             return setError("Choose at least one thing to tell it.");
         const res = await runAction(
             () =>
-                createWebhook({
-                    url: url.trim(),
-                    name: name.trim() || null,
-                    events: Array.from(picked) as WebhookEvent[],
-                }),
+                createWebhook(
+                    {
+                        url: url.trim(),
+                        name: name.trim() || null,
+                        events: Array.from(picked) as WebhookEvent[],
+                    },
+                    ...asOrg(save.orgId),
+                ),
             { setBusy },
         );
         if (!res) return;
@@ -470,7 +471,7 @@ function EndpointFields({
     onClose: () => void;
     onSecret: (secret: string) => void;
 }) {
-    const router = useRouter();
+    const save = useSettingsSave();
     const [enabled, setEnabled] = useState(e.enabled);
     const [name, setName] = useState(e.name ?? "");
     // Events it already sends stay listed even when the person can't add them.
@@ -483,28 +484,19 @@ function EndpointFields({
     const [testing, setTesting] = useState(false);
     const [rolling, setRolling] = useState(false);
     const [removing, setRemoving] = useState(false);
-    const [log, setLog] = useState<WebhookDeliveryView[] | null | "loading">(
-        "loading",
-    );
+    // Read once when the sheet opens on this address, held for the visit.
+    const deliveries = useWebhookDeliveries(e.id);
+    const log = deliveries.data
+        ? deliveries.data.deliveries
+        : deliveries.isError
+          ? null
+          : "loading";
     const turnedOff = endpointState(e) === "turned-off";
     const now = new Date();
 
     async function load() {
-        setLog("loading");
-        setLog(await readDeliveries(e.id).catch(() => null));
+        await deliveries.refetch();
     }
-    // Read once, when the sheet opens on this address.
-    useEffect(() => {
-        let live = true;
-        void readDeliveries(e.id)
-            .catch(() => null)
-            .then((rows) => {
-                if (live) setLog(rows);
-            });
-        return () => {
-            live = false;
-        };
-    }, [e.id]);
 
     async function submit() {
         setError(null);
@@ -512,25 +504,32 @@ function EndpointFields({
             return setError("Choose at least one thing to tell it.");
         const res = await runAction(
             () =>
-                updateWebhook(e.id, {
-                    name: name.trim() || null,
-                    events: Array.from(picked) as WebhookEvent[],
-                    // Only when changed: a test may have turned it on meanwhile.
-                    ...(enabled !== e.enabled ? { enabled } : {}),
-                }),
+                updateWebhook(
+                    e.id,
+                    {
+                        name: name.trim() || null,
+                        events: Array.from(picked) as WebhookEvent[],
+                        // Only when changed: a test may have turned it on meanwhile.
+                        ...(enabled !== e.enabled ? { enabled } : {}),
+                    },
+                    ...asOrg(save.orgId),
+                ),
             { setBusy },
         );
         if (!res) return;
         if (!res.ok) return setError(res.error);
         showSuccess(`${title(res.data)} saved.`);
         onClose();
-        router.refresh();
+        save.saved();
     }
 
     async function test() {
-        const res = await runAction(() => testWebhook(e.id), {
-            setBusy: setTesting,
-        });
+        const res = await runAction(
+            () => testWebhook(e.id, ...asOrg(save.orgId)),
+            {
+                setBusy: setTesting,
+            },
+        );
         if (!res) return;
         if (!res.ok) return showError(res.error);
         showSuccess(
@@ -542,7 +541,9 @@ function EndpointFields({
     }
 
     async function resend(id: string) {
-        const res = await runAction(() => resendDelivery(e.id, id));
+        const res = await runAction(() =>
+            resendDelivery(e.id, id, ...asOrg(save.orgId)),
+        );
         if (!res) return;
         if (!res.ok) return showError(res.error);
         showSuccess("Sent again.");
@@ -550,21 +551,26 @@ function EndpointFields({
     }
 
     async function roll() {
-        const res = await runAction(() => rollWebhookSecret(e.id), {
-            setBusy: setRolling,
-        });
+        const res = await runAction(
+            () => rollWebhookSecret(e.id, ...asOrg(save.orgId)),
+            {
+                setBusy: setRolling,
+            },
+        );
         if (!res) return;
         if (!res.ok) return showError(res.error);
         onSecret(res.data.secret);
     }
 
     async function remove() {
-        const res = await runAction(() => removeWebhook(e.id));
+        const res = await runAction(() =>
+            removeWebhook(e.id, ...asOrg(save.orgId)),
+        );
         if (!res) return false;
         if (!res.ok) return { ok: false, error: res.error };
         showSuccess(`${title(e)} is removed.`);
         onClose();
-        router.refresh();
+        save.saved();
         return true;
     }
 
@@ -753,7 +759,7 @@ function EndpointFields({
     );
 }
 
-function deliveryWords(d: WebhookDeliveryView): string {
+function deliveryWords(d: WebhookDelivery): string {
     if (d.status === "DELIVERED") return "Delivered";
     if (d.status === "PENDING")
         return d.attempts > 0

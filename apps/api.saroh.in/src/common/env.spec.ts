@@ -13,6 +13,10 @@ const DEPLOYED = {
     RENDERER_URL: "https://saroh.app",
     APP_URL: "https://app.saroh.in",
     EMAIL_FROM: "Saroh <noreply@saroh.in>",
+    ANALYTICS_IP_SALT: "a-test-salt",
+    SMTP_HOST: "email-smtp.example.test",
+    SMTP_USER: "user",
+    SMTP_PASS: "pass",
 };
 
 const missing = (source: Record<string, string | undefined>) => {
@@ -34,8 +38,54 @@ describe("the API's environment", () => {
                 RENDERER_URL: undefined,
                 APP_URL: undefined,
                 EMAIL_FROM: undefined,
+                ANALYTICS_IP_SALT: undefined,
+                SMTP_HOST: undefined,
+                SMTP_USER: undefined,
+                SMTP_PASS: undefined,
             }),
-        ).toEqual(["RENDERER_URL", "APP_URL", "EMAIL_FROM"]);
+        ).toEqual([
+            "RENDERER_URL",
+            "APP_URL",
+            "EMAIL_FROM",
+            "ANALYTICS_IP_SALT",
+            "SMTP_USER",
+            "SMTP_PASS",
+        ]);
+    });
+
+    // 07 F11: the mailer also reads the older names, and sends through
+    // Gmail with no host; an environment that mails today must still boot.
+    it("boots in production with the mailer's older names, and no host", () => {
+        expect(
+            missing({
+                ...DEPLOYED,
+                EMAIL_FROM: undefined,
+                SENDER_EMAIL_ID: "noreply@example.test",
+                SMTP_HOST: undefined,
+                SMTP_USER: undefined,
+                SMTP_PASS: undefined,
+                USER_ACCOUNT: "user",
+                USER_PASSWORD: "pass",
+            }),
+        ).toEqual([]);
+    });
+
+    // 03-L8: a base URL left set would send Saroh's provider keys there.
+    it("refuses the messaging providers' base URLs in production", () => {
+        expect(
+            missing({
+                ...DEPLOYED,
+                META_GRAPH_BASE_URL: "https://stub.example.com",
+                MSG91_BASE_URL: "https://stub.example.com",
+            }),
+        ).toEqual(["META_GRAPH_BASE_URL", "MSG91_BASE_URL"]);
+        expect(
+            missing({
+                ...BASE,
+                NODE_ENV: "test",
+                META_GRAPH_BASE_URL: "https://stub.example.com",
+            }),
+        ).toEqual([]);
     });
 
     it("refuses the link preview's test-only hosts in production", () => {
@@ -57,6 +107,15 @@ describe("the API's environment", () => {
         ]);
         expect(
             missing({ ...BASE, NODE_ENV: "test", STRIPE_FAKE: "1" }),
+        ).toEqual([]);
+    });
+
+    it("refuses Saroh Social's fake Meta in production", () => {
+        expect(missing({ ...DEPLOYED, SOCIAL_FAKE: "1" })).toEqual([
+            "SOCIAL_FAKE",
+        ]);
+        expect(
+            missing({ ...BASE, NODE_ENV: "test", SOCIAL_FAKE: "1" }),
         ).toEqual([]);
     });
 
@@ -121,5 +180,41 @@ describe("the export series' prefix (stage 9, KTD6)", () => {
         expect(
             parseEnv({ ...BASE, SAROH_INVOICE_PREFIX_GLOBAL: "GX" }).success,
         ).toBe(true);
+    });
+
+    // Global's media bucket (owner, 22 Nov 2026): all four or none.
+    describe("Global's media bucket", () => {
+        const GLOBAL = {
+            R2_ENDPOINT: "https://account.r2.example.test",
+            R2_GLOBAL_BUCKET: "global-media",
+            R2_GLOBAL_PUBLIC_BASE_URL: "https://media.example.test",
+            R2_GLOBAL_ACCESS_KEY_ID: "id",
+            R2_GLOBAL_SECRET_ACCESS_KEY: "secret",
+        };
+
+        it("boots with none of them, as development, local and CI do", () => {
+            expect(missing(BASE)).toEqual([]);
+        });
+
+        it("boots with all four and the endpoint", () => {
+            expect(missing({ ...BASE, ...GLOBAL })).toEqual([]);
+        });
+
+        it("refuses a partial set, naming each one missing", () => {
+            expect(
+                missing({
+                    ...BASE,
+                    R2_GLOBAL_BUCKET: "global-media",
+                    R2_GLOBAL_ACCESS_KEY_ID: "id",
+                }),
+            ).toEqual([
+                "R2_GLOBAL_PUBLIC_BASE_URL",
+                "R2_GLOBAL_SECRET_ACCESS_KEY",
+                "R2_ENDPOINT",
+            ]);
+            expect(
+                missing({ ...BASE, ...GLOBAL, R2_GLOBAL_BUCKET: undefined }),
+            ).toEqual(["R2_GLOBAL_BUCKET"]);
+        });
     });
 });

@@ -5,8 +5,8 @@ import { AbsentOr, AbsentValue } from "@saroh/ui/absent-value";
 import { Button } from "@saroh/ui/button";
 import { EmptyState } from "@saroh/ui/data-state";
 import { FailedRead } from "@saroh/ui/failed-read";
+import { IntentLink } from "@saroh/ui/intent-link";
 import { cn } from "@saroh/ui/lib/utils";
-import Link from "next/link";
 
 import { addedByHand, addedLine } from "@/lib/customer-workspace/added";
 import type { CustomerDetail } from "@/lib/customer-workspace/detail";
@@ -67,6 +67,27 @@ export function Overview({
     // list: the card is left out rather than drawn empty.
     const usual = favourites(rows);
     const saved = addressLine(d.contact);
+    // The bookings card only for someone who has booked (DEC-276); a read
+    // that failed still says so.
+    const booked =
+        d.bookings === null ||
+        (d.bookings !== undefined &&
+            (d.bookings.upcoming.length > 0 ||
+                d.bookings.past.length > 0 ||
+                (d.stats.bookings ?? 0) > 0));
+    const classes = d.stats.classesLeft !== undefined;
+    const bookingsBlock =
+        d.bookings !== undefined && (classes || booked) ? (
+            <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr))]">
+                {classes ? (
+                    <ClassesLeft d={d} now={now} onSell={onSellPack} />
+                ) : null}
+                {booked ? (
+                    <NextBooking d={d} now={now} onAll={onBookings} />
+                ) : null}
+            </div>
+        ) : null;
+    const buysFirst = orders && rows.length > 0;
     return (
         <div className="flex flex-col gap-4">
             {attention}
@@ -89,14 +110,9 @@ export function Overview({
                     <div className="text-[13.5px] leading-[1.5]">{saved}</div>
                 </section>
             ) : null}
-            {d.bookings !== undefined ? (
-                <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr))]">
-                    {d.stats.classesLeft !== undefined ? (
-                        <ClassesLeft d={d} now={now} onSell={onSellPack} />
-                    ) : null}
-                    <NextBooking d={d} now={now} onAll={onBookings} />
-                </div>
-            ) : null}
+            {/* Where they buy as well as book, what they buy comes first,
+                so a shop's customer never opens on a bookings card (DEC-276). */}
+            {buysFirst ? null : bookingsBlock}
             {orders && rows.length > 0 ? (
                 <>
                     <div className="grid gap-2.5 [grid-template-columns:repeat(auto-fit,minmax(min(160px,100%),1fr))]">
@@ -161,6 +177,7 @@ export function Overview({
                     </div>
                 </>
             ) : null}
+            {buysFirst ? bookingsBlock : null}
             {d.consent ? (
                 <section className={CARD} aria-label="Offers and news">
                     <div data-ph-unmask="" className={cn(LABEL, "mb-1.5")}>
@@ -286,7 +303,7 @@ function ClassesLeft({
                         </span>
                     </div>
                     {m ? (
-                        <Link
+                        <IntentLink
                             href={`/billing/subscriptions/${m.subscriptionId}`}
                             className="mt-2.5 block border-t border-foreground/10 pb-2 pt-2.5 text-foreground transition-colors duration-fast hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:text-foreground"
                         >
@@ -321,10 +338,10 @@ function ClassesLeft({
                                     {change}
                                 </div>
                             ) : null}
-                        </Link>
+                        </IntentLink>
                     ) : null}
                     {packs.map((p) => (
-                        <Link
+                        <IntentLink
                             key={p.name + p.sub}
                             href={p.href}
                             className="block border-t border-foreground/10 pb-2 pt-2.5 text-foreground transition-colors duration-fast hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:text-foreground"
@@ -348,7 +365,7 @@ function ClassesLeft({
                             >
                                 {p.sub}
                             </div>
-                        </Link>
+                        </IntentLink>
                     ))}
                     {!m && !packs.length ? (
                         <EmptyState

@@ -21,6 +21,12 @@ export interface PublicService {
      * price GST is added to.
      */
     gst?: GstOnPrice | null;
+    /**
+     * No time free to book in the next fortnight. Absent from an API that
+     * doesn't say: nothing is claimed. The cards and the menu then say "No
+     * times yet · Ask", and Book stays.
+     */
+    noTimesSoon?: boolean;
 }
 
 /**
@@ -35,16 +41,23 @@ export interface ServicesFeed {
      * list doesn't draw it all: the merchant chose some, or draws one card.
      */
     moreHref?: string | null;
+    /**
+     * The site's enquiry form, for "No times yet · Ask" on a service with
+     * nothing free soon. Absent: the words show without a link.
+     */
+    askHref?: string | null;
 }
 
 /**
  * A service's price as the list shows it: the price the business typed,
- * with "+ GST" after it when GST comes on top. Null for none to show.
+ * with "+ GST" after it when GST comes on top; "Free" for a free service
+ * (DEC-261), never "₹0". Null for none to show.
  */
 export function servicePriceWords(
     service: Pick<PublicService, "priceCents" | "currency" | "gst">,
     locale?: string,
 ): string | null {
+    if (service.priceCents === 0) return "Free";
     const price = formatPrice(service.priceCents, service.currency, locale);
     return price === null
         ? null
@@ -53,15 +66,13 @@ export function servicePriceWords(
 
 /**
  * A price as the looks say it (DEC-172, VD01, VA01): a free service is
- * "Free", never "₹0". Classic keeps {@link servicePriceWords}.
+ * "Free", never "₹0" — and since DEC-261 Classic says it too.
  */
 export function lookPriceWords(
     service: Pick<PublicService, "priceCents" | "currency" | "gst">,
     locale?: string,
 ): string | null {
-    return service.priceCents === 0
-        ? "Free"
-        : servicePriceWords(service, locale);
+    return servicePriceWords(service, locale);
 }
 
 /** "30 min", "1 hr", "1 hr 30 min". */

@@ -4,9 +4,9 @@ import { formatDate } from "@/lib/format/datetime";
 import { formatMoneyMajor } from "@/lib/format/money";
 import { AbsentOr } from "@saroh/ui/absent-value";
 import { Button } from "@saroh/ui/button";
+import { IntentLink } from "@saroh/ui/intent-link";
 import { cn } from "@saroh/ui/lib/utils";
 import { PageHeader } from "@saroh/ui/page-header";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
@@ -250,7 +250,7 @@ export function SubscriptionDetail({
     const rows = collectionRows(sub, now);
     const chargeRows =
         charges.state === "ok"
-            ? sortCharges(charges.data).map((c) => chargeRow(c, tz, now))
+            ? sortCharges(charges.data).map((c) => chargeRow(c, tz, now, sub))
             : [];
     const footer = [
         ran?.text,
@@ -273,14 +273,13 @@ export function SubscriptionDetail({
                     holdsData
                     className="mb-0"
                     breadcrumb={[
-                        "Payments",
-                        <Link
+                        <IntentLink
                             data-ph-unmask=""
                             key="list"
                             href="/billing/subscriptions"
                         >
-                            Subscriptions
-                        </Link>,
+                            Memberships
+                        </IntentLink>,
                         name,
                     ]}
                     title={name}

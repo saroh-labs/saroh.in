@@ -1,9 +1,7 @@
-import { OrderTickets } from "@/components/commerce/orders/order-tickets";
 import { OrderLocked } from "@/components/commerce/orders/orders-states";
+import { TicketsContainer } from "@/components/commerce/orders/tickets-container";
 import { orderLockedText, ordersAccess } from "@/lib/orders/access";
-import { readOrderQuickView } from "@/lib/orders/kitchen-service";
-import type { OrderRead } from "@/lib/orders/read";
-import { readTicketIds, ticketOrder } from "@/lib/orders/tickets";
+import { readTicketIds } from "@/lib/orders/tickets";
 import { resolveActiveOrganization } from "@/lib/organizations/service";
 import { requireSession } from "@/lib/session";
 
@@ -19,6 +17,9 @@ export const metadata = { title: "Print tickets" };
  * can't be read costs only its own ticket — the page says how many, and
  * the rest still print. Someone holding neither `order:read` nor
  * `order:stage` gets the locked card before anything is read.
+ *
+ * On React Query (DEC-259), loaded in the browser: the tickets' read
+ * (`/api/orders/tickets`) is `TicketsContainer`'s query.
  */
 export default async function TicketsPage({
     searchParams,
@@ -34,20 +35,7 @@ export default async function TicketsPage({
         return <OrderLocked text={orderLockedText(organization)} />;
     }
 
-    const ids = readTicketIds(params);
-    const reads = await Promise.all(
-        ids.map((id) =>
-            readOrderQuickView(id).catch(() => ({ ok: false as const })),
-        ),
-    );
-    const found: OrderRead[] = reads.flatMap((r) => (r.ok ? [r.order] : []));
-    const orders = ticketOrder(found);
-
-    return (
-        <OrderTickets
-            orders={orders}
-            noTicket={found.length - orders.length}
-            failed={ids.length - found.length}
-        />
-    );
+    // The ids the page reads, as the route takes them.
+    const ask = { ids: readTicketIds(params).join(",") };
+    return <TicketsContainer ask={ask} />;
 }

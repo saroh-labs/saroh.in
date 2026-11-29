@@ -12,7 +12,6 @@ import { FormSheet } from "@saroh/ui/form-sheet";
 import { couldntLoad } from "@saroh/ui/lib/state-copy";
 import { showError, showSuccess } from "@saroh/ui/toast";
 import { Check } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, useTransition } from "react";
 
 import { ViewerDate } from "@/components/shared/dates/viewer-date";
@@ -23,16 +22,18 @@ import { loadUnlinkedCustomers } from "@/lib/customers/actions";
 import { customerHref } from "@/lib/customers/links";
 import type { UnlinkedCustomer, UnlinkedPage } from "@/lib/customers/list";
 import { rowName, unlinkedText } from "@/lib/customers/list";
+import { useCustomerSave } from "@/lib/customers/use-customers";
 import { TextLink } from "@saroh/ui/text-link";
 
 /**
- * "12 paying customers aren't linked to a contact yet · Review" (C4).
+ * "12 paying customers aren't linked to a contact yet · Review one by one"
+ * (C4, DEC-275).
  *
  * C2 made a contact for every paying store customer — except where a
  * contact already held their email, because linking silently is what #120
- * refused. Those people aren't rows yet, so the list names them rather than
- * quietly showing fewer customers than there are. The notice goes when the
- * count reaches zero.
+ * refused. They are rows on the list, tagged Not linked (DEC-275); while
+ * nobody is linked yet this one card offers the review. The notice goes
+ * when the count reaches zero.
  */
 export function UnlinkedNotice({
     count,
@@ -59,12 +60,12 @@ export function UnlinkedNotice({
                         onClick={() => setOpen(true)}
                         className="shrink-0"
                     >
-                        Review
+                        Review one by one
                     </Button>
                 }
             >
-                {unlinkedText(count)}. Until they are, they aren&apos;t in this
-                list.
+                {unlinkedText(count)}. Linking gives each one a page with their
+                orders, what they owe and how to reach them.
             </PartialNotice>
             <UnlinkedSheet
                 open={open}
@@ -92,7 +93,7 @@ function UnlinkedSheet({
     store: string | null;
     canLink: boolean;
 }) {
-    const router = useRouter();
+    const { saved } = useCustomerSave();
     const [page, setPage] = useState(1);
     const [read, setRead] = useState<Read>({ state: "loading" });
     /** Linked while the sheet is open: customer id → the contact's name. */
@@ -202,7 +203,7 @@ function UnlinkedSheet({
                                 }));
                                 // The count, the notice and the rows
                                 // are read again behind the sheet.
-                                router.refresh();
+                                void saved();
                             }}
                         />
                     ))}
@@ -224,6 +225,7 @@ function UnlinkedItem({
     onLinked: (name: string) => void;
 }) {
     const [pending, start] = useTransition();
+    const { orgId } = useCustomerSave();
     const holder = c.holder;
     const holderName = holder ? rowName(holder) : null;
     const reach = [c.email, c.phone].filter(Boolean).join(" · ");
@@ -232,7 +234,7 @@ function UnlinkedItem({
         if (!holder || !holderName) return;
         start(async () => {
             const res = await runAction(() =>
-                linkCustomerAction(holder.contactId, c.customerId),
+                linkCustomerAction(holder.contactId, c.customerId, orgId),
             );
             if (!res) return;
             if (res.ok) {

@@ -6,9 +6,9 @@ import {
     Optional,
 } from "@nestjs/common";
 import { prisma } from "@saroh/database";
-import type { ObjectStorage } from "@saroh/object-storage";
 import { sanitizeSegment } from "@saroh/object-storage";
 
+import { IMAGE_MAX_BYTES } from "../../common/image-size";
 import {
     dayWords,
     moneyWords,
@@ -16,13 +16,15 @@ import {
 } from "../../common/words-format";
 import { PublicBookingsService } from "../bookings/public-bookings.service";
 import { PublicTimetableService } from "../bookings/public-timetable";
-import { FixedWindowRateLimiter } from "../bookings/rate-limiter";
 import { discountState } from "../discounts/discount-state";
 import { bpsToPercent } from "../discounts/serialize";
 import { MediaService } from "../media/media.service";
+import type { MediaStorages } from "../media/object-storage.provider";
 import { OBJECT_STORAGE } from "../media/object-storage.provider";
 import { parseGridQuery } from "../products/product-grid";
 import { PublicCatalogueService } from "../products/public-catalogue.service";
+import type { WindowLimiter } from "../rate-limits/shared-window";
+import { SharedRateLimiter } from "../rate-limits/shared-window";
 import { SitesService } from "../sites/sites.service";
 import { curatedFont, siteFamilies } from "./cards/card-fonts";
 import type { ShareOffer } from "./cards/card-model";
@@ -70,7 +72,7 @@ export function drawnHost(host: string): string {
 const RENDERS_PER_WINDOW = 60;
 const RENDER_WINDOW_MS = 60_000;
 /** The most of a photo read; one larger draws the tile. */
-const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
+const MAX_PHOTO_BYTES = IMAGE_MAX_BYTES;
 
 export const SHARE_KINDS = [
     "product",
@@ -164,10 +166,11 @@ export class PublicShareService {
         private readonly bookings: PublicBookingsService,
         private readonly timetable: PublicTimetableService,
         private readonly media: MediaService,
-        @Inject(OBJECT_STORAGE) private readonly storage: ObjectStorage,
+        @Inject(OBJECT_STORAGE) private readonly storages: MediaStorages,
         // Not a DI provider: a per-instance default tests can replace.
         @Optional()
-        private readonly limiter: FixedWindowRateLimiter = new FixedWindowRateLimiter(
+        private readonly limiter: WindowLimiter = new SharedRateLimiter(
+            "share-card-renders",
             RENDERS_PER_WINDOW,
             RENDER_WINDOW_MS,
         ),
@@ -181,7 +184,7 @@ export class PublicShareService {
         query: ShareQuery,
         visitor: string,
     ): Promise<Buffer> {
-        this.take(visitor);
+        await this.take(visitor);
         if (!(SHARE_KINDS as readonly string[]).includes(kind)) notFound();
         const site = await this.liveSite(siteId);
         const content = await this.content(
@@ -199,6 +202,55 @@ export class PublicShareService {
     }
 
     /**
+     * A live offer's words for a post's Offer card (W2), the same read
+     * the Offer picture draws (`offer`): what it is, how much off, until
+     * when, and its code. An ended or used-up offer is a 404 like any
+     * other miss, and the post then draws nothing in its place.
+     */
+    async offerWords(
+        siteId: string,
+        id: string,
+        visitor: string,
+    ): Promise<{
+        name: string;
+        headline: string;
+        until: string | null;
+        code: string;
+    }> {
+        // Not `take`: asked by the site's own server for every visitor at
+        // once (no visitor IP reaches us), where a per-visitor limit would
+        // starve it. Only offers a live post embeds are served, so there is
+        // nothing to find by guessing ids.
+        const site = await this.liveSite(siteId);
+        // Only an offer a live post of this site embeds is handed out: a
+        // code the merchant keeps private stays so, and an unpublished post
+        // stops serving its offers.
+        if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) notFound();
+        const embedded = await prisma.post.findFirst({
+            where: {
+                siteId: site.siteId,
+                currentPublicationId: { not: null },
+                currentPublication: {
+                    snapshot: {
+                        path: ["post", "content"],
+                        string_contains: `<div data-embed="offer" data-id="${id}"></div>`,
+                    },
+                },
+            },
+            select: { id: true },
+        });
+        if (!embedded) notFound();
+        const { name, offer } = await this.offer(site, id, visitor, null);
+        if (!offer) notFound();
+        return {
+            name,
+            headline: offer.headline,
+            until: offer.until ?? null,
+            code: offer.code ?? "",
+        };
+    }
+
+    /**
      * The booking page's card with the headline typed in the share sheet
      * (owner, 12 Nov 2026): for the business's own people only, through
      * `organizations/:id/share/book/image`, never the public route, so
@@ -210,7 +262,7 @@ export class PublicShareService {
         query: ShareQuery,
         visitor: string,
     ): Promise<Buffer> {
-        this.take(visitor);
+        await this.take(visitor);
         const site = await this.liveSite(await this.liveSiteId(organizationId));
         const content = await this.content(site, "book", "page", visitor, {
             headline: shareHeadlineOf(query.headline),
@@ -223,7 +275,7 @@ export class PublicShareService {
      * it has one. The id is the post's, unguessable.
      */
     async own(id: string, query: ShareQuery, visitor: string): Promise<Buffer> {
-        this.take(visitor);
+        await this.take(visitor);
         const post = await prisma.sharePost.findUnique({
             where: { id },
             select: {
@@ -254,6 +306,48 @@ export class PublicShareService {
         );
     }
 
+    /**
+     * Saroh Social's picture (plan saroh-social 2026-11-18-001, U5): a
+     * live item's card, or the business's own words (with its own photo,
+     * if any), on its live site's look, as a JPEG at full size. The item
+     * is read as its public page reads it, so a draft, hidden or expired
+     * one is a 404 here too. For the business's own people only (the
+     * posts service asks `social:post`); no visitor limit.
+     */
+    async socialCard(
+        organizationId: string,
+        card: {
+            kind: ShareKind | "own";
+            ref: string | null;
+            headline?: string | null;
+            mediaId?: string | null;
+            style: string;
+            size: "post" | "square";
+        },
+    ): Promise<Buffer> {
+        const site = await this.liveSite(await this.liveSiteId(organizationId));
+        const content: Content =
+            card.kind === "own"
+                ? {
+                      name: card.headline ?? "",
+                      price: null,
+                      photoMediaId: card.mediaId ?? null,
+                  }
+                : await this.content(
+                      site,
+                      card.kind,
+                      card.ref ?? "",
+                      `social:${organizationId}`,
+                      {},
+                  );
+        return this.draw(
+            site,
+            content,
+            { style: card.style, size: card.size },
+            "jpeg",
+        );
+    }
+
     /** The business's live site: its first, as the own post's picture reads it. */
     private async liveSiteId(organizationId: string): Promise<string> {
         const live = await prisma.site.findFirst({
@@ -269,8 +363,8 @@ export class PublicShareService {
         return live.id;
     }
 
-    private take(visitor: string): void {
-        if (!this.limiter.take(visitor)) {
+    private async take(visitor: string): Promise<void> {
+        if (!(await this.limiter.take(visitor))) {
             throw new HttpException(
                 "Too many requests. Try again shortly.",
                 429,
@@ -509,6 +603,7 @@ export class PublicShareService {
         site: LiveSite,
         content: Content,
         query: ShareQuery,
+        format: "png" | "jpeg" = "png",
     ): Promise<Buffer> {
         const families = siteFamilies(site.variables, site.look);
         const chosen = curatedFont(query.font);
@@ -550,6 +645,7 @@ export class PublicShareService {
                 heading: chosen ?? families.heading,
                 body: families.body,
             },
+            format,
         });
     }
 
@@ -574,8 +670,10 @@ export class PublicShareService {
             if (!key.startsWith(`org/${sanitizeSegment(organizationId)}/`)) {
                 return null;
             }
-            if (this.storage.getPublicUrl(key) !== url) return null;
-            return await this.storage.readObjectStart(key, MAX_PHOTO_BYTES);
+            // Read from the bucket that serves that address, whichever it is.
+            const storage = this.storages.servingUrl(key, url);
+            if (!storage) return null;
+            return await storage.readObjectStart(key, MAX_PHOTO_BYTES);
         } catch {
             return null;
         }

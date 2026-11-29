@@ -1,7 +1,10 @@
 import type { AskAiDraftKind } from "@saroh/api-contract";
+import type { SectionType } from "@saroh/block-contract";
+import { blockHeading } from "@saroh/block-contract";
 import { prisma } from "@saroh/database";
 
 import type { OrganizationContext } from "../../../common/types/organization-context";
+import { sectionWords } from "../../mcp/tools/section-words";
 import { money, when } from "../../mcp/tools/v1-bridge";
 import {
     customerById,
@@ -44,6 +47,10 @@ export interface ReadContext {
 export type UndoPlan =
     | { tool: string; input: Record<string, unknown> }
     | { orderStage: true }
+    /** Each order's step back, for several moved at once (AF 8). */
+    | { orderStages: true }
+    /** A booking made from Ask AI, cancelled the app's way (AF 4). */
+    | { bookingCancel: true }
     | { cannot: string };
 
 export interface DraftSpec {
@@ -66,6 +73,24 @@ export interface DraftSpec {
     note?: string;
     /** Said after a confirmed create, beside "Added". */
     addedNote?: string;
+    /** Said after a confirmed edit instead of "Done." */
+    doneWords?: string;
+    /**
+     * Check this (RULES §5): the words the business already says where the
+     * change lands (the edited section's own), read to tell given facts
+     * from new ones.
+     */
+    pageText?: (
+        r: ReadContext,
+        input: Record<string, unknown>,
+    ) => Promise<string>;
+    /** What the card says its suggestion is based on. */
+    basedOn?: string;
+    /**
+     * Said, in place of a card, to someone whose role can't make this
+     * change: what isn't theirs to change, as the boards word it.
+     */
+    notYoursWords?: string;
     undoNote?: string;
 }
 
@@ -81,6 +106,7 @@ const LABELS: Record<string, string> = {
     service: "Service",
     when: "When",
     customer: "Customer",
+    customer_id: "Who",
     items: "Items",
     total: "Total",
     notes: "Note",
@@ -93,6 +119,11 @@ const LABELS: Record<string, string> = {
     title: "Title",
     body: "Post",
     site: "Website",
+    heading: "Heading",
+    subheading: "Subheading",
+    button_label: "Button label",
+    photo: "Photo",
+    alt: "Alt text",
 };
 
 export function labelOf(field: string, currency?: string | null): string {
@@ -220,7 +251,7 @@ async function readBooking(
         updatedAt: b.updatedAt.toISOString(),
         fields: {
             service: b.service.name,
-            when: when(b.startAt, b.timezone),
+            when: when(b.startAt, b.timezone, "h12"),
             customer: b.bookerName,
             status: b.status.toLowerCase(),
         },
@@ -258,6 +289,26 @@ async function readOrder(
             notes: o.notes,
             stage: o.stage,
             status: o.status,
+        },
+    };
+}
+
+/** Several orders as one card (AF 8): `ids` is their ids, comma-joined. */
+export async function readOrders(
+    r: ReadContext,
+    ids: string,
+): Promise<TargetState | null> {
+    const states = await Promise.all(
+        ids.split(",").map((id) => readOrder(r, id)),
+    );
+    const all = states.filter((o): o is TargetState => !!o);
+    if (all.length !== states.length || all.length === 0) return null;
+    return {
+        name: all.map((o) => o.name.replace(/^Order /, "")).join(", "),
+        updatedAt: all.map((o) => o.updatedAt).join(","),
+        fields: {
+            stage: [...new Set(all.map((o) => o.fields.stage))].join(", "),
+            status: [...new Set(all.map((o) => o.fields.status))].join(", "),
         },
     };
 }
@@ -338,8 +389,212 @@ async function readBlogPost(
 
 const TELLS_CUSTOMER = "The customer is told when you confirm.";
 
+/** A section's draft id: `<siteId>:<pageId>:<sectionKey>`. */
+const sectionTarget = (input: Record<string, unknown>) =>
+    `${String(input.site_id)}:${String(input.page_id)}:${String(input.section_key)}`;
+const sectionIds = (id: string) => {
+    const [site_id = "", page_id = "", ...key] = id.split(":");
+    return { site_id, page_id, section_key: key.join(":") };
+};
+
+/** The page's sections as `get_page` gives them, content parsed. */
+async function pageSections(
+    r: ReadContext,
+    ids: { site_id: string; page_id: string },
+) {
+    const page = await r.read("get_page", ids);
+    if (!page) return null;
+    const sections = (page.sections ?? []) as {
+        section_key: string;
+        type: string;
+        content: { text: string } | null;
+    }[];
+    return {
+        title: (page.title as { text: string } | undefined)?.text ?? "",
+        sections: sections.map((s) => ({
+            key: s.section_key,
+            type: s.type,
+            text: s.content?.text ?? "",
+            content: s.content ? (JSON.parse(s.content.text) as unknown) : null,
+        })),
+    };
+}
+
+/** A section's words as the card shows them, read from the draft. */
+async function readSection(
+    r: ReadContext,
+    id: string,
+): Promise<TargetState | null> {
+    const ids = sectionIds(id);
+    const page = await pageSections(r, ids);
+    const section = page?.sections.find((s) => s.key === ids.section_key);
+    if (!page || !section) return null;
+    return {
+        name: `${page.title} · ${blockHeading(section.type as SectionType)}`,
+        updatedAt: null,
+        fields: sectionWords(section.content),
+    };
+}
+
+/**
+ * An image's place as a draft id (`place_image`): `section:<site>:<page>:<key>`,
+ * `product:<id>` or `post:<site>:<post>`. Its card shows the photo now and
+ * the photo after, as addresses the card draws as thumbnails.
+ */
+function placeTarget(input: Record<string, unknown>): string {
+    return input.target === "post_cover"
+        ? `post:${String(input.site_id)}:${String(input.post_id)}`
+        : `section:${sectionTarget(input)}`;
+}
+
+async function readPlace(
+    r: ReadContext,
+    id: string,
+): Promise<TargetState | null> {
+    const [kind, ...rest] = id.split(":");
+    const org = r.ctx.organizationId;
+    if (kind === "product") {
+        const p = await prisma.product.findFirst({
+            where: { id: rest.join(":"), organizationId: org },
+            select: {
+                name: true,
+                image: true,
+                updatedAt: true,
+                // The first photo's words: the card shows what the new one says.
+                images: {
+                    where: { kind: "photo" },
+                    orderBy: { position: "asc" },
+                    take: 1,
+                    select: { alt: true },
+                },
+            },
+        });
+        return p
+            ? {
+                  name: p.name,
+                  updatedAt: p.updatedAt.toISOString(),
+                  fields: {
+                      photo: p.image ?? null,
+                      alt: p.images[0]?.alt || null,
+                  },
+              }
+            : null;
+    }
+    if (kind === "post") {
+        const [siteId, postId] = rest;
+        const post = await prisma.post.findFirst({
+            where: { id: postId, siteId, site: { organizationId: org } },
+            select: { title: true, image: true, updatedAt: true },
+        });
+        return post
+            ? {
+                  name: post.title,
+                  updatedAt: post.updatedAt.toISOString(),
+                  fields: { photo: post.image ?? null },
+                  // Kept to put the earlier cover back on Undo.
+                  restore: { image: post.image ? { src: post.image } : null },
+              }
+            : null;
+    }
+    const ids = sectionIds(rest.join(":"));
+    const page = await pageSections(r, ids);
+    const section = page?.sections.find((s) => s.key === ids.section_key);
+    if (!page || !section) return null;
+    const image = (
+        section.content as {
+            image?: { src?: string; alt?: string } & Record<string, unknown>;
+        } | null
+    )?.image;
+    return {
+        name: `${page.title} · ${blockHeading(section.type as SectionType)}`,
+        updatedAt: null,
+        fields: { photo: image?.src ?? null, alt: image?.alt ?? null },
+        // The whole earlier photo, kept to put it back on Undo.
+        restore: { image: image ?? null },
+    };
+}
+
 /** The business write tools Ask AI drafts (Ask AI's `draftTools`). */
 export const DRAFT_SPECS: Readonly<Record<string, DraftSpec>> = {
+    edit_section: {
+        kind: "section",
+        targetOf: sectionTarget,
+        read: readSection,
+        undo(id, before, after) {
+            return {
+                tool: "edit_section",
+                input: { ...sectionIds(id), ...changed(before, after) },
+            };
+        },
+        note: "Applies to your website's draft. Visitors see it when you publish.",
+        doneWords: "Saved · goes live when you publish",
+        undoNote: "Put back in your draft.",
+        basedOn: "What you asked and this section's words now",
+        // Only the edited section's own words: a word planted in another
+        // section never makes a claim given here (review 07 B-L1).
+        async pageText(r, input) {
+            const page = await pageSections(r, {
+                site_id: String(input.site_id),
+                page_id: String(input.page_id),
+            });
+            return (
+                page?.sections.find((s) => s.key === String(input.section_key))
+                    ?.text ?? ""
+            );
+        },
+    },
+    place_image: {
+        kind: "image",
+        targetOf: placeTarget,
+        read: readPlace,
+        undo(id, before) {
+            const [kind, ...rest] = id.split(":");
+            // The earlier photo, whole, kept when the draft was made; none: take this one off.
+            const earlier = before.restore?.image;
+            const back =
+                earlier && typeof earlier === "object"
+                    ? { restore: earlier }
+                    : { clear: true };
+            if (before.fields.photo && !("restore" in back)) {
+                return { cannot: "The earlier photo can't be read back" };
+            }
+            if (kind === "post") {
+                const [site_id, post_id] = rest;
+                return {
+                    tool: "place_image",
+                    input: { target: "post_cover", site_id, post_id, ...back },
+                };
+            }
+            return {
+                tool: "place_image",
+                input: {
+                    target: "section",
+                    ...sectionIds(rest.join(":")),
+                    ...back,
+                },
+            };
+        },
+        notYoursWords: "Changing the website isn't part of your role.",
+        note: "It goes live when you publish.",
+        doneWords: "Saved",
+        undoNote: "Put back as it was.",
+        basedOn: "Your photo and where it goes",
+    },
+    place_product_photo: {
+        kind: "image",
+        targetOf: (input) => `product:${String(input.product_id)}`,
+        read: readPlace,
+        // Clear takes the first photo off: the one before it is first again.
+        undo: (id) => ({
+            tool: "place_product_photo",
+            input: { product_id: id.slice("product:".length), clear: true },
+        }),
+        notYoursWords: "Changing products isn't part of your role.",
+        note: "Shows in your shop as soon as you apply. The current photo moves to second.",
+        doneWords: "Saved",
+        undoNote: "Put back as it was.",
+        basedOn: "Your photo and where it goes",
+    },
     create_product: {
         kind: "product",
         madeOf: madeIn("product", "product_id"),
@@ -407,6 +662,10 @@ export const DRAFT_SPECS: Readonly<Record<string, DraftSpec>> = {
         madeOf: madeIn("booking", "booking_id"),
         read: readBooking,
         note: TELLS_CUSTOMER,
+        // A booking can be called off the same day, the app's way (AF 4).
+        undo: () => ({ bookingCancel: true }),
+        undoNote:
+            "Cancelled. They're told it's off, as when you cancel in the app.",
     },
     move_booking: {
         kind: "booking",
@@ -431,6 +690,13 @@ export const DRAFT_SPECS: Readonly<Record<string, DraftSpec>> = {
         read: readOrder,
         note: "The customer may be told the order's new step.",
         undo: () => ({ orderStage: true }),
+    },
+    update_orders_status: {
+        kind: "order",
+        targetOf: (input) => (input.order_ids as string[]).join(","),
+        read: readOrders,
+        note: "Customers may be told their order's new step.",
+        undo: () => ({ orderStages: true }),
     },
     create_customer: {
         kind: "customer",

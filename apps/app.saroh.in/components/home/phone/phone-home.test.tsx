@@ -19,6 +19,7 @@ import type {
     HomeNeedGroup,
     HomeTiles,
 } from "@/lib/home/service";
+import { HomeReadAgain } from "@/lib/home/use-home";
 import type { ReadyChecklist } from "@/lib/settings/ready";
 
 import { HomeDashboard } from "@/components/home/dashboard/home-dashboard";
@@ -323,9 +324,9 @@ describe("the phone Home, busy day (HPHome)", () => {
             host.querySelectorAll<HTMLAnchorElement>("[data-figure]"),
         ).map((a) => [a.textContent, a.getAttribute("href")]);
         expect(figures).toEqual([
-            ["₹8,240in today", "/billing/invoices?paid=today"],
+            ["7to pack, late", "/commerce/orders"],
             ["6bookings", "/calendar"],
-            ["7to pack", "/commerce/orders"],
+            ["₹8,240in today", "/billing/invoices?paid=today"],
         ]);
         expect(host.querySelector("[data-phone-next]")?.textContent).toContain(
             "Next: 11:30 am Sourdough basics",
@@ -462,13 +463,13 @@ describe("the day sheet (HPMore)", () => {
         expect(open?.textContent).toContain("Cake tasting");
     });
 
-    it("holds Mark arrived for Undo, even past closing the sheet", async () => {
+    it("holds Came for Undo, even past closing the sheet", async () => {
         draw(home());
         const next = host.querySelector<HTMLElement>("[data-phone-next]");
         await press(next);
         const arrive = Array.from(
             sheet()?.querySelectorAll("button") ?? [],
-        ).find((b) => b.textContent === "Mark arrived");
+        ).find((b) => b.textContent === "Came");
         await press(arrive);
         expect(sheet()?.textContent).toContain("Came at");
         expect(recordBookingOutcome).not.toHaveBeenCalled();
@@ -548,7 +549,7 @@ describe("the phone Home's states", () => {
         const labels = Array.from(host.querySelectorAll("[data-figure]")).map(
             (a) => a.getAttribute("data-figure"),
         );
-        expect(labels).toEqual(["bookings", "came", "toPack"]);
+        expect(labels).toEqual(["toPack", "bookings", "came"]);
         expect(text()).toContain("3 of 6");
         expect(text()).not.toContain("₹");
         expect(text()).toContain(
@@ -576,8 +577,31 @@ describe("the phone Home's states", () => {
             "Couldn't check overdue invoices just now",
         );
         expect(couldnt?.textContent).toContain("Try again");
-        await press(couldnt);
-        expect(refresh).toHaveBeenCalled();
+        // Home's reads again (DEC-259), as the container gives them.
+        const readAgain = vi.fn(() => Promise.resolve());
+        act(() =>
+            root.render(
+                <HomeReadAgain.Provider value={readAgain}>
+                    <PhoneHome
+                        home={home({
+                            needGroups: [ORDERS],
+                            needGroupsTotal: 13,
+                            unavailable: [
+                                {
+                                    moduleKey: "PAYMENTS",
+                                    label: "Overdue invoices",
+                                },
+                            ],
+                        })}
+                        setup={null}
+                        now={new Date()}
+                        insights
+                    />
+                </HomeReadAgain.Provider>,
+            ),
+        );
+        await press(host.querySelector<HTMLElement>("[data-couldnt-check]"));
+        expect(readAgain).toHaveBeenCalled();
     });
 
     it("getting set up leads with the setup card and says what will show", async () => {

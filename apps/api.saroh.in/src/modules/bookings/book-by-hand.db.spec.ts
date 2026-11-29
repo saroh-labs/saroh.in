@@ -28,6 +28,7 @@ import {
 } from "../../../test/lock-wait";
 import type { OrganizationContext } from "../../common/types/organization-context";
 import { isReservedContactEmail } from "../contacts/contact-email";
+import { FeatureFlagService } from "../feature-flags/feature-flags.service";
 import { lockWalkInPhone } from "../orders/walk-in-customer";
 import { resolveCapabilities } from "../organizations/organization-policy";
 import { StaffService } from "../staff/staff.service";
@@ -749,5 +750,167 @@ describe("New booking's times, the API (U8)", () => {
 
         const one = await bookings.availability(owner, facialId, from, to);
         expect(one.every((s) => s.placesLeft === undefined)).toBe(true);
+    });
+});
+
+describe("Where = Google Meet on New booking (DEC-233)", () => {
+    it("is refused for someone with no Google Calendar, and kept on the booking for someone with one", async () => {
+        const consultId = await makeService("Online consult");
+        await prisma.staffService.create({
+            data: {
+                organizationId: orgId,
+                staffId: raviStaffId,
+                serviceId: consultId,
+            },
+        });
+        await staff.replaceHours(
+            owner,
+            raviStaffId,
+            [0, 1, 2, 3, 4, 5, 6].map((dayOfWeek) => ({
+                dayOfWeek,
+                startMinute: 0,
+                endMinute: 1440,
+            })),
+        );
+        await expect(
+            bookings.bookByHand(owner, consultId, {
+                startAt: nextStart(),
+                bookerEmail: `meet-${tag}@example.com`,
+                staffId: raviStaffId,
+                meetingLink: "GOOGLE_MEET",
+            }),
+        ).rejects.toMatchObject({
+            status: 400,
+            response: { details: { field: "meetingLink" } },
+        });
+
+        const ravi = await prisma.staffMember.findUniqueOrThrow({
+            where: { id: raviStaffId },
+        });
+        const connection = await prisma.googleCalendarConnection.create({
+            data: {
+                organizationId: orgId,
+                membershipId: ravi.membershipId ?? "",
+                googleEmail: `ravi-${tag}@example.com`,
+                scopes: [
+                    "https://www.googleapis.com/auth/calendar.events.owned",
+                ],
+                calendars: {
+                    create: {
+                        organizationId: orgId,
+                        calendarId: "primary",
+                        name: "Ravi",
+                        writeTo: true,
+                    },
+                },
+            },
+        });
+        const isEnabled = FeatureFlagService.prototype.isEnabled;
+        const flag = jest
+            .spyOn(FeatureFlagService.prototype, "isEnabled")
+            .mockImplementation(function (
+                this: FeatureFlagService,
+                key,
+                ...rest
+            ) {
+                return key === "GOOGLE_CALENDAR"
+                    ? Promise.resolve(true)
+                    : isEnabled.call(this, key, ...rest);
+            });
+        try {
+            const booked = await bookings.bookByHand(owner, consultId, {
+                startAt: nextStart(),
+                bookerEmail: `meet-${tag}@example.com`,
+                staffId: raviStaffId,
+                meetingLink: "GOOGLE_MEET",
+            });
+            expect(booked.meetingLink).toBe("GOOGLE_MEET");
+        } finally {
+            flag.mockRestore();
+            await prisma.googleCalendarConnection.delete({
+                where: { id: connection.id },
+            });
+        }
+    });
+});
+
+describe("A free service, booked by hand (DEC-261)", () => {
+    it("books with nothing to pay, and an older client's 'at the visit' records no way", async () => {
+        const trial = await makeService("Free trial class", { priceCents: 0 });
+        const booked = await bookings.bookByHand(owner, trial, {
+            startAt: nextStart(),
+            bookerName: "Kiran Shah",
+            bookerPhone: "9845022222",
+            paidWith: "DESK",
+        });
+        expect(booked).toMatchObject({ status: "CONFIRMED", paidWith: null });
+        expect(
+            await prisma.invoice.count({ where: { bookingId: booked.id } }),
+        ).toBe(0);
+        const detail = await bookings.getBooking(owner, booked.id);
+        expect(detail.money).toMatchObject({
+            priceCents: 0,
+            paidOnlineCents: 0,
+            take: null,
+        });
+    });
+
+    it("refuses a payment, a class pack or a membership on it", async () => {
+        const trial = await makeService("Free first consult", {
+            priceCents: 0,
+        });
+        for (const pay of [
+            { paidWith: "PAID" as const, paidBy: "CASH" as const },
+            { useClassPack: true },
+        ]) {
+            await expect(
+                bookings.bookByHand(owner, trial, {
+                    startAt: nextStart(),
+                    bookerName: "Kiran Shah",
+                    bookerPhone: "9845033333",
+                    ...pay,
+                }),
+            ).rejects.toBeInstanceOf(BadRequestException);
+        }
+        expect(
+            await prisma.booking.count({ where: { serviceId: trial } }),
+        ).toBe(0);
+    });
+
+    it("reads an older zero-price booking 'at the desk' as Free, owing nothing", async () => {
+        const trial = await makeService("Free follow-up", { priceCents: 0 });
+        const made = await bookings.bookByHand(owner, trial, {
+            startAt: nextStart(),
+            bookerName: "Kiran Shah",
+            bookerPhone: "9845044444",
+        });
+        // As one booked before free services were told apart.
+        await prisma.booking.update({
+            where: { id: made.id },
+            data: { paidWith: "DESK" },
+        });
+        const range = {
+            from: new Date(made.startAt.getTime() - 3_600_000).toISOString(),
+            to: new Date(made.endAt.getTime() + 3_600_000).toISOString(),
+        };
+        const row = (await bookings.calendarBookings(owner, range)).diaries
+            .flatMap((d) => d.bookings)
+            .find((b) => b.id === made.id);
+        expect(row).toMatchObject({ free: true, paidWith: null, take: null });
+        // A Member is told it is free too, and never that it owes.
+        const theirs = (await bookings.calendarBookings(member, range)).diaries
+            .flatMap((d) => d.bookings)
+            .find((b) => b.id === made.id);
+        expect(theirs).toMatchObject({ free: true, toTake: false });
+        // A service with no price at all is not free.
+        const unpriced = (
+            await bookings.calendarBookings(owner, {
+                from: new Date(Date.now() - 365 * DAY).toISOString(),
+                to: new Date(Date.now() + 365 * DAY).toISOString(),
+            })
+        ).diaries
+            .flatMap((d) => d.bookings)
+            .filter((b) => b.serviceId === freeId);
+        for (const b of unpriced) expect(b.free).toBe(false);
     });
 });

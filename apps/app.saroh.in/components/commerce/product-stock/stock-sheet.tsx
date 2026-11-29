@@ -2,13 +2,14 @@
 
 import type { ButtonProps } from "@saroh/ui/button";
 import { Button } from "@saroh/ui/button";
+import { IntentLink } from "@saroh/ui/intent-link";
 import { cn } from "@saroh/ui/lib/utils";
 import { showError, showSuccess } from "@saroh/ui/toast";
 import { Pencil, Plus } from "lucide-react";
-import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 
+import { useQuickEdits } from "@/components/commerce/quick-edits/quick-edits";
 import { productEditHref } from "@/lib/products/links";
 import { MRP_LABEL } from "@/lib/products/mrp-label";
 import type { ProductOverview } from "@/lib/products/overview-rules";
@@ -140,7 +141,7 @@ export function StockSheet({
     first?: readonly string[];
 }) {
     const { product } = overview;
-    const router = useRouter();
+    const quick = useQuickEdits();
     // The keyboard starts in the first on-hand box: a merchant who came to
     // type a count isn't renaming a variant (audit, 16 Oct 2026). The rows
     // mark their counts `data-autofocus`, which the frame focuses first.
@@ -205,16 +206,22 @@ export function StockSheet({
         }
         setSaving(true);
         try {
-            const { stopped, failed, done } = await saveStockSheet(
-                product,
-                storeId,
-                plan,
+            // Through the page's quick edits (DEC-259): a price shows at
+            // once, and the page reads itself again once something landed.
+            const price = plan.product?.price;
+            const [{ r }] = await quick.run(
+                [product.id],
+                price ? { price } : {},
+                async () => {
+                    const r = await saveStockSheet(product, storeId, plan);
+                    return [{ ok: r.stopped === null, r }];
+                },
             );
+            const { stopped, failed, done } = r;
             if (stopped !== null) {
                 showError("Nothing was saved.", stopped);
                 return;
             }
-            router.refresh();
             if (failed.length > 0) {
                 // Keep what landed, so trying again sends only the rest.
                 const next = foldSaved(was, draft, plan, done);
@@ -307,13 +314,13 @@ export function StockSheet({
                         Save first, then add a {optionNoun(word)} in the editor.
                     </p>
                 ) : (
-                    <Link
+                    <IntentLink
                         href={productEditHref(storeId, product.id, "variants")}
                         className="mt-2.5 inline-flex h-8 items-center gap-1 rounded-lg border border-dashed border-border-strong px-3 text-[12.5px] font-semibold text-neutral-700 hover:bg-muted coarse:min-h-11 dark:text-muted-foreground"
                     >
                         <Plus aria-hidden className="size-3.5" />
                         Add a {optionNoun(word)}
-                    </Link>
+                    </IntentLink>
                 )
             ) : null}
             {may.canWrite && product.variants.length > 0 ? (

@@ -9,7 +9,7 @@ import { useRef, useState } from "react";
 
 import { StatusBadge } from "@/components/shared/lists/status-badge";
 import { callName } from "@/lib/services/call-name";
-import type { ServiceDraft, ServiceField } from "@/lib/services/service-editor";
+import type { ServiceDraft, ServiceField } from "@/lib/services/editor";
 import {
     changedSections,
     chargedAsSaved,
@@ -18,7 +18,7 @@ import {
     problemFor,
     savedMessage,
     serviceFieldProblems,
-} from "@/lib/services/service-editor";
+} from "@/lib/services/editor";
 import {
     addedMessage,
     gapsLine,
@@ -26,13 +26,10 @@ import {
     sameNameAs,
     summaryLine,
     withSameName,
-} from "@/lib/services/service-form";
-import {
-    hoursNotSaved,
-    startingHours,
-} from "@/lib/services/service-hours-draft";
-import type { PanelKey } from "@/lib/services/service-panels";
-import { detailRows, PANEL_FIELDS } from "@/lib/services/service-panels";
+} from "@/lib/services/form";
+import { hoursNotSaved, startingHours } from "@/lib/services/hours-draft";
+import type { PanelKey } from "@/lib/services/panels";
+import { detailRows, PANEL_FIELDS } from "@/lib/services/panels";
 import { zoneShortName } from "@/lib/services/time-picker";
 import { ConfirmDialog } from "@saroh/ui/confirm-dialog";
 import { useSaveShortcut } from "@saroh/ui/lib/keyboard-save";
@@ -43,7 +40,7 @@ import { DetailPanel } from "./detail-panel";
 import type { EditorProps } from "./editor-props";
 import { BackToServices } from "./editor-props";
 import { NewServiceFoot, NewServiceSide } from "./new-service-side";
-import { useServiceSave } from "./use-service-save";
+import { useServiceEditorSave } from "./use-service-save";
 
 /** The five questions' own fields: a problem in any keeps More closed. */
 const QUESTIONS: readonly ServiceField[] = [
@@ -68,7 +65,7 @@ const QUESTIONS: readonly ServiceField[] = [
  * Add service is never off: pressing it with gaps says how many and
  * which over the form, each again at its field, and the keyboard goes to
  * the first. Discard asks "Discard what you typed?" once something is
- * typed. It goes in up to three calls (`useServiceSave`); when the
+ * typed. It goes in up to three calls (`useServiceEditorSave`); when the
  * service is added and its hours are not, the page says so with Try
  * again.
  */
@@ -86,6 +83,7 @@ export function NewService(props: EditorProps) {
         gstRegistered = null,
         businessPriceMode = null,
         others = [],
+        meet = null,
     } = props;
     const router = useRouter();
     const people = (staff ?? []).filter((p) => p.status === "ACTIVE");
@@ -104,7 +102,7 @@ export function NewService(props: EditorProps) {
             ownHours("one"),
         ),
     );
-    const store = useServiceSave({
+    const store = useServiceEditorSave({
         serviceId: null,
         initial,
         people,
@@ -375,6 +373,7 @@ export function NewService(props: EditorProps) {
                     isSaved: false,
                     others,
                     selfId: null,
+                    meet,
                 }}
                 problemsOf={problemsOf}
                 saveLabel={

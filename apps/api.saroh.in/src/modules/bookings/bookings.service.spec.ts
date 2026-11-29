@@ -46,6 +46,9 @@ jest.mock("@saroh/database", () => {
         },
         bookingEvent: { create: jest.fn() },
         job: { create: jest.fn() },
+        // Google Calendar (#1047): nobody here is connected.
+        googleCalendarEvent: { count: jest.fn().mockResolvedValue(0) },
+        googleCalendarConnection: { count: jest.fn().mockResolvedValue(0) },
         site: { findUnique: jest.fn(), findFirst: jest.fn() },
         organizationModule: { findFirst: jest.fn() },
         // A storefront to sell treatments from (E10) unless a test says not.
@@ -74,6 +77,7 @@ jest.mock("@saroh/database", () => {
         staffHours: { findMany: jest.fn().mockResolvedValue([]) },
         staffExtraHours: { findMany: jest.fn().mockResolvedValue([]) },
         staffTimeOff: { findMany: jest.fn().mockResolvedValue([]) },
+        googleCalendarBusy: { findMany: jest.fn().mockResolvedValue([]) },
         businessClosure: { findMany: jest.fn().mockResolvedValue([]) },
         businessProfile: {
             findUnique: jest.fn().mockResolvedValue({ timezone: "UTC" }),
@@ -106,6 +110,7 @@ import {
 import { prisma } from "@saroh/database";
 
 import { fakePaymentsRow } from "../../../test/fixtures/pricing-catalog";
+import { LIST_LIMIT } from "../../common/store-list-query";
 import type { OrganizationContext } from "../../common/types/organization-context";
 import { validationPipeOptions } from "../../common/validation";
 import { planMeter } from "../billing/metering.service";
@@ -3142,6 +3147,8 @@ describe("the bookings calendar in one read (U4)", () => {
             await new BookingsService().listBookings(calendarOnly);
             expect(bookingFindMany).toHaveBeenCalledWith(
                 expect.objectContaining({
+                    // The newest LIST_LIMIT slots, never every booking.
+                    take: LIST_LIMIT,
                     where: expect.objectContaining({
                         organizationId: "org_SVC",
                         AND: [

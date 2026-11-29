@@ -1,5 +1,7 @@
 "use server";
 
+import { writeAsOrg } from "@/lib/api/assert-active-org";
+import { inReadScope, isOrganizationList } from "@/lib/api/read-scope";
 import type { BookingMoney } from "./booking-money";
 import type { DeskPaymentInput } from "./desk-pay";
 import type { PeekPerson } from "./peek";
@@ -9,7 +11,6 @@ import type {
     BookByHandInput,
     BookingOutcome,
     CreateServiceInput,
-    Service,
     Slot,
     UpdateServiceInput,
 } from "./service";
@@ -25,7 +26,7 @@ import {
     keepService as keepServiceApi,
     listAvailability as listAvailabilityApi,
     readReassignCandidates as readReassignCandidatesApi,
-    readServices,
+    readServicesForPicker,
     reassignBooking as reassignBookingApi,
     recordBookingOutcome as recordBookingOutcomeApi,
     replaceRules as replaceRulesApi,
@@ -44,8 +45,13 @@ import {
  * DB directly.
  */
 
-export async function bookByHand(serviceId: string, input: BookByHandInput) {
-    return bookByHandApi(serviceId, input);
+export async function bookByHand(
+    serviceId: string,
+    input: BookByHandInput,
+    orgId?: string,
+) {
+    const write = () => bookByHandApi(serviceId, input);
+    return orgId ? writeAsOrg(orgId, write) : write();
 }
 
 /** Book the next visit of a treatment (E10), against its order. */
@@ -60,45 +66,58 @@ export async function bookVisit(
 export async function takeDeskPayment(
     bookingId: string,
     input: DeskPaymentInput,
+    orgId?: string,
 ) {
-    return takeDeskPaymentApi(bookingId, input);
+    const write = () => takeDeskPaymentApi(bookingId, input);
+    return orgId ? writeAsOrg(orgId, write) : write();
 }
 
 /** "Send a payment link" for a booking just made (E4). */
-export async function createBookingPayLink(bookingId: string) {
+export async function createBookingPayLink(bookingId: string, orgId?: string) {
+    if (orgId) {
+        return writeAsOrg(orgId, () => createBookingPayLinkApi(bookingId));
+    }
     return createBookingPayLinkApi(bookingId);
 }
 
-export async function createService(input: CreateServiceInput) {
-    return createServiceApi(input);
+export async function createService(input: CreateServiceInput, orgId?: string) {
+    const write = () => createServiceApi(input);
+    return orgId ? writeAsOrg(orgId, write) : write();
 }
 
 export async function updateService(
     serviceId: string,
     input: UpdateServiceInput,
+    orgId?: string,
 ) {
-    return updateServiceApi(serviceId, input);
+    const write = () => updateServiceApi(serviceId, input);
+    return orgId ? writeAsOrg(orgId, write) : write();
 }
 
 /** Keep a sample service as it is (DEC-189). */
-export async function keepService(serviceId: string) {
-    return keepServiceApi(serviceId);
+export async function keepService(serviceId: string, orgId?: string) {
+    const write = () => keepServiceApi(serviceId);
+    return orgId ? writeAsOrg(orgId, write) : write();
 }
 
 /** Keep every sample service as it is (DEC-189). */
-export async function keepAllSamples() {
-    return keepAllSamplesApi();
+export async function keepAllSamples(orgId?: string) {
+    const write = () => keepAllSamplesApi();
+    return orgId ? writeAsOrg(orgId, write) : write();
 }
 
-export async function archiveService(serviceId: string) {
-    return archiveServiceApi(serviceId);
+export async function archiveService(serviceId: string, orgId?: string) {
+    const write = () => archiveServiceApi(serviceId);
+    return orgId ? writeAsOrg(orgId, write) : write();
 }
 
 export async function replaceRules(
     serviceId: string,
     rules: AvailabilityRuleInput[],
+    orgId?: string,
 ) {
-    return replaceRulesApi(serviceId, rules);
+    const write = () => replaceRulesApi(serviceId, rules);
+    return orgId ? writeAsOrg(orgId, write) : write();
 }
 
 export async function cancelBooking(
@@ -109,8 +128,10 @@ export async function cancelBooking(
         /** Why the whole class is cancelled (DEC-178, #1172). */
         reason?: string;
     } = {},
+    orgId?: string,
 ) {
-    return cancelBookingApi(bookingId, options);
+    const write = () => cancelBookingApi(bookingId, options);
+    return orgId ? writeAsOrg(orgId, write) : write();
 }
 
 /**
@@ -118,7 +139,8 @@ export async function cancelBooking(
  * only while it still awaits its money; `paid` when the customer paid in
  * the meantime.
  */
-export async function turnDownBooking(bookingId: string) {
+export async function turnDownBooking(bookingId: string, orgId?: string) {
+    if (orgId) return writeAsOrg(orgId, () => turnDownBookingApi(bookingId));
     return turnDownBookingApi(bookingId);
 }
 
@@ -133,7 +155,11 @@ export async function readBookingForCancel(bookingId: string): Promise<{
     freeCancelUntil: string | null;
     timezone: string;
 } | null> {
-    const booking = await getBooking(bookingId);
+    // The business list once for the read (an action has no render memo).
+    const booking = await inReadScope(
+        () => getBooking(bookingId),
+        isOrganizationList,
+    );
     if (!booking) return null;
     return {
         money: booking.money ?? null,
@@ -143,16 +169,23 @@ export async function readBookingForCancel(bookingId: string): Promise<{
 }
 
 /** Move a booking to another slot (#121). */
-export async function rescheduleBooking(bookingId: string, startAt: string) {
-    return rescheduleBookingApi(bookingId, startAt);
+export async function rescheduleBooking(
+    bookingId: string,
+    startAt: string,
+    orgId?: string,
+) {
+    const write = () => rescheduleBookingApi(bookingId, startAt);
+    return orgId ? writeAsOrg(orgId, write) : write();
 }
 
 /** Change who a booking is with, optionally at a new time (#1157). */
 export async function reassignBooking(
     bookingId: string,
     input: { staffId: string; startAt?: string },
+    orgId?: string,
 ) {
-    return reassignBookingApi(bookingId, input);
+    const write = () => reassignBookingApi(bookingId, input);
+    return orgId ? writeAsOrg(orgId, write) : write();
 }
 
 /** Who could take a booking at a time (#1157): Change who's list. */
@@ -170,16 +203,19 @@ export async function readReassignCandidates(
  */
 export async function readBookingPerson(
     contactId: string,
+    bookingId?: string,
 ): Promise<PeekPerson | null> {
-    return readPeekPerson(contactId);
+    return readPeekPerson(contactId, bookingId);
 }
 
 /** Record how an appointment went (#241). */
 export async function recordBookingOutcome(
     bookingId: string,
     outcome: BookingOutcome,
+    orgId?: string,
 ) {
-    return recordBookingOutcomeApi(bookingId, outcome);
+    const write = () => recordBookingOutcomeApi(bookingId, outcome);
+    return orgId ? writeAsOrg(orgId, write) : write();
 }
 
 /**
@@ -205,21 +241,6 @@ export async function listAvailability(
  * tells a merchant they have no services, or that chosen ones were deleted,
  * because a read failed.
  */
-export async function listServicesForPicker(): Promise<
-    | {
-          ok: true;
-          services: { id: string; name: string; status: Service["status"] }[];
-      }
-    | { ok: false; forbidden: boolean }
-> {
-    const read = await readServices();
-    if (!read.ok) return read;
-    return {
-        ok: true,
-        services: read.services.map((s) => ({
-            id: s.id,
-            name: s.name,
-            status: s.status,
-        })),
-    };
+export async function listServicesForPicker() {
+    return readServicesForPicker();
 }

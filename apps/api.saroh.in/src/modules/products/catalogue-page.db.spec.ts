@@ -3,10 +3,11 @@ import { prisma } from "@saroh/database";
 
 import { CollectionsService } from "../collections/collections.service";
 import { FeatureFlagService } from "../feature-flags/feature-flags.service";
+import { STOREFRONT_TEAM_ROLE_KEY } from "../organizations/storefront-team-role";
 import { readLevels } from "../stock/levels-read";
 import type { StockReader } from "../stock/stock-access";
 import { StoresService } from "../stores/stores.service";
-import { cataloguePage } from "./catalogue-page";
+import { cataloguePage, STOCK_SORTS_PER_MINUTE } from "./catalogue-page";
 import { InventoryService } from "./inventory.service";
 import { ListingsService } from "./listings.service";
 import { ProductsService } from "./products.service";
@@ -196,6 +197,66 @@ describe("Catalogue page (DB)", () => {
         expect(second.nextCursor).toBeNull();
     });
 
+    it("sorts by name, and by stock to sell with what isn't counted last, a page at a time", async () => {
+        const byName = await page({ sort: "name", page: 1, size: 10 });
+        expect(byName.items.map((i) => i.id)).toEqual([
+            bun,
+            draft,
+            mug,
+            rye,
+            sourdough,
+        ]);
+        const zToA = await page({ sort: "-name", page: 1, size: 10 });
+        expect(zToA.items.map((i) => i.id)).toEqual([
+            sourdough,
+            rye,
+            mug,
+            draft,
+            bun,
+        ]);
+        // Every price is ₹120 here: equal prices fall back to the name.
+        const byPrice = await page({ sort: "price", page: 1, size: 10 });
+        expect(byPrice.items.map((i) => i.id)).toEqual(
+            byName.items.map((i) => i.id),
+        );
+
+        const lowFirst = await page({ sort: "stock", page: 1, size: 10 });
+        expect(lowFirst.items.map((i) => i.id)).toEqual([
+            draft,
+            rye,
+            bun,
+            sourdough,
+            mug,
+        ]);
+        const highFirst = await page({ sort: "-stock", page: 1, size: 10 });
+        expect(highFirst.items.map((i) => i.id)).toEqual([
+            sourdough,
+            bun,
+            draft,
+            rye,
+            mug,
+        ]);
+        // Paged by number, the order holds across pages.
+        const second = await page({ sort: "stock", page: 2, size: 2 });
+        expect(second.items.map((i) => i.id)).toEqual([bun, sourdough]);
+        expect(second.total).toBe(5);
+        await expect(page({ sort: "name", cursor: draft })).rejects.toThrow(
+            BadRequestException,
+        );
+    });
+
+    // 04-F9: a stock sort reads every matching product's levels; a session
+    // could ask for it without limit.
+    it("limits stock-sorted pages per business, not the other sorts", async () => {
+        const other = (sort: "stock" | "name") =>
+            cataloguePage(products, otherOrgId, { limit: 50, sort });
+        for (let i = 0; i < STOCK_SORTS_PER_MINUTE; i++) {
+            await expect(other("stock")).resolves.toBeDefined();
+        }
+        await expect(other("stock")).rejects.toMatchObject({ status: 429 });
+        await expect(other("name")).resolves.toBeDefined();
+    });
+
     it("refuses a cursor and a page number together", async () => {
         await expect(page({ cursor: draft, page: 2 })).rejects.toThrow(
             BadRequestException,
@@ -321,6 +382,81 @@ describe("Catalogue page (DB)", () => {
                 data: { status: "PUBLISHED" },
             });
         }
+    });
+
+    it("opens on live and draft, archived a view of its own (DEC-268)", async () => {
+        await prisma.product.update({
+            where: { id: mug },
+            data: { status: "ARCHIVED" },
+        });
+        try {
+            const current = await page({ status: "CURRENT" });
+            const ids = current.items.map((i) => i.id);
+            expect(ids).toContain(draft);
+            expect(ids).not.toContain(mug);
+            expect(current.counts.all).toBe(current.total);
+            expect(current.storefronts.everywhere).toBe(current.total);
+            const archived = await page({ status: "ARCHIVED" });
+            expect(archived.items.map((i) => i.id)).toEqual([mug]);
+            expect((await page({})).total).toBe(current.total + 1);
+        } finally {
+            await prisma.product.update({
+                where: { id: mug },
+                data: { status: "PUBLISHED" },
+            });
+        }
+    });
+
+    it("says what each product on the page sold in 30 days, only when asked (finding 17)", async () => {
+        const now = new Date();
+        const sell = (quantity: number, daysAgo: number, status = "PENDING") =>
+            prisma.order.create({
+                data: {
+                    storeId: hill,
+                    organizationId: orgId,
+                    orderId: `CP-${tag}-${quantity}-${daysAgo}-${status}`,
+                    subtotal: "0.00",
+                    total: "0.00",
+                    currency: "INR",
+                    status,
+                    paymentStatus: "PAID",
+                    createdAt: new Date(now.getTime() - daysAgo * 86_400_000),
+                    items: {
+                        create: [{ productId: bun, quantity, price: "120.00" }],
+                    },
+                },
+            });
+        await sell(2, 1);
+        await sell(3, 10);
+        // Too old, and cancelled: neither counts.
+        await sell(7, 40);
+        await sell(5, 2, "CANCELLED");
+        const shown = await cataloguePage(
+            products,
+            orgId,
+            { limit: 50 },
+            { sold: true },
+            now,
+        );
+        expect(shown.sold?.[bun]).toEqual({ units: 5, amount: "600.00" });
+        expect(shown.sold?.[rye]).toBeUndefined();
+        expect((await page({})).sold).toBeUndefined();
+        // A location's team counts only its storefronts' orders (DEC-074):
+        // someone on no storefront sees no sales, never every location's.
+        const team = await cataloguePage(
+            products,
+            orgId,
+            { limit: 50 },
+            {
+                sold: true,
+                who: {
+                    roleKey: STOREFRONT_TEAM_ROLE_KEY,
+                    userId: "on-no-storefront",
+                },
+            },
+            now,
+        );
+        expect(team.sold?.[bun]).toBeUndefined();
     });
 
     it("never drops a product when the one a page ended on has left the view", async () => {

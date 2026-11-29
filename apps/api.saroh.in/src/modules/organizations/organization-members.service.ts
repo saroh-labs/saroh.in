@@ -5,7 +5,9 @@ import {
     Injectable,
     Logger,
     NotFoundException,
+    Optional,
 } from "@nestjs/common";
+import type { Prisma } from "@saroh/database";
 import { ensureCalendarOnlyRole, prisma } from "@saroh/database";
 import { randomBytes } from "node:crypto";
 
@@ -38,7 +40,11 @@ import {
     joinsBookable,
     linkDiaryPerson,
 } from "./diary-invite";
+import { settleFreeLimitInTx } from "./free-business";
+import type { InviteSendLimit } from "./invite-send-limit";
+import { inviteSendLimit } from "./invite-send-limit";
 import { hashInviteToken } from "./invite-token";
+import { memberLeaving } from "./member-leaving";
 import type {
     InviteMemberDto,
     SetExtraActionsDto,
@@ -166,7 +172,11 @@ export const LAST_OWNER_CANT_LEAVE =
 export class OrganizationMembersService {
     private readonly logger = new Logger(OrganizationMembersService.name);
 
-    constructor(private readonly audit: AuditService) {}
+    constructor(
+        private readonly audit: AuditService,
+        @Optional()
+        private readonly sends: InviteSendLimit = inviteSendLimit,
+    ) {}
 
     /** Everyone in the org, with a reviewer's granted sites. */
     async list(ctx: OrganizationContext): Promise<MemberView[]> {
@@ -319,7 +329,11 @@ export class OrganizationMembersService {
      * invitation in place — role, sites, token and expiry — rather than
      * stacking rows, so the newest email is the one that works.
      */
-    async invite(ctx: OrganizationContext, dto: InviteMemberDto) {
+    async invite(
+        ctx: OrganizationContext,
+        dto: InviteMemberDto,
+        ledger?: InTxLedger,
+    ) {
         authorize(ctx, "member:invite");
         // Someone on the diary given a login (#868): checked first, and
         // Calendar only unless another role was picked.
@@ -331,7 +345,7 @@ export class OrganizationMembersService {
             // The role the default names exists before it is checked.
             await ensureCalendarOnlyRole(prisma, ctx.organizationId);
         }
-        await this.assertWithinReach(ctx, role, "invite someone as");
+        await assertWithinReach(ctx, role, "invite someone as");
 
         const siteIds = await this.resolveSiteIds(ctx, role, dto.siteIds);
 
@@ -359,8 +373,16 @@ export class OrganizationMembersService {
         const invitation = await planMeter.withRoom(
             ctx.organizationId,
             "members",
-            (tx) =>
-                tx.organizationInvitation.upsert({
+            async (tx) => {
+                // Every send counts, a live invite sent again too (A-02);
+                // taken once the seat check passed, so a refusal costs
+                // nothing (07 F4), and refused here it writes nothing.
+                await this.sends.take(
+                    ctx.organizationId,
+                    ctx.userId,
+                    dto.email,
+                );
+                const row = await tx.organizationInvitation.upsert({
                     where: {
                         organizationId_email: {
                             organizationId: ctx.organizationId,
@@ -395,7 +417,10 @@ export class OrganizationMembersService {
                         role: true,
                         expiresAt: true,
                     },
-                }),
+                });
+                await ledger?.(tx, {});
+                return row;
+            },
             {
                 // A live invitation already counts this person.
                 addingIn: async (tx) => {
@@ -456,7 +481,11 @@ export class OrganizationMembersService {
     }
 
     /** Withdraw an invitation that has not been accepted. */
-    async revokeInvitation(ctx: OrganizationContext, invitationId: string) {
+    async revokeInvitation(
+        ctx: OrganizationContext,
+        invitationId: string,
+        ledger?: InTxLedger,
+    ) {
         authorize(ctx, "member:invite");
 
         const invitation = await prisma.organizationInvitation.findFirst({
@@ -469,12 +498,15 @@ export class OrganizationMembersService {
 
         // The token hash goes with it: a revoked invitation's link must not
         // work, and the row is kept only to say the invitation happened.
-        await prisma.organizationInvitation.update({
-            where: { id: invitation.id },
-            data: {
-                status: "REVOKED",
-                tokenHash: `revoked:${invitation.id}`,
-            },
+        await prisma.$transaction(async (tx) => {
+            await tx.organizationInvitation.update({
+                where: { id: invitation.id },
+                data: {
+                    status: "REVOKED",
+                    tokenHash: `revoked:${invitation.id}`,
+                },
+            });
+            await ledger?.(tx, {});
         });
         return { revoked: true };
     }
@@ -680,6 +712,12 @@ export class OrganizationMembersService {
                     tokenHash: `accepted:${invitation.id}`,
                 },
             });
+            // A new Owner past the one-Free rule pauses it (DEC-227).
+            if (roleKey === "OWNER") {
+                await settleFreeLimitInTx(tx, invitation.organizationId, [
+                    user.id,
+                ]);
+            }
             // The team's "Someone joins the team" (F14), with the join.
             await enqueueTeamAlert(tx, invitation.organizationId, {
                 event: "team",
@@ -717,6 +755,7 @@ export class OrganizationMembersService {
         ctx: OrganizationContext,
         userId: string,
         dto: UpdateMemberRoleDto,
+        ledger?: InTxLedger,
     ) {
         authorize(ctx, "member:role:update");
 
@@ -726,11 +765,11 @@ export class OrganizationMembersService {
         // than you is how it promotes itself.
         // The person as they stand counts their extras (F17): someone given
         // more than their role is judged on everything they can do.
-        await this.assertWithinReach(ctx, membership.role, "change", {
+        await assertWithinReach(ctx, membership.role, "change", {
             mustExist: false,
             extras: membership.extraActions,
         });
-        await this.assertWithinReach(ctx, dto.role, "give someone");
+        await assertWithinReach(ctx, dto.role, "give someone");
         const siteIds = await this.resolveSiteIds(ctx, dto.role, dto.siteIds);
         if (membership.role === "OWNER" && dto.role !== "OWNER") {
             await this.assertNotLastOwner(ctx.organizationId, userId, "demote");
@@ -788,6 +827,11 @@ export class OrganizationMembersService {
                         update: {},
                     });
                 }
+                // A new Owner past the one-Free rule pauses it (DEC-227).
+                if (dto.role === "OWNER" && membership.role !== "OWNER") {
+                    await settleFreeLimitInTx(tx, ctx.organizationId, [userId]);
+                }
+                await ledger?.(tx, { from: membership.role, to: dto.role });
             },
             { isolationLevel: "Serializable" },
         );
@@ -874,8 +918,8 @@ export class OrganizationMembersService {
 
         const { organizationId } = ctx;
         const [roleSet, before] = await Promise.all([
-            this.actionsOf(organizationId, membership.role, false),
-            this.actionsOf(
+            actionsOf(organizationId, membership.role, false),
+            actionsOf(
                 organizationId,
                 membership.role,
                 false,
@@ -889,7 +933,7 @@ export class OrganizationMembersService {
         }
 
         const next = wanted.filter((a) => !roleSet.has(a)).sort();
-        const after = await this.actionsOf(
+        const after = await actionsOf(
             organizationId,
             membership.role,
             false,
@@ -976,11 +1020,15 @@ export class OrganizationMembersService {
      * refused removal leaves every storefront role where it was. Their
      * storefront invitations still pending are revoked with them.
      */
-    async remove(ctx: OrganizationContext, userId: string) {
+    async remove(
+        ctx: OrganizationContext,
+        userId: string,
+        ledger?: InTxLedger,
+    ) {
         authorize(ctx, "member:remove");
 
         const membership = await this.requireMembership(ctx, userId);
-        await this.assertWithinReach(ctx, membership.role, "remove", {
+        await assertWithinReach(ctx, membership.role, "remove", {
             mustExist: false,
             extras: membership.extraActions,
         });
@@ -989,6 +1037,7 @@ export class OrganizationMembersService {
             userId,
             membership.role,
             "remove",
+            ledger ? (tx) => ledger(tx, { role: membership.role }) : undefined,
         );
 
         await this.audit.record({
@@ -1066,9 +1115,21 @@ export class OrganizationMembersService {
         userId: string,
         role: string,
         what: "remove" | "leave",
+        inTx?: (tx: Prisma.TransactionClient) => Promise<void>,
     ): Promise<{ revokedLinks: number; storefrontRoles: number }> {
         if (role === "OWNER") {
             await this.assertNotLastOwner(organizationId, userId, what);
+        }
+        // Their Google Calendar goes first, while its token still works:
+        // upcoming events Saroh put there are taken off, quietly (GC-09),
+        // and the grant revoked when nothing else uses it (GC-06). The
+        // connection would otherwise go with the membership, untouched.
+        const membership = await prisma.membership.findUnique({
+            where: { organizationId_userId: { organizationId, userId } },
+            select: { id: true },
+        });
+        if (membership) {
+            await memberLeaving(organizationId, membership.id);
         }
 
         const detached = await prisma.$transaction(
@@ -1137,6 +1198,7 @@ export class OrganizationMembersService {
                         data: { status: "REVOKED" },
                     });
                 }
+                await inTx?.(tx);
                 return {
                     revokedLinks: count,
                     storefrontRoles: storefronts.count,
@@ -1233,48 +1295,6 @@ export class OrganizationMembersService {
     }
 
     /**
-     * Refuse to act on a role that can do more than the actor can.
-     *
-     * The rule roles need once a business can invent them. `member:role:update`
-     * can be granted to a role like "Stock clerk"; without this, whoever holds
-     * it could give themselves Owner, or demote the Owner, and the owner who
-     * granted it would have handed over the business by ticking one box. The
-     * role editor asks the same question of what a role may be given (F19);
-     * both go through `withinReach` in the policy.
-     *
-     * It also changes one thing for the built-ins, deliberately: an Admin can
-     * no longer make someone an Owner, because Owner can close the business
-     * and Admin cannot. An Owner is still made by an Owner.
-     *
-     * `mustExist` is false for a person's CURRENT role, which may name a role
-     * that has since been removed — that resolves to the read-only floor
-     * rather than blocking anyone from ever changing them again.
-     */
-    private async assertWithinReach(
-        ctx: OrganizationContext,
-        roleKey: string,
-        verb: string,
-        {
-            mustExist = true,
-            extras,
-        }: { mustExist?: boolean; extras?: readonly string[] } = {},
-    ): Promise<void> {
-        const theirs = await this.actionsOf(
-            ctx.organizationId,
-            roleKey,
-            mustExist,
-            extras,
-        );
-        if (!withinReach(ctx, theirs)) {
-            throw new ForbiddenException(
-                extras && extraActionsFor(roleKey, extras).length > 0
-                    ? `You cannot ${verb} someone who can do more than you can.`
-                    : `You cannot ${verb} a role that can do more than you can.`,
-            );
-        }
-    }
-
-    /**
      * The diary person an invite gives a login to (#868): this business's,
      * with no login yet, and no other invite out for them. Refused in
      * words otherwise.
@@ -1302,32 +1322,74 @@ export class OrganizationMembersService {
         assertDiaryInvitable(person, other?.email ?? null);
         return person as DiaryPerson;
     }
+}
 
-    /**
-     * What a role in this business may do, with a person's extras when
-     * given (F17); 400 if the role must exist and does not.
-     */
-    private async actionsOf(
-        organizationId: string,
-        roleKey: string,
-        mustExist: boolean,
-        extras?: readonly string[],
-    ): Promise<ReadonlySet<OrgAction>> {
-        if (isBuiltInRole(roleKey)) {
-            return resolveCapabilities(roleKey, null, extras);
-        }
-        const row = await prisma.organizationRole.findUnique({
-            where: { organizationId_key: { organizationId, key: roleKey } },
-            select: { actions: true },
-        });
-        if (!row && mustExist) {
-            throw new BadRequestException({
-                message: "That role does not exist in this business.",
-                field: "role",
-            });
-        }
-        return resolveCapabilities(roleKey, row?.actions, extras);
+/**
+ * Refuse to act on a role that can do more than the actor can.
+ *
+ * The rule roles need once a business can invent them. `member:role:update`
+ * can be granted to a role like "Stock clerk"; without this, whoever holds
+ * it could give themselves Owner, or demote the Owner, and the owner who
+ * granted it would have handed over the business by ticking one box. The
+ * role editor asks the same question of what a role may be given (F19);
+ * both go through `withinReach` in the policy.
+ *
+ * It also changes one thing for the built-ins, deliberately: an Admin can
+ * no longer make someone an Owner, because Owner can close the business
+ * and Admin cannot. An Owner is still made by an Owner.
+ *
+ * `mustExist` is false for a person's CURRENT role, which may name a role
+ * that has since been removed — that resolves to the read-only floor
+ * rather than blocking anyone from ever changing them again.
+ */
+export async function assertWithinReach(
+    ctx: OrganizationContext,
+    roleKey: string,
+    verb: string,
+    {
+        mustExist = true,
+        extras,
+    }: { mustExist?: boolean; extras?: readonly string[] } = {},
+): Promise<void> {
+    const theirs = await actionsOf(
+        ctx.organizationId,
+        roleKey,
+        mustExist,
+        extras,
+    );
+    if (!withinReach(ctx, theirs)) {
+        throw new ForbiddenException(
+            extras && extraActionsFor(roleKey, extras).length > 0
+                ? `You cannot ${verb} someone who can do more than you can.`
+                : `You cannot ${verb} a role that can do more than you can.`,
+        );
     }
+}
+
+/**
+ * What a role in this business may do, with a person's extras when
+ * given (F17); 400 if the role must exist and does not.
+ */
+async function actionsOf(
+    organizationId: string,
+    roleKey: string,
+    mustExist: boolean,
+    extras?: readonly string[],
+): Promise<ReadonlySet<OrgAction>> {
+    if (isBuiltInRole(roleKey)) {
+        return resolveCapabilities(roleKey, null, extras);
+    }
+    const row = await prisma.organizationRole.findUnique({
+        where: { organizationId_key: { organizationId, key: roleKey } },
+        select: { actions: true },
+    });
+    if (!row && mustExist) {
+        throw new BadRequestException({
+            message: "That role does not exist in this business.",
+            field: "role",
+        });
+    }
+    return resolveCapabilities(roleKey, row?.actions, extras);
 }
 
 /**
@@ -1384,3 +1446,13 @@ function toRole(role: string): OrgRole {
         ? role
         : "MEMBER";
 }
+
+/**
+ * A caller's own record of the change (the admin ledger), written inside
+ * the change's transaction so neither commits alone (review B3). `detail`
+ * carries the before-value where there is one.
+ */
+export type InTxLedger = (
+    tx: Prisma.TransactionClient,
+    detail: Record<string, unknown>,
+) => Promise<void>;

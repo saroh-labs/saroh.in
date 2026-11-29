@@ -380,7 +380,9 @@ describe("provider readiness reflects provider STATUS, not row count", () => {
             expect(result.readiness).toBe("ATTENTION_REQUIRED");
             expect(result.blockers[0]?.code).toBe(code);
             expect(result.blockers[0]?.severity).toBe("ATTENTION");
-            expect(result.blockers[0]?.actionHref).toBe("/settings/providers");
+            expect(result.blockers[0]?.actionHref).toBe(
+                "/settings/integrations",
+            );
         },
     );
 
@@ -418,7 +420,7 @@ describe("provider readiness reflects provider STATUS, not row count", () => {
             "PAYMENTS_WEBHOOK_SECRET_MISSING",
         );
         expect(result.blockers[0]?.severity).toBe("ATTENTION");
-        expect(result.blockers[0]?.actionHref).toBe("/settings/providers");
+        expect(result.blockers[0]?.actionHref).toBe("/settings/integrations");
         expect(result.blockers[0]?.message).toMatch(/webhook signing secret/);
     });
 
@@ -454,7 +456,45 @@ describe("provider readiness reflects provider STATUS, not row count", () => {
             ).evaluate(moduleKey, input);
             expect(result.readiness).toBe("ATTENTION_REQUIRED");
             expect(result.blockers[0]?.code).toBe(code);
-            expect(result.blockers[0]?.actionHref).toBe("/settings/providers");
+            expect(result.blockers[0]?.actionHref).toBe(
+                "/settings/integrations",
+            );
+        },
+    );
+
+    it.each([
+        ["EMAIL", "SENDGRID", false],
+        ["EMAIL", "SMTP", false],
+        ["WHATSAPP", "TWILIO", false],
+        ["EMAIL", "RESEND", true],
+    ] as const)(
+        "COMMUNICATIONS: a CONNECTED %s %s row is active: %s (F2)",
+        async (channel, provider, active) => {
+            const rows = [
+                {
+                    status: "CONNECTED",
+                    channel,
+                    provider,
+                    attentionReason: null,
+                },
+            ];
+            const db = {
+                communicationProvider: {
+                    count: jest.fn(() => Promise.resolve(1)),
+                    findMany: jest.fn(() => Promise.resolve(rows)),
+                },
+            } as never;
+            const result = await new ModuleReadinessRegistry(db).evaluate(
+                "COMMUNICATIONS",
+                input,
+            );
+            expect(result.readiness).toBe(
+                active ? "ACTIVE" : "ATTENTION_REQUIRED",
+            );
+            if (!active)
+                expect(result.blockers[0]?.code).toBe(
+                    "COMMUNICATIONS_KEYS_REFUSED",
+                );
         },
     );
 

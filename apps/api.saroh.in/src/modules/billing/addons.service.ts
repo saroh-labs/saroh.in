@@ -33,11 +33,13 @@ import {
     queueAddonChargesInTx,
 } from "./addon-charges";
 import { autopayTakes, planTaxOf } from "./autopay-currency";
-import { assertBillingMayStart } from "./business-closing";
+import { assertBillingMayStart, renewsAtProvider } from "./business-closing";
 import { billedByProvider, periodEnd, periodStart } from "./checkout-quote";
 import { CheckoutService } from "./checkout.service";
+import { withLaunchOff, yearlyExtrasLaunch } from "./extras-launch";
 import type { AddonChargeLine } from "./offers";
 import {
+    addonInvoiceName,
     addonPeriodLine,
     addonProblem,
     addonProratedLine,
@@ -113,6 +115,8 @@ const SUB_SELECT = {
     currentPeriodEnd: true,
     pendingPlanId: true,
     pendingFrom: true,
+    cancelAtPeriodEnd: true,
+    pendingPlan: { select: { priceCents: true, interval: true } },
     billingCycle: true,
     plan: {
         select: {
@@ -186,6 +190,8 @@ export class AddonsService {
      * it; every period after, whole, until the owner removes it. Staff
      * only: the caller checks the console permission. A plan paid one
      * month at a time can't take it yet (that needs a payment first).
+     * `inTx` runs on the add-on's own transaction once it is held, so the
+     * caller's ledger row commits with it or not at all (review A7).
      */
     async addBySaroh(
         organizationId: string,
@@ -193,6 +199,7 @@ export class AddonsService {
         more: number,
         staffUserId: string,
         now: Date = new Date(),
+        inTx?: (tx: Prisma.TransactionClient, addonId: string) => Promise<void>,
     ): Promise<{ addonId: string }> {
         if (!Number.isInteger(more) || more < 1) {
             throw new BadRequestException("Add at least one.");
@@ -221,11 +228,18 @@ export class AddonsService {
                 "This business pays one month at a time, so Saroh can't add this for it yet.",
             );
         }
+        // A year paid once has no charge to add it to (review 19 Nov, H-1).
+        if (!(await renewsAtProvider(prisma, sub))) {
+            throw new ConflictException(
+                "This business pays for its year in one payment, so Saroh can't add this for it yet.",
+            );
+        }
         await this.change(
             { organizationId, userId: staffUserId, role: "OWNER" },
             addon.id,
             (held) => held + more,
             now,
+            inTx && ((tx) => inTx(tx, addon.id)),
         );
         return { addonId: addon.id };
     }
@@ -261,6 +275,8 @@ export class AddonsService {
         addonId: string,
         quantityFor: (held: number) => number,
         now: Date,
+        /** Runs last on the transaction that holds the change. */
+        inTx?: (tx: Prisma.TransactionClient) => Promise<void>,
     ): Promise<AddonPayment | null> {
         let quantity = quantityFor(0);
         // Taking one off is upkeep; adding one is a purchase (stage 9).
@@ -294,6 +310,8 @@ export class AddonsService {
             // More is a charge: never for a closing or deleted business
             // (#921), nor a suspended one (its route is `lower-charges`).
             if (quantity > held) {
+                const leaving = leavingWhy(sub);
+                if (leaving) throw new ConflictException(leaving);
                 await assertBillingMayStart(tx, ctx.organizationId);
                 await assertWorkspaceWrite(ctx.organizationId, "new");
             }
@@ -309,21 +327,26 @@ export class AddonsService {
                 });
             }
 
-            // More on a plan paid one month at a time: one whole month of
-            // what is added, paid now on an order of its own, and held
-            // once it's paid (owner, 8 Nov 2026). Nothing changes here yet.
-            if (quantity > held && !autopayTakes(sub.plan.currency)) {
-                const start = now;
+            // More on a plan with no provider charge to ride on (a month
+            // paid on its own, or a year paid once): paid now on an order of
+            // its own, and held once it's paid (owner, 8 Nov 2026; review
+            // 19 Nov, H-1). A month: one whole month; a year: what is left
+            // of it, prorated, as autopay's add-ons are. Nothing changes here yet.
+            if (quantity > held && !(await renewsAtProvider(tx, sub))) {
+                const line =
+                    sub.billingCycle === "year"
+                        ? restOfYearLine(addon, quantity - held, sub, now)
+                        : addonPeriodLine(
+                              addon,
+                              quantity - held,
+                              "month",
+                              now,
+                              periodEnd(now, "month"),
+                          );
                 toPay.buy = {
                     subscriptionId: sub.id,
                     currency: sub.plan.currency,
-                    line: addonPeriodLine(
-                        addon,
-                        quantity - held,
-                        "month",
-                        start,
-                        periodEnd(start, "month"),
-                    ),
+                    line,
                 };
                 return null;
             }
@@ -361,7 +384,7 @@ export class AddonsService {
                 sub.providerSubscriptionId
             ) {
                 const cycle = sub.billingCycle === "year" ? "year" : "month";
-                const line = addonProratedLine({
+                const prorated = addonProratedLine({
                     addon,
                     added: quantity - held,
                     cycle,
@@ -369,6 +392,29 @@ export class AddonsService {
                     periodEnd: end,
                     now,
                 });
+                // A year at its yearly offer: the launch percent on what
+                // falls in its first months (DEC-239).
+                const line =
+                    prorated &&
+                    withLaunchOff(
+                        prorated,
+                        await yearlyExtrasLaunch(tx, {
+                            organizationId: ctx.organizationId,
+                            // Read, never assumed (R7): Saroh's own grants
+                            // (addBySaroh) build a context with no edition.
+                            edition: (
+                                await tx.organization.findUniqueOrThrow({
+                                    where: { id: ctx.organizationId },
+                                    select: { edition: true },
+                                })
+                            ).edition,
+                            planRowId: sub.plan.id,
+                            planId,
+                            cycle,
+                            catalog,
+                            now,
+                        }),
+                    );
                 if (line) {
                     await queueAddonChargesInTx(tx, {
                         organizationId: ctx.organizationId,
@@ -380,6 +426,7 @@ export class AddonsService {
                     });
                 }
             }
+            await inTx?.(tx);
             return { subscriptionId: sub.id, from: held };
         });
         if (changed) {
@@ -434,7 +481,7 @@ export class AddonsService {
     }
 
     private async view(sub: Sub | null, now: Date): Promise<AddonsView> {
-        const why = cantBuy(sub, now);
+        const why = cantBuy(sub, now) ?? (sub && leavingWhy(sub));
         const catalog = sub?.plan.key.startsWith(CATALOG_PLAN_KEY_PREFIX)
             ? await catalogueOfVersion(prisma, sub.plan.version)
             : null;
@@ -484,6 +531,51 @@ function addonViews(
                 why: problem,
             };
         });
+}
+
+/**
+ * More can't be bought once the plan is moving to Free: there is no charge
+ * after the period for it to be billed on (review 19 Nov, M-1). Less can.
+ */
+function leavingWhy(sub: Sub): string | null {
+    if (sub.cancelAtPeriodEnd || sub.pendingPlan?.priceCents === 0)
+        return "Your plan is moving to Free, so no more add-ons can be added. Keep your plan to add more.";
+    // The year's order already carries what is held (02-plans P2): more
+    // bought now would ride the whole year unpaid.
+    if (sub.pendingPlan?.interval === "year")
+        return "Your new yearly plan is paid with the add-ons you hold now. Add more once it starts.";
+    return null;
+}
+
+/** More bought on a year paid once: what is left of the year, per add-on. */
+function restOfYearLine(
+    addon: Catalog["addons"][number],
+    added: number,
+    sub: Sub,
+    now: Date,
+): AddonChargeLine {
+    const end = sub.currentPeriodEnd;
+    // One unit prorated, so the paid order holds `added` (onAddonOrder).
+    const one =
+        end &&
+        addonProratedLine({
+            addon,
+            added: 1,
+            cycle: "year",
+            periodStart: periodStart(end, "year"),
+            periodEnd: end,
+            now,
+        });
+    if (!one) {
+        throw new ConflictException(
+            "This year of your plan is ending. Add it once the next year starts.",
+        );
+    }
+    return {
+        ...one,
+        quantity: added,
+        description: `${addonInvoiceName(addon, "year")}, from the day it was bought`,
+    };
 }
 
 /**

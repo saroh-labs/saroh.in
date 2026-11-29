@@ -27,7 +27,7 @@ module.exports = {
         "^.+\\.[tj]s$": ["ts-jest", { tsconfig: { allowJs: true } }],
     },
     transformIgnorePatterns: [
-        "node_modules/(?!(?:\\.pnpm/)?(?:htmlparser2|domhandler|domutils|domelementtype|dom-serializer|entities|ai|@ai-sdk[+/][^/]+|@vercel[+/]oidc|@workflow[+/]serde|zod)(?:@|/))",
+        "node_modules/(?!(?:\\.pnpm/)?(?:htmlparser2|domhandler|domutils|domelementtype|dom-serializer|entities|ai|@ai-sdk[+/][^/]+|@vercel[+/]oidc|@workflow[+/]serde|thumbhash|zod)(?:@|/))",
     ],
     testEnvironment: "node",
     rootDir: ".",
@@ -51,6 +51,10 @@ module.exports = {
         // Internal control plane: fixed staff permissions, admin read models,
         // and services with mocked Prisma. Never touch a DB.
         "<rootDir>/src/modules/admin/**/*.spec.ts",
+        // Saroh Social: access, Meta's clients and fake, captions, the
+        // connect state and sealing, pure or with a mocked Prisma. The rows
+        // are in its *.db.spec.ts (integration).
+        "<rootDir>/src/modules/social/**/*.spec.ts",
         // Saroh's own leads (U20): the rules, pure. The rows are in
         // saroh-leads.db.spec.ts (integration).
         "<rootDir>/src/modules/saroh-leads/**/*.spec.ts",
@@ -137,6 +141,12 @@ module.exports = {
         // The category refusal's words (UX-066); the rest of content's
         // specs read the dev database.
         "<rootDir>/src/modules/content/post-categories.slug.spec.ts",
+        // Posts in the redesigned editor (U17a): old links and revisions, DB-free.
+        "<rootDir>/src/modules/content/post-old-slugs.spec.ts",
+        "<rootDir>/src/modules/content/post-revisions.spec.ts",
+        "<rootDir>/src/modules/content/post-checks.spec.ts",
+        // Post approval (O7): the unit, its fingerprint and the gate, DB-free.
+        "<rootDir>/src/modules/content/post-approval.spec.ts",
         // S3-003 jobs: nextBackoff (pure), PrismaJobQueue.fail branch selection
         // (mocked prisma.job), the worker dispatch loop (in-memory FakeJobQueue
         // + real registry), and the registry — all DB-free / timer-free.
@@ -344,6 +354,7 @@ module.exports = {
         // service with a jest-mocked Prisma. Never touch a DB. (The numbering
         // races in invoices.db.spec.ts need Postgres and run in integration.)
         "<rootDir>/src/modules/invoices/totals.spec.ts",
+        "<rootDir>/src/modules/invoices/contact-gstin.spec.ts",
         "<rootDir>/src/modules/invoices/numbering.spec.ts",
         "<rootDir>/src/modules/invoices/invoice-state.spec.ts",
         // DEC-173: the ledger's settle rules, pure.
@@ -529,6 +540,10 @@ module.exports = {
         // The AI layer (DEC-220): the provider adapter with the SDK's mock
         // model, and later specs with the fake provider. No DB.
         "<rootDir>/src/modules/ai/**/*.spec.ts",
+        // Google Calendar sync (#1047): the client, the fake, the sealing,
+        // the state and the event's shape, DB-free; the rows are in its
+        // *.db.spec.ts (integration).
+        "<rootDir>/src/modules/calendar-sync/**/*.spec.ts",
         "<rootDir>/test/**/*.spec.ts",
         // #90 (S0-011) API bootstrap smoke test: compiles the full AppModule DI
         // graph so "the app doesn't even start" (the 0fc8f72 boot crash class)

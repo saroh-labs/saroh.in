@@ -31,13 +31,17 @@ export function DisplayOptions({
     descriptions,
     prices,
     highlight,
+    book,
     button,
 }: {
-    layout: ListLayout;
-    onLayout: (next: ListLayout) => void;
+    /** Absent: no Show as, where the block's look says it instead. */
+    layout?: ListLayout;
+    onLayout?: (next: ListLayout) => void;
     photos?: Shown;
     descriptions?: Shown;
     prices?: Shown;
+    /** Each item's own Book button (A5). */
+    book?: Shown;
     highlight?: {
         value: "first" | "none";
         onChange: (next: "first" | "none") => void;
@@ -51,13 +55,15 @@ export function DisplayOptions({
 }) {
     return (
         <div className="grid gap-3">
-            <ChoiceField
-                label="Show as"
-                options={LAYOUTS}
-                value={layout}
-                onChange={onLayout}
-                note="Cards sit side by side. A list is one per row with the photo on the left."
-            />
+            {layout && onLayout ? (
+                <ChoiceField
+                    label="Show as"
+                    options={LAYOUTS}
+                    value={layout}
+                    onChange={onLayout}
+                    note="Cards sit side by side. A list is one per row with the photo on the left."
+                />
+            ) : null}
             {photos ? (
                 <ChoiceField
                     label="Photos"
@@ -83,6 +89,15 @@ export function DisplayOptions({
                     value={prices.value}
                     onChange={prices.onChange}
                     note={prices.note}
+                />
+            ) : null}
+            {book ? (
+                <ChoiceField
+                    label="Book button"
+                    options={SHOW_HIDE}
+                    value={book.value}
+                    onChange={book.onChange}
+                    note={book.note}
                 />
             ) : null}
             {highlight ? (

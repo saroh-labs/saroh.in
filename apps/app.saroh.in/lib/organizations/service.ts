@@ -3,8 +3,11 @@ import type { Edition } from "@saroh/edition";
 import { EDITION } from "@/lib/edition";
 import { cache } from "react";
 
+import { remembered, seedGate } from "@/lib/access/gate-memo";
+import { ApiError } from "@/lib/api/errors";
 import { toFailure } from "@/lib/api/failure";
-import { apiFetch, getActiveOrgId } from "@/lib/api/http";
+import { apiFetch, getActiveOrgId, memberOrganizations } from "@/lib/api/http";
+import { scopedOrg } from "@/lib/api/read-scope";
 import { businessZone } from "@/lib/format/business-zone";
 import { shownRoleLabel } from "@/lib/organizations/storefront-team";
 
@@ -222,12 +225,18 @@ export interface AddressAvailability {
 export async function listOrganizations(): Promise<Organization[]> {
     const res = await apiFetch("/organizations");
     if (!res.ok) return [];
-    const orgs = (await res.json()) as Organization[];
     // Only this edition's businesses (DEC-204): the API refuses the others
-    // here. The role's words on screen, not its stored name (DEC-069, L10).
-    return orgs
-        .filter((o) => (o.edition ?? "INDIA") === EDITION)
-        .map((o) => ({ ...o, roleLabel: shownRoleLabel(o.roleLabel) }));
+    // here.
+    return shown(
+        ((await res.json()) as Organization[]).filter(
+            (o) => (o.edition ?? "INDIA") === EDITION,
+        ),
+    );
+}
+
+/** The role's words on screen, not its stored name (DEC-069, L10). */
+function shown(orgs: Organization[]): Organization[] {
+    return orgs.map((o) => ({ ...o, roleLabel: shownRoleLabel(o.roleLabel) }));
 }
 
 /**
@@ -237,16 +246,55 @@ export async function listOrganizations(): Promise<Organization[]> {
  * belongs to no organization — the zero-org funnel case.
  *
  * Pass `organizations` when the caller has already fetched the list to avoid a
- * second identical round-trip (#102); otherwise it is fetched here.
+ * second identical round-trip (#102); otherwise it is fetched here, except
+ * in a read route or a save whose business is settled, which reads only its
+ * own row (`settledMembership`).
  */
 export async function resolveActiveOrganization(
     organizations?: Organization[],
 ): Promise<Organization | null> {
-    const orgs = organizations ?? (await listOrganizations());
+    const settled = organizations ? undefined : scopedOrg();
+    if (settled) return settledMembership(settled);
+    const orgs = organizations ?? (await organizationsOnce());
     if (orgs.length === 0) return null;
     // One whose door is paused for them is passed over while another opens
     // (#800); with every one paused the shell says so.
-    return pickActive(orgs, await getActiveOrgId());
+    const active = pickActive(orgs, await getActiveOrgId());
+    // The document's list holds the row `/me` answers: the page's own
+    // reads that follow find it kept (`gate-memo.ts`).
+    if (active && !active.paused) await seedGate(active.id, "me", active);
+    return active;
+}
+
+/**
+ * The person's own row of the business list for the business a read route
+ * or a save has settled (`scopedOrg`), from `GET /organizations/:id/me`:
+ * the same role, permissions and words, without reading every business
+ * they belong to (DEC-259). Once per request (`readOnce`), and kept a short
+ * while per person and business (`remembered`, success only). A refusal (no
+ * longer a member, or a paused seat) or a failure throws, so the read
+ * route answers 403 or 503 rather than a role's no. Without the endpoint
+ * (404/405 during a deploy) the list answers, as before it.
+ */
+function settledMembership(orgId: string): Promise<Organization | null> {
+    return remembered(orgId, "me", () => readMembership(orgId));
+}
+
+async function readMembership(orgId: string): Promise<Organization | null> {
+    const path = `/organizations/${encodeURIComponent(orgId)}/me`;
+    const res = await apiFetch(path);
+    // An API not yet deployed with `/me` (the app ships first): this
+    // business's own row of the list, never another's.
+    if (res.status === 404 || res.status === 405) {
+        const orgs = await organizationsOnce();
+        return orgs.find((o) => o.id === orgId && !o.paused) ?? null;
+    }
+    if (!res.ok) throw new ApiError(res.status, `GET ${path}`);
+    const org = (await res.json()) as Organization;
+    // This deployment's businesses only (DEC-204), as the list.
+    return (org.edition ?? "INDIA") === EDITION
+        ? { ...org, roleLabel: shownRoleLabel(org.roleLabel) }
+        : null;
 }
 
 /**
@@ -257,10 +305,12 @@ export async function resolveActiveOrganization(
  * Action that has just changed the list reads it fresh
  * (`listOrganizations`).
  */
-export const organizationsOnce = cache(() => listOrganizations());
-export const activeOrganizationOnce = cache(async () =>
-    resolveActiveOrganization(await organizationsOnce()),
+export const organizationsOnce = cache(async (): Promise<Organization[]> =>
+    // The same call the active business is resolved from (`getActiveOrgId`),
+    // so a render asks the API for the list once.
+    shown((await memberOrganizations()) ?? []),
 );
+export const activeOrganizationOnce = cache(() => resolveActiveOrganization());
 
 /**
  * The active business's time zone, for a server component that writes a

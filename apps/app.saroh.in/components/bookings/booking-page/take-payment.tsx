@@ -2,18 +2,18 @@
 
 import { Refusal } from "@/components/shared/states/refusal";
 import { Button } from "@saroh/ui/button";
+import { chipClass } from "@saroh/ui/chip";
+import { ChoiceGroup } from "@saroh/ui/choice-group";
 import { FormDialog, FormDialogFoot } from "@saroh/ui/form-dialog";
 import { FormSheet, FormSheetBody, FormSheetFoot } from "@saroh/ui/form-sheet";
 import { Input } from "@saroh/ui/input";
 import { cn } from "@saroh/ui/lib/utils";
 import { showSuccess } from "@saroh/ui/toast";
-import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
 
 import { useGstRateStep } from "@/components/gst-rates/use-gst-rate-step";
-import { Chip } from "@/components/shared/lists/chip";
-import { runAction } from "@/lib/api/run-action";
 import { UNREACHED } from "@/lib/api/unreached";
+import { useBookingSave } from "@/lib/bookings/use-bookings";
 import { formatMoney } from "@/lib/format/money";
 import { takeDeskPayment } from "@/lib/services/actions";
 import type { DeskChoice, DeskTake } from "@/lib/services/desk-pay";
@@ -29,7 +29,6 @@ import {
 import { Field } from "@saroh/ui/field";
 import { MoneyInput } from "@saroh/ui/money-input";
 import { Segmented } from "@saroh/ui/segmented";
-import { Tip } from "@saroh/ui/tooltip";
 import { Link2 } from "lucide-react";
 import type { PayLinkResult } from "./pay-link-panel";
 import { LINK_STEP, makePayLink, PayLinkPanel } from "./pay-link-panel";
@@ -91,7 +90,7 @@ export function TakePayment({
     /** A sheet with Cash · UPI · Card, not the dialog (U12). */
     panel?: boolean;
 }) {
-    const router = useRouter();
+    const { save: bookingSave, saved } = useBookingSave();
     const ids = { given: useId(), how: useId(), error: useId() };
     const [ownOpen, setOwnOpen] = useState(false);
     const controlled = openProp !== undefined;
@@ -134,7 +133,7 @@ export function TakePayment({
 
     function close() {
         setOpen(false);
-        router.refresh();
+        saved();
         onTaken?.();
     }
 
@@ -145,8 +144,9 @@ export function TakePayment({
         setError(null);
         if (choice === "LINK") {
             // No GST rate on the service: chosen here, then the link.
-            const made = await runAction(
-                () => rates.run(() => makePayLink(bookingId), LINK_STEP),
+            const made = await bookingSave(
+                (...org) =>
+                    rates.run(() => makePayLink(bookingId, ...org), LINK_STEP),
                 { setBusy },
             );
             if (made) setLink(made);
@@ -155,12 +155,20 @@ export function TakePayment({
         try {
             // The same for the desk: the rate is chosen in place, saved to
             // the service, and the payment is taken as it was asked.
-            const res = await rates.run(() =>
-                takeDeskPayment(
-                    bookingId,
-                    deskInput(choice, take.cents, given),
-                ),
-            );
+            const res = await rates.run(async () => {
+                const taken = await bookingSave(
+                    (...org) =>
+                        takeDeskPayment(
+                            bookingId,
+                            deskInput(choice, take.cents, given),
+                            ...org,
+                        ),
+                    { quiet: true },
+                );
+                // It never got there: said below, as before.
+                if (!taken) throw new Error(UNREACHED);
+                return taken;
+            });
             // Closed without choosing: nothing was taken, nothing to say.
             if (!res) {
                 setBusy(false);
@@ -217,24 +225,26 @@ export function TakePayment({
             >
                 How they pay
             </div>
-            <div
-                role="radiogroup"
-                aria-labelledby={ids.how}
+            <ChoiceGroup
+                labelledBy={ids.how}
                 className="flex flex-wrap gap-1.5"
-            >
-                {choices.map((c) => (
-                    <Tip key={c.key} label={c.off ?? undefined}>
-                        <Chip
-                            on={choice === c.key}
-                            disabled={c.off !== null}
-                            onClick={() => pick(c.key)}
-                            className="cursor-pointer active:scale-[0.97] disabled:cursor-not-allowed"
-                        >
-                            {c.label}
-                        </Chip>
-                    </Tip>
-                ))}
-            </div>
+                value={choice}
+                onChange={pick}
+                choices={choices.map((c) => ({
+                    value: c.key,
+                    label: c.label,
+                    disabled: c.off !== null,
+                    tip: c.off ?? undefined,
+                }))}
+                itemClassName={(on, c) =>
+                    chipClass(
+                        on,
+                        c.disabled && !on
+                            ? "border-border bg-disabled text-disabled-foreground hover:border-border hover:bg-disabled"
+                            : "active:scale-[0.97]",
+                    )
+                }
+            />
         </>
     );
 

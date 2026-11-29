@@ -3,6 +3,7 @@
 import type { VariantCap } from "@/lib/billing/variant-cap";
 import type { GstPriceMode } from "@/lib/gst/price-mode";
 import { Button } from "@saroh/ui/button";
+import { IntentLink } from "@saroh/ui/intent-link";
 import { useSaveShortcut } from "@saroh/ui/lib/keyboard-save";
 import { planLabel } from "@saroh/ui/lib/state-copy";
 import { cn } from "@saroh/ui/lib/utils";
@@ -10,7 +11,6 @@ import { useEdgeFade } from "@saroh/ui/scroll-x";
 import type { ToastId } from "@saroh/ui/toast";
 import { dismissToast, showErrorToast, showSuccess } from "@saroh/ui/toast";
 import { ChevronLeft } from "lucide-react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 
@@ -42,6 +42,7 @@ import { PlanWay } from "@/components/billing/plan-way";
 import { VariantsSection } from "@/components/commerce/product-variants/variants-section";
 import { StatusBadge } from "@/components/shared/lists/status-badge";
 import { UNREACHED } from "@/lib/api/unreached";
+import type { PlaceShelf } from "@/lib/products/editor-stock";
 import { TextLink } from "@saroh/ui/text-link";
 import { BasicsSection } from "./basics-section";
 import type { CategoryChoice } from "./category-picker";
@@ -51,6 +52,7 @@ import { NextSteps, ReadOnlyNote } from "./editor-parts";
 import { ProductEditorProvider, useEditor } from "./editor-state";
 import { MadeBySection } from "./made-by-section";
 import { PhotosSection } from "./photos-section";
+
 import { StockSection } from "./stock-section";
 import { VisibilitySection } from "./visibility-section";
 
@@ -105,6 +107,13 @@ export interface ProductEditorProps {
     paused?: boolean;
     /** The plan's cap on one product's variants (DEC-158); null for none. */
     variantCap?: VariantCap | null;
+    /**
+     * Its shelves at the other locations while it counts as a whole
+     * (HPEditDesk); empty when there are none or they weren't read.
+     */
+    elsewhere?: readonly PlaceShelf[];
+    /** Whether the online shop is live, for Visibility's sentence. */
+    shopLive?: boolean | null;
 }
 
 const PRODUCTS_HREF = "/commerce/products";
@@ -155,6 +164,8 @@ function EditorBody({
     defaults: initialDefaults,
     paused = false,
     variantCap = null,
+    elsewhere = [],
+    shopLive = null,
 }: ProductEditorProps) {
     const router = useRouter();
     const {
@@ -316,13 +327,13 @@ function EditorBody({
                 many lines the header wraps to on a phone. */}
             <div className="sticky top-[61px] z-20 bg-background">
                 <div className="flex flex-wrap items-center gap-2 border-b border-border px-3.5 py-[9px]">
-                    <Link
+                    <IntentLink
                         href={PRODUCTS_HREF}
                         className="flex items-center gap-[7px] rounded-[8px] px-[9px] py-1.5 text-[12.5px] text-foreground/75 hover:bg-muted hover:text-foreground"
                     >
                         <ChevronLeft aria-hidden className="size-[15px]" />
                         Products
-                    </Link>
+                    </IntentLink>
                     <span
                         aria-hidden
                         className="text-[15px] text-muted-foreground"
@@ -465,6 +476,8 @@ function EditorBody({
                         storeId={storeId}
                         value={createStatus}
                         onChange={setCreateStatus}
+                        shopLive={shopLive}
+                        paused={paused}
                     />
                     {product ? (
                         <>
@@ -487,6 +500,7 @@ function EditorBody({
                                     countedAt={
                                         stores.length > 1 ? storeName : null
                                     }
+                                    elsewhere={elsewhere}
                                     defaultWarn={
                                         defaults?.lowStockAlert ?? null
                                     }

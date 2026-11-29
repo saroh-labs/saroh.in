@@ -41,6 +41,8 @@ const DRAWN_ELSEWHERE: Record<string, string> = {
     "class-packs/new": "full",
     // `BookingDetail` draws its own `PageContainer`.
     "bookings/[bookingId]": "default",
+    // `DiscountContainer` draws its own `PageContainer` once the code lands.
+    "commerce/discounts/[discountId]": "form",
     // Order Detail and the tickets draw their own <main> at the full width.
     "commerce/orders/[orderId]": "full",
     "commerce/orders/tickets": "full",
@@ -58,6 +60,10 @@ const DRAWN_ELSEWHERE: Record<string, string> = {
     "sites/[siteId]/(tabs)/pages": "full",
     "sites/[siteId]/(tabs)/posts": "full",
     "sites/[siteId]/(tabs)/review": "full",
+    // The Website area's Overview and Writing (plan 2026-11-18-001 U3).
+    "sites/[siteId]/(tabs)/overview": "full",
+    "sites/[siteId]/(tabs)/writing": "full",
+    "sites/[siteId]/(tabs)/reach/links": "full",
     // API and AI apps' layout draws the panel, the header and its tabs.
     "settings/(sections)/developers": "full",
     "settings/(sections)/developers/ai": "full",
@@ -65,11 +71,43 @@ const DRAWN_ELSEWHERE: Record<string, string> = {
     "settings/(sections)/developers/keys": "full",
     "settings/(sections)/developers/usage": "full",
     "settings/(sections)/developers/webhooks": "full",
+    // React Query screens: the page checks access and hands over to its
+    // container, which draws the `PageContainer` (and the loader until data
+    // lands).
+    ".": "full", // `HomeContainer`
+    "billing/invoices": "full", // `InvoicesContainer`
+    "billing/invoices/[invoiceId]": "full", // `InvoiceDetailContainer`
+    "courses/[courseId]": "full", // `CourseDetailContainer`
+    "commerce/stock": "full", // `StockContainer`
+    "commerce/locations": "full", // `LocationsContainer`
+    "contacts/[contactId]": "full", // `CustomerDetailContainer`
+    // Team, Your profile and Business are drawn in place by one client
+    // screen (`SettingsTabScreen`), each in its `SettingsPanel`.
+    "settings/(sections)/people": "settings",
+    "settings/(sections)/profile": "settings",
+    "settings/(sections)/organization": "settings",
+    // Share's page keeps the module gate; `ShareContainer` draws its panel.
+    "settings/(sections)/share": "settings",
+    "settings/(sections)/modules": "settings",
+    "settings/(sections)/integrations": "settings",
+    "settings/(sections)/billing": "settings",
+    "leads/[leadId]": "default", // `LeadDetailContainer`
+    "billing/subscriptions/[subscriptionId]": "full", // `SubscriptionDetailContainer`
+    "billing/plans/[planId]": "full", // `PlanDetailContainer`
+    "billing/subscriptions": "full", // `SubscriptionsContainer`
+    "commerce/products": "full", // `CatalogueContainer`
+    "sites/[siteId]/versions": "default", // `SiteVersionsContainer`
+    // `PublishRequestContainer`
+    "sites/[siteId]/publish-requests/[requestId]": "default",
     // Ask AI's full page draws its list and conversation edge to edge.
     ask: "full",
     // The post editor owns its viewport.
     "sites/[siteId]/posts/[postId]": "full",
     "sites/[siteId]/posts/new": "full",
+    sites: "full", // `AllSitesScreen`
+    "sites/[siteId]/(tabs)/settings": "full", // the tabs' layout; `SiteSettingsScreen`
+    "sites/[siteId]/versions/[publicationId]": "default", // `SiteVersionScreen`
+    "sites/[siteId]/releases/[releaseId]": "default", // `ReleaseScreen`
 };
 
 /** The two arrival screens: a centred card, not a screen of the workspace. */
@@ -162,7 +200,8 @@ describe("every page under the shell has a loader of its own width", () => {
             .filter((f) => !own.has(f))
             .filter(
                 (f) =>
-                    !/<(PageLoading|ShellLoading|SettingsLoading|ArrivalLoading)\b/.test(
+                    // `PostLoading` is `PageLoading`, or the post's Couldn't load.
+                    !/<(PageLoading|ShellLoading|SettingsLoading|ArrivalLoading|PostLoading)\b/.test(
                         readFileSync(path.join(APP, f), "utf8"),
                     ),
             );
@@ -190,6 +229,10 @@ describe("a page's title is the page header's", () => {
         // Bookings' calendar: header C's date is the page's title and the
         // button that opens Go to a day (bookings U2, #1018).
         "components/bookings/calendar/header/calendar-header.tsx",
+        // Bookings' List shares the Calendar's phone bar (DEC-260):
+        // "All bookings" is its title for screen readers only, as board
+        // BKVListBPhone keeps it; the desk frame draws it the same way.
+        "components/bookings/all-bookings/list-page-header.tsx",
         // The Calendar month: the month between ‹ and › is the page's
         // title, in the row that moves it (bookings U13, #1029).
         "components/calendar/month-toolbar.tsx",

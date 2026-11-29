@@ -12,6 +12,156 @@ mistaken for bureaucracy and removed.
 
 ---
 
+## Merchant app — React Query screens saved into the wrong business, showed the last person's answers, and didn't update on return
+
+**Symptom**: 26 Nov 2026, a pre-release review of the move to React Query
+(DEC-259) found three gaps. A tab still showing business A saved A's GSTIN
+or web address into B after B was opened in another tab or from the
+accounts chooser. On a shared device, a teammate who signed in after
+someone signed out on accounts could be drawn the first person's Settings
+answers in a tab left open. Calendar, Invoices, Customers, Stock, Leads and
+other screens didn't show an online payment or a new booking when the
+person came back to the tab.
+**Cause**:
+
+- The business-wide saves (business profile and logo, their Undos, web
+  address, a new storefront, where Bookings opens, uploads, Ask AI's
+  switch and language) took no `orgId`, so the API wrote to whichever
+  business the cookie named. `/open/:id` switches without telling other
+  tabs.
+- The browser cache was cleared only by the app's own sign-out. Nothing
+  noticed a different person, and `settings` reads (`staleTime: Infinity`)
+  never ask again on their own.
+- Live refresh invalidated queries only on `LIVE_QUERY_ROUTES` (9 of 78
+  React Query routes). Every other route fell to `router.refresh()`, which
+  reads no rows there. `check:rq-refresh` doesn't walk the live-refresh
+  folder, so it couldn't see this.
+
+**Fix**: those saves take the tab's business last through
+`writeAsOrgIfSent`, and their callers pass `useOrgIdOrNull()` (via
+`asOrg`). `QueryProvider` is told the session's user id and clears the
+cache and the search recents when the person isn't the one the cache was
+filled for (`keepForUser`, `query-provider.test.tsx`). A switch of business
+still keeps the cache. On a React Query route not in `LIVE_QUERY_ROUTES`,
+coming back to the tab invalidates the open business's shown `records` and
+`live` queries (`meta.tier`), and `use-live-refresh-query.test.tsx` walks
+every route in `RQ_ROUTES`.
+**Rule**: a Server Action that writes a business-wide record (one with no
+id that the API could refuse) takes the tab's `orgId` last
+(`frontend-data-and-state.md`). The cache belongs to one person, not one
+tab. A new React Query route reads again on return to the tab without
+being listed anywhere.
+
+---
+
+## Website — Approve didn't show the post as live, and post specs skipped themselves at random
+
+**Symptom**: 25 Nov 2026, two local `pnpm prepush --e2e` runs: after the
+owner pressed Approve on a teammate's post, the chip stayed "Not live yet"
+(`post-approval.spec`); Locations' tabs stayed on Payments after Back
+(`storefront-settings.spec`); `post-editor.spec` found two "Publish post"
+buttons. CI on development was green.
+**Cause**: three bugs, none of them new that day.
+
+- The post editor kept `live` in state seeded from the first read
+  (`use-post-draft.ts`). Approve published the post in the API and
+  `router.refresh()` brought the new read, but only `approval` (read from
+  props) moved, so the chip went from "Waiting for approval" to "Not live
+  yet". There since post approval (O7, #1442).
+- `useTabParam` follows `useSearchParams`, but Next can fold a tab's
+  `pushState` and the Back after it into one render, so the hook never saw
+  the address move. Seen since Locations went to React Query (#1501), on
+  desk and phone, not every run.
+- The post specs skipped when `goto(/posts/…)` hadn't landed on `/write/…`
+  yet. With a `loading.tsx` above it the redirect is streamed and can land
+  after `load`, so a spec could skip itself on a stack where the area is on.
+  That hid both the Approve bug and the status chip's aria-label ("Not
+  live yet. Open Publish post", since U15), which a `name: "Publish post"`
+  locator also matches.
+
+Development's CI picks only the specs a PR's changes reach, and #1442's
+CI ran 40 browser tests; no full run has happened since the last release
+on 17 Nov. So none of these specs had run with the area on.
+**Fix**: the draft follows a change in the server's `live`/`liveAt` (unit
+test in `post-shell.test.tsx`); `useTabParam` also listens for `popstate`
+(`use-tab-param.test.tsx`); the post specs ask the API whether the area is
+on (`fixtures/website-area.ts`), then wait for the redirect, and press
+"Publish post" with `exact: true`.
+**Rule**: a spec decides whether to skip from a fact it reads (the API),
+never from where a redirect has got to so far. A skipped spec is a pass
+nobody checked (see "the data-removal specs passed by skipping themselves").
+
+---
+
+## Accounts — a neutral answer hides failures: alert on the back end
+
+**Symptom**: 19 Nov 2026, the owner: phone sign-in now says "If this number
+is on a Saroh account, a code is on its way" to every number, so if Meta is
+down, the template is paused or the token has expired, nobody finds out: not
+the person waiting, not Saroh.
+**Cause**: to stop number enumeration (2d0c074b2) the WhatsApp code is sent
+after the answer and a failed send is only a WARN. A neutral answer is right
+for the person, but it took away the only place a failure was ever seen.
+**Fix**: the code step offers "No code yet? Get it by SMS instead" to every
+number once Resend is ready, so nothing leaks. The back end counts sends and
+failures (send-time refusals and Meta's `failed` statuses) in Redis and
+emails Platform owners past a threshold, on any account-level Meta code, and
+when Meta's template webhooks say the sign-in template is paused, disabled,
+rejected or RED. The admin Health board shows the last hour.
+**Rule**: whenever a screen gives one answer to hide what happened, the back
+end must count and alert on what happened, and the screen must offer a way
+on that doesn't depend on it.
+**Where it lives**: `messaging/whatsapp-signin-health.ts` and its spec,
+`meta-webhook.db.spec.ts`, `account-phone.db.spec.ts`,
+`phone-sign-in.test.tsx`; `devops-observability.md` → Account phone codes.
+
+---
+
+## Tests — restoring an unset `env` key in CI stored the string "undefined"
+
+**Symptom**: 20 Nov 2026, PR #1438: a new `meta-webhook.db.spec.ts` test
+passed locally and failed in both CI integration shards: Meta's `failed`
+status never reached the counter.
+**Cause**: CI sets `SKIP_ENV_VALIDATION`, so `env` is `process.env` itself.
+An earlier test restored `env.META_WA_PHONE_NUMBER_ID = was` with `was`
+undefined, and `process.env` stores that as the string `"undefined"`. Every
+later webhook in the file then read as "another number" and was dropped.
+**Fix**: restore with `delete` when the saved value was undefined.
+**Rule**: a spec that changes an `env` key puts it back with `delete` when
+it was unset. Reproduce a CI-only integration failure with
+`SKIP_ENV_VALIDATION=1`.
+**Where it lives**: `meta-webhook.db.spec.ts`.
+
+---
+
+## Database — one business's burst of creates stalled the API for everyone
+
+**Symptom**: 20 Nov 2026, abuse test A-01: about 16 parallel `POST
+/stores/<id>/products` from one Free business at its product cap made other
+businesses' reads take seconds instead of milliseconds, `/health/ready`
+answered 503, and the burst itself got 500s (Prisma `P2028`, transaction
+timeout). Site creation at the site cap did the same.
+**Cause**: a pool deadlock, not a slow query. With `RLS_ENFORCEMENT` off, a
+service's `prisma.$transaction(...)` ran on the base client without publishing
+its transaction, so every ambient `prisma.*` call inside the callback (the plan
+meter reads the plan through services that use `prisma`) took a second pool
+connection while the first was held. Ten such transactions filled the pool and
+each waited for an eleventh connection until Prisma's 5 s timeout. The meter's
+`pg_advisory_xact_lock` waited without bound too, and the pool had no connect,
+statement or idle-in-transaction timeout (19 Nov M-2).
+**Fix**: the meter reads the plan on the write's own connection
+(`onTransaction` in `rls-proxy.ts`, which makes `tx` ambient for one call).
+Publishing every base transaction instead broke race specs that start a second
+request inside a transaction's callback, so it stays scoped. The plan
+meter lock (and Ask AI's start lock, H-10) waits at most
+`PLAN_METER_LOCK_WAIT_MS` (Postgres `lock_timeout`) and answers 429. The pool
+bounds the connect wait, each statement and an idle transaction
+(`pool-options.ts`, `DB_*_MS`).
+**Rule**: inside a transaction, never take another connection: use `tx`, or
+wrap a helper that reads through `prisma` in `onTransaction(tx, …)`; `outsideOrgContext` inside a transaction
+costs a second connection. Every lock wait has a bound. Enforced by
+`metering.db.spec.ts` "a burst at the cap", which fails at 5 s without the fix.
+
 ## Sites — signing in during a booking lost the date and time
 
 **Symptom**: 4 Nov 2026, the owner: "we do all the steps, then we click the
@@ -1879,7 +2029,7 @@ storefront first." to say location would have silently moved the app's
 inline note under Time into a generic error toast.
 **Root cause**: `components/services/service-editor/service-editor.tsx`
 decides where to show the refusal with `error === TREATMENT_NEEDS_STOREFRONT`,
-a copy of the API's sentence kept in `lib/services/service-editor.ts`. The
+a copy of the API's sentence kept in `lib/services/editor.ts`. The
 API already sends `details.reason: "no-storefront"`, but the app's save path
 passes only the message on.
 **Fix**: the app's constant changed in the same commit as the API's words.
@@ -6769,6 +6919,30 @@ built, whatever the design says (`docs/patterns/saroh-product.md`).
 - **Rule:** a freshness check accepts "already today" as fresh.
 - **Category:** tooling · content
 
+## Ask AI said "This didn't use a question" for one it used (16 Nov 2026)
+
+- **Symptom:** after a question ended with "This didn't use a question.", the month's count went from 1 to 2. Common questions, which the owner decided don't count, counted too, and on a phone the clock's list never loaded.
+- **Cause:** the panel chose its words from its own view of how a turn ended, not the API's `done.counted`. A connection that dropped was drawn as cut off ("didn't use"), while the API reads every turn to its end and counted the answer; a `NO_ACCESS` answer (counted) fell into the "couldn't answer" branch. The API had no notion of a common question. The phone's clock set the view without reading the list.
+- **Fix:** the panel keeps `counted` from `done`; a turn without `done` says the connection dropped and adopts the saved answer once it is there (`savedTurn`); a counted answer is drawn as an answer. The API counts by `countsFor(outcome, question)`: the panel's common questions (`ASK_AI_STARTERS`), asked as written, never count. History opens through `showHistory`, which reads the list, desk and phone alike.
+- **Rule:** a screen that says what something cost repeats the server's verdict, never its own guess; a view switch that needs data reads it in the same handler.
+- **Category:** frontend · api · ask-ai
+
+## Ask AI built its own dialog (17 Nov 2026)
+
+- **Symptom:** Ask AI's desk panel was an `<aside role="dialog" aria-modal>` with its own focus trap (`keepTabInside`), Esc, focus return, border, shadow and z-index, kept mounted with `hidden`; on a phone it used `@saroh/ui/sheet` but overrode its size and position and switched its close off. `ask-ai-panel.tsx` had grown to 1,480 lines holding every piece of state, the raw `fetch` calls and five drawing pieces, and the reply language had two pickers (a radio menu on a desk, a second sheet on a phone).
+- **Cause:** the shared overlay rule ("Overlays come in fixed sizes and one head and foot") and DEC-183's split of drawing from state were in the pattern files, but nothing checked them; keeping the conversation alive across a close was solved by never unmounting the panel, which only a hand-built dialog allows.
+- **Fix:** the host holds the conversation in `use-ask-ai.ts` and draws the shared `Sheet` as it comes (right on a desk, bottom on a phone); the stream reducer and derivations are pure in `turns.ts`, asking and Stop in `lib/ask-ai/turn-requests.ts`; the panel only draws, split into `composer`, `suggestions`, `about-label`, `more-menu` and `language-select`. Reply language is one `Select` in the panel's foot. Report this answer moved from a popover marked `role="dialog"` to the shared small `Dialog`. `keepTabInside` is gone. The host returns focus to the opener itself, since Radix's modal returns it only to a `SheetTrigger`.
+- **Rule:** an app never writes `role="dialog"` or `aria-modal`. Overlays are `@saroh/ui`'s, unpatched, and state that must survive a close lives in a hook above the overlay. `pnpm run check:overlays` (`scripts/check-overlays.mjs`, in prepush and CI) refuses a new one; the seven files that had it before are allowed until they are next changed. `frontend-design-system.md` → Overlays.
+- **Category:** frontend · ask-ai · tooling
+
+## Hand-built radio groups had no arrow keys (17 Nov 2026)
+
+- **Symptom:** 22 files in the workspace and the admin console wrote `role="radiogroup"` themselves; 18 of them (the new order's location, customer, payment and way out, take payment, deposits, the pack and plan editors' chips, time off's When, the clock picker, caption kinds, Works as, …) had no arrow keys and a tab stop on every chip, and in the week view the date sheet marked seven days "checked" at once.
+- **Cause:** `Chip` is a `role="radio"` on its own, so a `div role="radiogroup"` around chips looked done; the shared `ChipGroup`, `RadioCards` and `ChoiceGroup` existed, but nothing pointed a screen at them.
+- **Fix:** each moved onto the shared piece that draws it (`ChipGroup`; `ChoiceGroup` with `chipClass` where a chip is sized for its place; `ChoiceGroup` with its own drawing for the Whose rows, Whose bookings and the admin offers switch). The date sheet's week is a `group` of day buttons with `aria-current`, as its month is, since each press goes somewhere. The new order's customer chip choice is `customer-choice.ts`. Three that jump with Home and End (the two day strips and the share card picker) are allowed until `ChoiceGroup` has Home and End.
+- **Rule:** one of several in an app is `@saroh/ui/choice-group` or `Segmented`, never a hand-written `role="radiogroup"`. `pnpm run check:choices` (`scripts/check-choices.mjs`, in prepush and CI) refuses a new one; its allowlist only shrinks. `frontend-design-system.md` → shared pieces.
+- **Category:** frontend · accessibility · tooling
+
 ## A page's heading sat low beside its words, again (16 Nov 2026)
 
 - **Symptom:** on Ask AI, Website and Share (desk), the h1 sat at the bottom of its column while the lede and buttons sat at the top (bug #47), after the same thing had been fixed on Keep pages, Home's chapters and Features (#9, #26).
@@ -6801,3 +6975,504 @@ built, whatever the design says (`docs/patterns/saroh-product.md`).
 - **Symptom:** on #1424, "Lint, typecheck and repo checks" stopped about 50 minutes into "Lint and typecheck" on both attempts, with no log and the annotation "The hosted runner lost communication with the server". In the 80 runs before it, the step took 0.7 to 9.3 minutes and never hung. The same command on the same commit finished locally in 2.5 minutes.
 - **Cause:** turbo runs ten tasks at once by default; with nearly every package affected (a merge from development), several `tsc` and ESLint processes for the big apps at once starve the 16 GB hosted runner.
 - **Fix:** `--concurrency=4` on that step (`.github/workflows/ci.yml`), as the test step already caps itself. A job that dies with "lost communication" and no log is memory, not the code: cap the parallelism, don't re-run it again and again.
+
+### A public rate limit reset by changing one header (18 Nov 2026)
+
+- **Symptom:** the local pentest sent eight enquiries from one machine: with a fixed `X-Forwarded-For` the sixth was refused (429), and with that header changed on each request all eight went through. The same held for booking holds, share cards, public pay pages and site visits.
+- **Cause:** 22 controllers keyed their limits on Nest's `@Ip()`, which is Express's `req.ip`. Express walks `X-Forwarded-For` from the right past every trusted proxy, and Cloudflare's whole published ranges are trusted, so a request sent through anyone's own Cloudflare Worker could put any address left of the Worker's and be counted by it. `visitorAddress()` (`CF-Connecting-IP` from a Cloudflare or private peer only) already existed for exactly this, and only the keyed public API used it. Separately, nearly every limiter lived in process memory: a deploy emptied it, each replica counted on its own, and one class forgot live windows past 10,000 keys.
+- **Fix:** `@ClientAddress()` (`requestAddress()` → `visitorAddress()` behind Cloudflare) replaces `@Ip()` everywhere; `pinForwardedFor()` in `main.ts` rewrites `X-Forwarded-For` to Cloudflare's address so `req.ip` and Better Auth's own limit can't be steered either. The limits that guard money, sends or outbound work moved to `SharedRateLimiter` (Redis, in-process fallback at WARN), and the one in-memory class never drops a live window.
+- **Rule:** a limit keys on `@ClientAddress()`, never `@Ip()` or a header. Enforced by the API's ESLint config (`no-restricted-syntax` on importing `Ip` from `@nestjs/common`); pinned by `common/client-ip.spec.ts` (a forged `X-Forwarded-For` through a Cloudflare address). Pattern: `docs/patterns/backend-nestjs.md` → Cross-cutting.
+
+### Saroh paid to send sign-in codes to numbers with no account (18 Nov 2026)
+
+- **Symptom:** the WhatsApp and rate-limit review (03-H1, 03-M4) found that `POST /account-phone/start` sent a Saroh-paid WhatsApp code to any Indian mobile, account or not, from any script that set `Origin` and solved one Turnstile (solvable on a merchant site, since one key serves every site). Strangers got codes, and Meta's daily limit and quality rating on Saroh's number could be spent by someone else.
+- **Cause:** the start answered the same for every number by sending to every number; nothing tied the Turnstile token to the accounts site, and `OriginGuard` accepted any Saroh origin.
+- **Fix:** a sign-in code goes only to a number verified on an account; others get the same answer after the same work, and the send runs after the answer so timing and send failures say nothing. Turnstile's `hostname` must be an accounts host from env, and the phone start and Better Auth code-mailing routes refuse any `Origin` but accounts (`common/accounts-origins.ts`). New people sign up with email, then add the phone.
+- **Rule:** an answer that must not reveal whether something exists has to cost the same and fail the same in both cases: do the work that differs after the answer. Pinned by `account-phone.db.spec.ts` (unknown number, slow provider, failed send), `accounts-origins.spec.ts`, `code-mail-origin.spec.ts`, `challenge.spec.ts`. Pattern: `docs/patterns/backend-auth-and-access.md`.
+- **Category:** backend · security
+
+### The built API didn't boot: a package it used but never listed (18 Nov 2026)
+
+- **Symptom:** on PR #1434 every Browser E2E shard failed with "api never came up"; the stack log said `Cannot find module 'express'` from `dist/modules/messaging/meta-webhook-body.js`. Unit and integration tests, run from source under jest, passed.
+- **Cause:** the Meta webhook's own JSON parser imported `json` from `express`, which the API reaches only through `@nestjs/platform-express`. pnpm doesn't hoist it, so `node dist/main` can't resolve it.
+- **Fix:** `express` is a direct dependency of `@saroh/api` (the version Nest already brings). The API's ESLint config turns on `import/no-extraneous-dependencies` (type-only imports and the developer CLIs excepted), so the next one fails lint, not the browser shards.
+- **Category:** backend · tooling
+
+### Launch coupons: a refused Offer blocked checkout, and "first N" wasn't N (18 Nov 2026)
+
+- **Symptom:** the 18 Nov security review found that an automatic coupon whose Razorpay Offer was refused turned every new monthly checkout on its plan into a 409 "Try without it" with nothing to leave out; that `maxRedemptions` didn't count trials or hold under a race; that unpaid day-long checkouts from throwaway businesses could hold a limited offer; that "once per business" was once per coupon (two plans' offers, Free and back, a failed renewal); and that a wrong Offer was only seen invoice by invoice.
+- **Cause:** the coupon was checked once, before the provider call and outside the transaction that records the checkout, counting redemptions and open checkouts only; the automatic coupon reused the typed code's refusal path; nothing tied a coupon to the business's history beyond its own redemption.
+- **Fix:** one place count for quote, checkout and the public offers (`couponPlacesTaken`: redemptions, completed checkouts, unlapsed open ones), re-counted under a per-coupon advisory lock in the checkout's transaction; automatic checkouts held an hour; the automatic coupon falls back to the full price and raises `billing_coupon_offer_refused` once; `hadPaidPlanOrLaunchOffer` for every automatic coupon; a coupon's terms can't change under the same Offer, and a mismatched discounted charge raises `billing_coupon_offer_mismatch` once. Specs: `offers.db.spec.ts` → "coupon abuse refused".
+- **Rule:** a limit that a provider call sits between checking and recording is re-checked under a lock in the recording transaction; an "automatic" offer never reuses a typed code's error path (`PRICING_ROLLOUT.md` → Automatic and percent coupons).
+
+### A check made only when connecting is not a check (18 Nov 2026)
+
+- **Symptom:** the Google Calendar review (GC-02, GC-03) found that a business moved down to Free, a person who lost `calendar:connect-own`, or one taken off the diary kept syncing for good, and the person couldn't even disconnect: only connecting asked the plan and the permission.
+- **Cause:** the gate lived in the connect service; the two jobs and the slot reads trusted the connection's own status.
+- **Fix:** one `calendar-allowed.ts` asked by both jobs and every slot read; a connection that fails it reads PAUSED and resumes by itself; disconnect needs only a membership. Rule for any provider a person connects: what lets them connect is asked again wherever it acts (`backend-integrations.md` → Google Calendar).
+
+### Revoking one Google token ended the person's other connections (18 Nov 2026)
+
+- **Symptom:** GC-06: disconnecting Google Calendar in one business would have broken the same Google account in another, and the person's Google sign-in consent.
+- **Cause:** Google's revoke ends the whole grant for the client, not the one token.
+- **Fix:** revoke only at the last use (`CalendarReleaseService.lastUse`); otherwise delete Saroh's stored token. `calendar-connect.service.db.spec.ts` pins it.
+
+### Words typed before hydration vanish when a phone layout takes over; a clean-up in `finally` never runs after a timeout (18 Nov 2026)
+
+- **Symptom:** on #1431, `social-channels.spec.ts` passed on desk and timed out on phone: Create post's headline was empty and pressing "Schedule for tomorrow" sent nothing. The retry then found Instagram still connected, because the `finally` that disconnects it had no time left.
+- **Cause:** `useNarrow()` is false on the server, so the phone first gets the desk layout and swaps to its own after hydration, with a new input. `fill` landed on the server's input and was lost. The composer's `save()` then returned quietly when there was nothing to post. A `finally` in the test body shares the test's 60s; `afterEach` gets its own.
+- **Fix:** Schedule, Post now and Save as draft say "Write a headline or add a photo first." when there's nothing to post (`use-social-post.ts`). The spec types until the post is saved (`toPass`), and connects/rolls out in `beforeEach` (disconnecting anything left) and puts back in `afterEach`.
+- **Rule:** in a spec, type into a field until the screen shows it took (it saved, it drew), like `pressUntil` for presses; set up and put back business-wide state in `beforeEach`/`afterEach`, never `finally`. A button never does nothing: say what it needs.
+
+### A phone page wider than the screen zooms out, and Playwright then clicks the wrong thing (18 Nov 2026)
+
+- **Symptom:** on #1431, `social-channels.spec.ts` on phone failed both tries at "Delete post" in the post's sheet: the button resolved and was "visible, enabled and stable", but the sheet's own header "intercepts pointer events". The trace's viewport grew from 412 to 476 on Create post and to 606 on Social with the sheet open; the screenshot showed the sheet cut off on the left.
+- **Cause:** two rows ran wider than the phone: the composer's "Schedule for tomorrow" button (a `Button` is `whitespace-nowrap`, so its two-line suggestion never wrapped), and Social's page header with `compactOnPhone` (meant for one button) holding the meter and two buttons to their own width, about 600px. A mobile browser zooms out to fit the widest content; Playwright's hit point then lands on whatever is drawn there. The page's own `scrollWidth` read 412 in the end state, so a scroll check didn't show it. Separately, `QuickLook` focused the sheet while it was still below the screen, which scrolled the page behind to its foot.
+- **Fix:** `whitespace-normal` on the composer's big button; `compactOnPhone` only on the Channels tab; `focus({ preventScroll: true })` in `QuickLook`. The spec now checks `window.innerWidth` equals the viewport on the composer and with the sheet open.
+- **Rule:** a phone spec that can fail on a click asserts `innerWidth === viewport width` first; a zoomed-out page is a layout bug, not a flaky click. Find the culprit by rendering the trace's DOM snapshot (drop its `<base>`, point the CSS at `resources/`) in a non-mobile 412px context and listing elements past 412. `compactOnPhone` is for one action.
+
+### New booking routes in another module skipped the own-diary check (20 Nov 2026)
+
+- **Symptom:** the security review of Google Calendar v2 found `GET`/`PUT …/calendar/google/bookings/:id/meeting` checked only `booking:read`/`booking:write`, so a Calendar only person could read a colleague's booking, its host's Google address, and paste their own link onto it. `disconnectMember` checked `member:role:update` without the reach rule, so an Admin could disconnect the Owner.
+- **Cause:** both routes live outside `bookings/` and `organizations/`, so they didn't go through `requireOwnedBooking` or the members service's `assertWithinReach`; the action check alone looked complete.
+- **Fix:** `assertOwnBooking(prisma, ctx, booking, "read" | "write")` on both meeting routes; `assertWithinReach` is now a module function in `organization-members.service.ts` and `disconnectMember` calls it. Specs in `calendar-bookings.service.db.spec.ts` and `calendar-connect.service.db.spec.ts`.
+- **Rule:** any route that reads or changes one booking calls `assertOwnBooking`, wherever it lives; any route that acts on another member calls `assertWithinReach` on their role and extras (`docs/patterns/backend-auth-and-access.md`).
+
+### Off features and dead connections read as working (20 Nov 2026)
+
+- **Symptom:** the 20 Nov review (03 #1, 04 H1-H3): saroh.in's trade days and Website page told Claude, ChatGPT and Ask AI as working while they were off; the email sheet offered SendGrid and "SMTP relay" and WhatsApp offered Twilio, all "Connected" and none able to send; the shop's order page promised an email the business couldn't send; production booted without Saroh's SMTP and logged sign-in codes.
+- **Cause:** a trade day's hour and the Website page's AI paragraph had no release switch, only claim switches on some words. The comms adapters posted every provider to Resend's or Meta's API. `placedNext` didn't read `reach`. `SMTP_*` wasn't in `REQUIRED_IN_PRODUCTION`.
+- **Fix:** `DayHour.release` and `note.release` draw "Coming soon" or drop the link while the switch is off; the API's `SUPPORTED_COMMS_PROVIDERS` is Resend and Meta, and a row of another kind reads "Not working" (`cantSend`); Meta's token is checked on connect; `placedNext` follows `reach`; `SMTP_HOST`/`USER`/`PASS` are required in production.
+- **Rule:** an hour, paragraph or option that shows a feature carries its release switch, and a provider is offered only when its adapter sends through it and its key is checked on connect.
+
+### A hardening fix that opened a new oracle, or blocked what it guarded (20 Nov 2026)
+
+- **Symptom:** the batch fix review (07 F1, F4-F12) found the phone fix answering "expired" only for a known number while its send was in flight; invite budgets dodged with `+tag` and used up by strangers or by refused invites; the password lockout with no way in on the screen; a 30 s statement limit under a 120 s erase; a `RESET lock_timeout` that dropped the caller's; `db:seed:reset` blocked by a new `Restrict`; a boot check stricter than the mailer; and a WhatsApp check refusing send-only tokens.
+- **Cause:** each fix was checked only for the case it closed, not for timing, the other callers of what it changed, or the names and setups that already worked.
+- **Fix:** the sign-in code row is saved before the send; invite windows on a normalised address, per business-and-address, account and overall, taken after the seat check; "Get a code by email instead" on the 429; long transactions raise their own `statement_timeout`; the lock wait puts back the setting it found; the reset deletes the grant first; the boot check takes every name the mailer reads; Meta codes 10 and 200 accept.
+- **Rule:** a security fix is reviewed for the oracle it may open (answer and timing alike for both sides), every caller and job of the shared setting it changes, and every environment or account that works today; a limit counts only what passes the checks before it.
+
+### The admin session check refused every session in the integration suite; fixtures and a stale CHECK broke coupons (20 Nov 2026)
+
+- **Symptom:** batch-2026-11-20-2's integration run: every `/admin` spec answered 401 `reauth_required` with a session made a moment before; offers' H-1 test saw `billingCycle: "month"` after paying a year; in RLS mode plan-limits-hardening's trial fixture was refused by `BillingCheckout_completed_at` and `_start_shape`; coupons and offers' percent-coupon tests were refused by `PricingCoupon_amounts_positive` whenever `pricing-catalogue.db.spec.ts` ran before them on the same database (on development too).
+- **Cause:** `adminSessionMaxAge()` read `env.ADMIN_SESSION_MAX_AGE_MINUTES` bare; under `SKIP_ENV_VALIDATION` (CI's and prepush's integration runs) the schema default is gone, so the age limit was `undefined` and every session was too old (the `PORT` entry above, again). H-1 paid `r.checkout.providerSubscriptionId`, which the checkout view doesn't carry, so the webhook matched nothing. The trial fixture wrote a COMPLETED TRIAL with no `completedAt` or `startAt`; `db push` has no CHECKs, so only the RLS run (migrations) saw it. `pricing-catalogue.db.spec.ts` adds its migrations' CHECKs to a `db push` database, but not `20270217120000_coupon_automatic`, which replaced the coupon CHECK; it added the old one, and the old one stayed for every later spec in the shard.
+- **Fix:** the two admin accessors take `Number(...) || default`, as `limits.module.ts` does; H-1 pays `fake_order_<checkout id>`; the fixture sets `startAt` and `completedAt`; the catalogue spec takes the coupon migration too and replays ADD and DROP in order, the last one winning.
+- **Rule:** a numeric env read with a schema default is `Number(env.X) || default` at the read. A spec that writes rows by hand runs once with `TEST_RLS=on` too, because only that build holds the CHECKs. A spec that adds migration CHECKs by hand lists every later migration that changes them.
+
+### One Free business per person was blind under RLS, and every setup spec ran into it (20 Nov 2026)
+
+- **Symptom:** PR #1437's CI: in RLS mode plan-limits-hardening's N2 found nothing paused, and both N3 tests were refused by `BillingCheckout_start_shape`; in the browser shards about 40 specs that set a business up as Asha (`founder`) answered 409 `FREE_BUSINESS_TAKEN` or 429 `BUSINESS_CREATES_LIMITED` (setup-kind, onboarding-trade, stripe-checkout, global-screens, providers-customer-emails, …).
+- **Cause:** `free-business.ts`'s `atLimit`, `trialTakenBy`'s other businesses, `couponUsedByPayer` and `hadPaidPlanOrLaunchOffer` read the person's or payer's OTHER businesses through the caller's client; inside one business's request (`OrgRlsInterceptor`, or the RLS suite's wrapper of `overLimit.pausedNow`) row-level security shows only that business, so the rule never saw the other one. A real production bug once RLS is on. The N3 fixtures wrote TRIAL checkouts without `startAt` and a coupon without its discount. Asha owns seeded Free businesses and sets up one per spec, past both new limits.
+- **Fix:** those reads go through `outsideOrgContext(... prisma ...)`, as `couponPlacesTaken` and `holdPayerOffersInTx` already did; the fixtures set `startAt` and the discount; the seed gives Asha staff's exception (`extraFreeBusinesses`), and the browser stack (CI, prepush) sets `BUSINESS_CREATES_PER_DAY=0`.
+- **Rule:** a read across businesses (same owner, payer, GSTIN) is made outside the org context, never through the caller's client or `tx`. A new per-person limit is checked against the seeded people the browser specs act as, before the push.
+
+### A regex in a site-blocks test broke every merchant page's CSS (18 Nov 2026)
+
+- **Symptom:** on batch-2026-11-18-2 every saroh.app page answered 500 in `next dev`; unit tests, lint and typecheck all passed.
+- **Cause:** Tailwind scans every file under `packages/site-blocks/src`, tests included, for class names. A lookahead `(?!-visible\))` in `component-theme.test.tsx` read as an arbitrary-value class and crashed the CSS build.
+- **Fix:** written `(?![-]visible\))`. The quick gate builds no CSS, so this only shows in a page render or CI's build: after a change to site-blocks, open one template render (or let CI build) before calling it done.
+
+### An API spec passed alone and failed in the gate: `env.X = undefined` stored "undefined" (21 Nov 2026)
+
+- **Symptom:** `post-approval.spec.ts` passed with `pnpm exec jest`, but failed under `pnpm prepush`. The failing case was "unset under development counts as on".
+- **Cause:** the gate and CI set `SKIP_ENV_VALIDATION=1`, and then the API's `env` is `process.env`. Assigning `undefined` to a `process.env` key stores the string `"undefined"`, so the switch read as set and off.
+- **Fix:** a spec unsets a variable with `delete env.X` and never assigns `undefined`. To reproduce a gate-only failure, run the spec with `SKIP_ENV_VALIDATION=1 CI=1`.
+
+### Opening a post autosaved it: Tiptap's `setEditable` emits an update (21 Nov 2026)
+
+- **Symptom:** opening a live post showed "Unsaved changes", autosaved to "Saved · just now" and raised the post's "changes waiting" count, with no edit.
+- **Cause:** the desk post editor calls `editor.setEditable(!previewing)` on mount. Tiptap's `setEditable(editable, emitUpdate = true)` fires `onUpdate`, so the rich text handed back the HTML it already held and `usePostDraft` marked the post dirty.
+- **Fix:** `setEditable(x, false)` (`posts/editor/post-shell.tsx`, as `description-editor.tsx` already did), and `usePostDraft`'s `set` ignores a value equal to the one held. `post-shell.test.tsx` stands in an editor that re-reports its value on mount and checks nothing saves. Any Tiptap call that is not an edit (`setEditable`, `setContent`) passes `emitUpdate: false`.
+
+### The post editor crashed on `editor.commands` in a click handler (21 Nov 2026)
+
+- **Symptom:** opening a post showed "Couldn't load this post", or logged "Cannot read properties of null (reading 'commands')" from `SlashMenu`, even though `editor.commands` was only used inside a click handler.
+- **Cause:** the React Compiler memoises the handler on the property path `editor.commands` and reads it during render. Tiptap's `commands` is a getter that throws until the editor is mounted, and with `immediatelyRender: false` the first render has no mounted editor.
+- **Fix:** render the menus only once `editor` exists, and call `editor.chain().focus().run()` instead of reading `editor.commands` in render scope. A Tiptap getter (`commands`, `view`, `state`) never goes in a component body or a closure the compiler can lift; keep it inside an effect or a chain call.
+
+### The pending mark under tabs never showed: `.skeleton-sweep` overrode `absolute` (21 Nov 2026)
+
+- **Symptom:** `LinkPending` (the bar under a pressed tab) never appeared, on any `TabStrip`, admin pager or `SectionList`. Its unit tests passed, because a DOM without layout can't see where the bar is placed.
+- **Cause:** `.skeleton-sweep` in `globals.css` sets `position: relative`. Unlayered CSS beats Tailwind's `@layer utilities`, so the `absolute` on the same element lost.
+- **Fix:** an outer span takes `absolute` and the inner span takes `.skeleton-sweep`. Never put a class from `globals.css` that sets `position` on the same element as a position utility. Check a positioned loading mark in a browser on Slow 3G, not only in a unit test.
+
+### One post-checks call froze the whole API for 7 seconds: quadratic regexes (21 Nov 2026)
+
+- **Symptom:** `POST …/posts/:postId/checks` with 100k `<` as the writing took 7.3–7.8 s, and `/health` sent at the same time waited 7.0–7.6 s, because Node runs every request on one thread. A signed-in member could stall the API at will.
+- **Cause:** patterns that rescan to the end of the text from every start position: `/<[^>]*>/g` (`textOf`, in `publish-checks.ts` and `site-flags.ts`), `<a\b[^>]*?\bhref…` and `<div\b(?=[^>]*…)` (`post-checks.ts`), and `^[^\s@]+@[^\s@]+\.[^\s@]+$`, which backtracks over every dot. The price check also recomputed a service name's spans once per price token, so it was quadratic too.
+- **Fix:** a tag is matched as `<name\b[^<>]*`. A class that also excludes `<` ends at the next possible start, so each character is read once. Attributes are read inside that tag with an unclosed quote running to the tag's end (`"([^"]*)"?`), and there is a `MAX_TAGS` bound. The email check is a split plus `includes`. Each name's spans become one `nearMask` per sentence. The route also has a per-person `SharedRateLimiter` (30 a minute). Timing specs in `post-checks.spec.ts` and `site-flags.spec.ts` feed 100k adversarial input. After the fix the live call takes 0.08 s and `/health` 0.006 s.
+- **Rule:** a regex that runs on member- or visitor-written text never has a `[^x]*` (or `.*`) that can run past a character where a new match could start, and never has two adjacent quantified parts that can match the same character. Give it a 100k-character adversarial spec. No lint rule is wired: `eslint-plugin-regexp` is not installed. Its `no-super-linear-move` rule is the one that flags `<[^>]*>`, but it is off in `recommended` and noisy, so adding it is a separate tooling change.
+
+### A Reviewer published a draft nobody sent: approve trusted the role alone (21 Nov 2026)
+
+- **Symptom:** `POST …/posts/:id/approve` as a Reviewer (`site:read`, `site:comment`, `site:approve`) put an owner's unsent draft live, with "Publishing needs approval" off and on any plan. Five approves at once gave one 200 and four 500s. Related misses in the same approval: a teammate who published a lead's post could republish their own unapproved edit within the hour (K1), and an owner's schedule carried a teammate's later edit live (K2).
+- **Cause:** `approve` checked the permission, the site and "not the last editor", then called `publishPostInTx`. It never asked whether approval applies (`postApprovalOn`: the setting, the plan, DEC-103) or whether anything was waiting to be answered. The editor hid the button, so nothing in the UI showed it. K1: `revisionAfterSave` skipped the autosave after any revision by the saver, including a `published` one, so the post's last editor stayed the lead. K2: `post.go_live` asked only whether the scheduler was a lead.
+- **Fix:** Approve and Ask for changes require approval on, an open request (a `sent` revision newer than the last `approved` or `published`, `postRequestOpen`) and the fingerprint the approver read; otherwise 409. The verdict takes the post's row lock first, so a parallel one finds the request answered (409). The autosave skip reads only edit revisions (`EDIT_REASONS`, without `sent`), and a save or restore that changes nothing writes none. The go-live payload carries the post's fingerprint: an owner's or admin's schedule covers the post as scheduled, and a later edit has to be approved for its own last editor. DB specs in `post-approval.db.spec.ts`.
+- **Rule:** a verdict route that has a side effect (publish, go live) checks every condition the UI uses to show its button, on the server: the switch, the plan, an open request. Each gets a DB spec from the role with the least power that holds the permission.
+
+### An injected `<img onerror>` would have run: the only enforced CSP was frame-ancestors (21 Nov 2026)
+
+- **Symptom:** the security review of website-editor-redesign found the CSP on app, admin and accounts report-only (with `unsafe-inline`), saroh.app with no script policy at all, and no `Referrer-Policy` on the Next hosts. Any markup that slipped past a sanitiser could run an inline handler.
+- **Cause:** a full `script-src` needs nonces from Next and a list of every merchant's trackers, so nothing beyond `frame-ancestors` was ever enforced.
+- **Fix:** `ENFORCED_CSP` in `@saroh/auth/security-headers` (`frame-ancestors 'self'; script-src-attr 'none'; object-src 'none'; base-uri 'self'`) is enforced on app, admin, accounts and saroh.app, repeated in `withPrivateApp` and each `public/_headers`; `pageSecurityHeaders` and saroh.app send `Referrer-Policy: strict-origin-when-cross-origin`. It names no script host, so trackers added as `<script>` elements (GA, Meta) still load; checked live. The report-only policy is unchanged.
+- **Rule:** `check:security-headers` fails when one of the four drops `ENFORCED_CSP` or any app drops the Referrer-Policy. Never add an inline `on…=` attribute in HTML a Saroh page renders (React's `onClick` is fine). Nonce-based `script-src` is a separate owner decision.
+
+### The script CSP is enforced with a nonce; two traps on the way (21 Nov 2026)
+
+- **Symptom:** the full `script-src` stayed report-only with `'unsafe-inline' 'unsafe-eval'` after `ENFORCED_CSP` shipped. Building the nonce version turned up two silent traps. (1) With `'strict-dynamic'`, the policy Next's guide shows, Chrome still ran an inline `<script>` that page code added through the DOM, with no nonce. (2) On Workers, OpenNext lets a next.config header replace the middleware's header of the same name (`middlewareHeadersOverrideNextConfigHeaders` is off by default). The `Content-Security-Policy` that next.config already sent would have wiped out the per-request nonce in production only. `next dev` lets the middleware win, so the problem never shows locally.
+- **Fix:** the middleware enforces the policy with a fresh nonce on every answer: `withPrivateApp(…, (nonce) => contentSecurityPolicy({ ...cspSources, nonce }))` on app, admin and accounts, and `withSitePolicy` (`apps/saroh.app/lib/csp.ts`) on the merchant sites. The policy and `x-nonce` go onto the page's request (`x-middleware-request-*`), where Next reads the nonce for its own scripts. The root layouts read `x-nonce` for the theme and skin scripts, which also makes every page render per request. Script sources are `'self'`, the nonce and named hosts, with no `'strict-dynamic'` and no `'unsafe-inline'`. `'unsafe-eval'` is added only under `next dev`. The site trackers' loader text carries the page's nonce, and their hosts are listed (`LOADER_HOSTS` plus what each loader fetches). Styles keep `'unsafe-inline'`. The next.configs no longer send a `Content-Security-Policy`; `public/_headers` keeps `ENFORCED_CSP` for files.
+- **Rule:** `check:security-headers` fails when one of the four apps sends a `Content-Security-Policy` from next.config, when its middleware isn't wrapped, or when its policy allows `'unsafe-inline'`, `'strict-dynamic'` or (outside dev) `'unsafe-eval'` for scripts. A new third-party script means adding its hosts (`SOURCES` or `SITE_SCRIPT_HOSTS`). A new inline `<script>` takes `nonce` from `headers().get("x-nonce")`.
+
+## Client state seeded from props kept a stale Publish count (22 Nov 2026)
+
+- **Symptom:** after a page was added and then deleted in the site editor, Publish said "3 changes waiting" although the server's count was 0.
+- **Cause:** `use-publish.ts` copied the server's counts into `useState` once. `router.refresh()` brings new counts as props, but state initialised from props never follows them.
+- **Fix:** the state takes the server's counts whenever they change (test: `components/sites/publish/use-publish.test.tsx`).
+- **Rule:** state seeded from a server prop must re-sync when the prop changes (or not be state at all). `docs/patterns/frontend-data-and-state.md`.
+
+## A business switch rendered the page three times (25 Nov 2026)
+
+- **Symptom:** on saroh.io a top-bar business switch took 3.3 to 5.1 s and 122 to 154 API calls after the React Query layer landed (1.5 to 4.3 s, 81 to 192 before). Locally on Orders: one action POST plus two RSC refreshes, 38 API calls.
+- **Cause:** (1) a Server Action that sets a cookie already renders the page in its own response, and the switcher then called `router.refresh()` as well; (2) `broadcast.ts` assumed a tab never hears its own `BroadcastChannel` message, but only the sending channel object is skipped: `announce` opens a new one, so the tab's own listener cleared the cache and refreshed a third time.
+- **Fix:** each message carries the tab's id and the listener drops its own; the switcher no longer refreshes; a switch keeps the cache (keys carry the business). One action POST, no RSC request, 14 API calls on Orders.
+- **Rule:** after a Server Action that sets a cookie or revalidates, don't `router.refresh()`. Tests in `lib/query/broadcast.test.ts` and `query-provider.test.tsx` post as another tab; a same-tab `announce` must not be heard. `docs/patterns/frontend-data-and-state.md`.
+
+## Links on screen cost two Worker requests each (24 Nov 2026)
+
+- **Symptom:** on saroh.io each Home load started ~50 Worker invocations and every page ~37, most of them RSC prefetches; a Products search added 30+.
+- **Cause:** every merchant-app page is dynamic, and a plain `<Link>` prefetches when it is on screen: a route-tree request (`next-router-segment-prefetch: /_tree`) and then the page from its first unshared segment down to `loading.tsx` (that section's layout gates plus the `generateMetadata` business read). The sidebar alone was ~22 of them on every page; a list's tabs and paging links carry `?q=`, so each keystroke prefetched them again.
+- **Fix:** every in-app link is `IntentLink` (`@saroh/ui/intent-link`, moved from `@saroh/marketing`): no prefetch until pointer, touch or focus. A production build now makes 0 prefetches on load for Home, Products, Orders and Customers, and 0 on a search. A cold click paints the new loading state at once, as before.
+- **Rule:** the default import of `next/link` is a lint error in `apps/app.saroh.in` (`eslint.config.mjs`). `docs/patterns/frontend-data-and-state.md` → Links fetch ahead on intent.
+
+## A save that relied on the server's render left a client-loaded screen stale (25 Nov 2026)
+
+- **Symptom:** after React Query screens moved to loading in the browser (#1475), Track stock on a product page said "Stock is tracked for this product again" and moved to `?tab=stock&sheet=stock`, but the stock sheet never opened (`track-stock.spec.ts`). On a phone, Home's Remind all spec found no bills line.
+- **Cause:** (1) `StartTrackingButton`/`StopTrackingButton` saved, then `router.push`ed, counting on the page's server render to prefetch and hydrate the product again. With no hydration the product's query kept its untracked answer, so the Stock tab never drew the sheet. (2) The spec counted `[data-phone-line]` right after `goto`, which only worked while Home's data came in the HTML.
+- **Fix:** both buttons read the product's queries again (`useProductSaved`) before moving on. The spec waits for Needs you through `openPhoneGroup`. `page-chrome.test.ts` lists the pages whose container now draws the `PageContainer`.
+- **Rule:** on a client-loaded screen, every save invalidates the queries it changes; a navigation or `router.refresh()` brings no data. A spec waits for a landmark drawn from the data before counting anything in it. `docs/patterns/frontend-data-and-state.md`.
+
+## Bookings' phone header: a frame remounted after hydration, a spec read a label before the read (25 Nov 2026)
+
+- **Symptom:** PR #1482's CI: `bookings.spec.ts` (phone Week) took the strip's day label without its count and asserted "Closed or Nothing booked"; `new-booking.spec.ts` "closing with someone picked" never saw the sheet open after one press of New booking; `booking-flow.test.tsx` (G18) opened on the time an earlier test had chosen.
+- **Cause:** (1) the week strip is drawn before the diary read lands, so its `aria-label` has no count yet. (2) The Calendar header drew both its phone and desk frames until the width was known, then returned only one: the frame in use changed its place in the tree and was remounted just after hydration, and a press around then was lost. (3) The flow's kept choice could be written after the previous test's `afterEach` cleared it.
+- **Fix:** the spec waits for the strip label to carry its count; each header frame keeps its slot (`{known === false ? null : phone}{known === true ? null : desk}`), so the one in use is never remounted; New booking is pressed with `pressUntil`; the flow tests clear the kept choice before each test too.
+- **Rule:** a component that draws alternatives until something is known keeps each alternative in a fixed slot. A spec reads a data-driven label only after waiting for its data, and presses a server-drawn button with `pressUntil`. `docs/patterns/frontend-verification.md`.
+
+## An apostrophe in a comment hid a registry's entries (25 Nov 2026)
+
+- **Symptom:** `check:rq-refresh` flagged a route's `router.refresh()` although the route was listed in `lib/query/chrome-refresh.ts` (U17's first build).
+- **Cause:** the check reads the registry as text and took every quoted string in the array; an apostrophe in a comment between entries ("the others' writers") paired with the next quote and swallowed the entries after it.
+- **Fix:** `stringList` in `scripts/check-no-refresh-in-rq.mjs` drops `//` comments before reading the strings (test in `check-no-refresh-in-rq.test.mjs`).
+- **Rule:** a list a check reads as text holds plain string literals; comments in it are fine now, but keep quotes out of them where another check parses the same way.
+
+## Moving a page to the browser dropped what the server render had been doing (25 Nov 2026)
+
+- **Symptom:** PR #1501's CI: a Member, Reviewer, Calendar-only or location-team person opening `/settings/billing` no longer saw "You can't open Plan and billing"; the Plan Editor's first save left "Saved as a draft…" on screen and never moved to the plan's own page (`subscriptions.spec.ts`).
+- **Cause:** both behaviours came from the server render, not from the data. (1) The old billing page refused the role itself; once the page only rendered `SettingsTabScreen`, the read route's 403 reached a generic section error. (2) The editor's next save used to `revalidatePath`, which redrew the page at the moved address and mounted the edit route; with saves that revalidate nothing, the `/new` page stayed mounted.
+- **Fix:** the billing page checks `mayReadBilling()` on the server and draws its own denied view, as Activity and Your data do; the editor remembers the moved address and, on the next landed save with nothing pending, `router.replace`s to it (`use-autosave.ts`).
+- **Rule:** before moving a page's data to the browser, list what its server render did besides reading data (refusals with their own wording, remounts after `revalidatePath`, redirects) and keep each one on purpose. A screen unit runs its screens' browser specs (`pnpm prepush --e2e`) before it is called done. `docs/patterns/frontend-data-and-state.md`.
+
+## A kept gate answer outlived a write the browser sent to the API itself (26 Nov 2026)
+
+- **Symptom:** PR #1507's CI: after a spec turned a module on or off through `page.request` (`turnOn`, `setLifecycle`), the next page still drew the old modules: no Invoices link, no "Turn on Insights" sheet. The Permission-states suite drew the previous case's role.
+- **Cause:** the gate memo (`lib/access/gate-memo.ts`) keeps `/me` and `/modules` for 30 s, keyed on the session and the `gate_epoch` cookie. Only the app's own saves bumped the epoch; a write that went straight to the API left it alone. The mock-API suite gives every case the same session cookie.
+- **Fix:** the API sets a new `gate_epoch` on any write a signed-in browser sends it (`apps/api.saroh.in/src/common/gate-epoch.ts`), and the suite's `scenario()` sets one per case.
+- **Rule:** a cache keyed on the browser has to be cleared by every way that browser can change what it keeps, not only by the screens that call it. Writes from somewhere else (another device, MCP, the admin console) wait out the 30 s, and the memo's doc comment says so.
+
+## Limits — a public route the site server calls keys on the relayed visitor
+
+**Symptom**: 26 Nov 2026 release review: the order pay page and the Book
+page's timetable read counted their limits per calling address, not per
+visitor.
+**Cause**: `lib/order-pay.ts` called `public/order-pay` without `withRelay`.
+Invoice pay, written earlier, did it right; order pay copied the shape but
+not the relay. The timetable route ignored a relay saroh.app already sent.
+**Fix**: both order pay calls send the signed relay and the controller keys
+on `visitorKey(ip, relay)`, as invoice pay does; the timetable read too.
+**Rule**: a public route saroh.app calls from its server keys every limit on
+the relayed visitor. Enforced by `src/common/public-limit-keys.spec.ts`: a
+public handler that reads `@ClientAddress()` without the relay fails unless
+it is listed with who calls it (only a browser may).
+**Category**: security · limits
+
+## Messaging — site verification codes take a per-visitor limit
+
+**Symptom**: 26 Nov 2026 release review: the site verification-code route,
+not yet in use, had no Redis limit of its own.
+**Fix**: a `SharedRateLimiter` keyed on business and relayed visitor, taken
+before anything is held or sent. Before the route is switched on, add the
+bot challenge site sign-in asks (`passChallenge`).
+**Rule**: a public route that sends on a business's balance or from Saroh's
+sender takes a per-visitor Redis limit (lens 2). Tested in
+`public-verifications.controller.spec.ts`.
+**Category**: security · messaging
+
+## Middleware — a matcher names what may skip it
+
+**Symptom**: 26 Nov 2026 release review: the site and app middleware matchers
+decided "is a static file" from the path's shape, not from the files.
+**Fix**: the matchers skip only Next's own files and the files that are in
+`public/`, by name or folder. Everything else goes through.
+**Rule**: a middleware matcher names what may skip it. Enforced by
+`apps/saroh.app/middleware.test.ts` and
+`apps/app.saroh.in/lib/middleware-matcher.test.ts`.
+**Category**: security · `apps/*/middleware.ts`
+
+## API — a store's order and customer lists are paged
+
+**Symptom**: 26 Nov 2026 release review: the two oldest store-scoped list
+reads had no page size.
+**Fix**: both take `page` and `size` (10, 25, 50 or 100; anything else is a 400) and answer `{ rows, total, page, pageSize }`, as the workspace lists do
+(`common/store-list-query.ts`). Spend is summed by the database for the
+page's customers. The app's one caller now asks for a single email.
+**Rule**: a list read that grows with a business's activity has a page size
+and a hard maximum (`store-list-query.spec.ts`).
+**Category**: performance · `orders`, `customers`
+
+## Sign-in — a wrong password answers the same for every account
+
+**Symptom**: 26 Nov 2026 release review: the per-address code-mail cap was
+asked before the password was checked, so the answer to a wrong password
+depended on what kind of account the address had.
+**Fix**: a password sign-in asks the cap only after Better Auth has checked
+the password and answered `EMAIL_NOT_VERIFIED`; the code is then mailed by
+`signInCodeMailHook` (`@saroh/auth`), and `emailVerification.sendOnSignIn`
+is off. A wrong password asks nothing and mails nothing.
+**Rule**: a check that depends on the account runs after the credential is
+proven; before it, every address gets the same status, body, headers and
+work. Tested in `packages/auth/src/sign-in-code.test.ts`.
+**Category**: security · `packages/auth`
+
+## Site sign-in — every address takes the same code path
+
+**Symptom**: 26 Nov 2026 release review: with email sign-in off, a code
+request for an address that may sign in by email did more work than one
+for any other address.
+**Fix**: every request takes the same limits and writes a code row; an
+address that may not sign in by email gets a decoy row no code matches,
+and the one real send goes in the background
+(`sign-in-codes.service.ts`).
+**Rule**: a public sign-in step answers alike, and in the same time, for
+every address, whichever ways the site offers.
+**Category**: security · `site-accounts`
+
+## Admin — writes come from the admin console only
+
+**Symptom**: 26 Nov 2026 release review: `/admin` writes were taken from
+any trusted Saroh origin, and an address that belongs to no edition left
+the edition check out.
+**Fix**: an `/admin` write's Origin or Referer must be one of
+`adminOrigins()` (`ADMIN_URL`, else each edition's console beside
+`BETTER_AUTH_URL`); in production an address with no edition serves no
+console. The CI and prepush browser stacks set `ADMIN_URL`.
+**Rule**: a control plane takes writes from its own app's origin, not from
+every first-party one. `admin-session.ts`, `platform-admin.guard.spec.ts`.
+**Category**: security · admin
+
+## Admin and Social — small consistency fixes
+
+**Symptom**: 26 Nov 2026 release review: an Owner change could be confirmed
+by the person it was about; an upload's files were deleted before its
+ledger rows; disconnecting Facebook or Instagram left Saroh's grant at
+Meta; Social's consent state could be used twice; the Channels list read
+token columns; a published Our team page carried internal ids.
+**Fix**: the confirmer is neither the requester nor the subject (DENIED row
+otherwise); objects are deleted after the ledger transaction commits;
+disconnect revokes at Meta when it's the person's last channel, logging a
+failure; the state's nonce is spent once, as Calendar's; the list selects
+its fields; the live team read drops `staffId`.
+**Rule**: a two-person check names both people it excludes; files go after
+their record; a disconnect revokes at the provider where it can; secret
+models are read with a `select`.
+**Category**: security · admin, social, sites
+
+## API — a list the screen draws whole reads the newest rows only
+
+**Symptom**: 26 Nov 2026 release review: the inbox, a lead's messages,
+timeline and open tasks, and the contacts list read every row; a product's
+rating summary read one row per review.
+**Fix**: each reads the newest `LIST_LIMIT` (`common/store-list-query.ts`,
+the same number as the app's `lib/lists/capped.ts`), and Contacts says when
+it shows only the newest. The rating summary counts reviews per star in
+the database (`groupBy`).
+**Rule**: a list read that grows with a business's activity has a page
+size or a "latest N" window, and a summary is counted by the database, not
+read row by row and counted in the API.
+**Category**: performance · `notifications`, `communications`, `leads`,
+`contacts`, `products`
+
+## Limits — a key that opens nothing counts against its caller
+
+**Symptom**: 26 Nov 2026 release review: a public API, storefront or MCP
+call with a well-formed key that matched nothing answered 401 however
+often it came.
+**Fix**: the three front doors count each refused key or token per caller
+address (`api-keys/wrong-key-limit.ts`, a `SharedRateLimiter`); past the
+window the answer is 429 with `Retry-After`. A key that works is never
+counted, so callers sharing an address keep their own per-key limits.
+**Rule**: a credential check that reads the database on a miss counts the
+misses (lens 2). Tested in `wrong-key-limit.spec.ts`.
+**Category**: security · limits
+
+## Providers — every outbound call has a timeout
+
+**Symptom**: 26 Nov 2026 release review: some provider sends (email and
+WhatsApp through a business's own provider, some payment calls) and the
+main SMTP transport waited on their library defaults, which run to
+minutes; one slow provider held its job lane.
+**Fix**: each `fetch` passes `providerCallSignal()`, and every SMTP
+transport takes `SEND_TIMEOUTS` (`common/email.ts`). A send that times out
+throws, so the job's retry rules send it again; it is never marked sent.
+**Rule**: an outbound call sets a timeout. Enforced by
+`src/common/provider-timeouts.spec.ts`, which lists every `fetch` and
+`createTransport` without one. The job worker has no per-job ceiling on
+purpose: a handler can't be cancelled, and the data export keeps its
+lease past the visibility window.
+**Category**: reliability · providers, jobs
+
+## Images — the header is checked before anything decodes
+
+**Symptom**: 26 Nov 2026 release review: the share card decoded a photo's
+pixels with no check on its size; an upload's width and height come from
+the browser.
+**Fix**: `common/image-size.ts` reads the size from the file's header
+(PNG, JPEG, WebP, GIF) and the card draws its tile for an image past the
+byte or pixel limit, as for one it can't read.
+**Rule**: a decode in the API checks the file's own header first. Tested
+with header-only images made in `image-size.spec.ts`.
+**Category**: performance · `share-posts`
+
+## Validation — a body nested too deeply is a 400
+
+**Symptom**: 26 Nov 2026 release review: a JSON body nested very deeply
+made validation run out of stack, and the API answered 500.
+**Fix**: `BodyDepthPipe` (`common/pipes/body-depth.pipe.ts`), first of the
+global pipes, refuses a body nested past a fixed depth with a 400 before
+validation; its own walk uses a list, not recursion.
+**Rule**: anything that walks a caller's value walks it without recursion,
+or after its depth is bounded. Tested in `body-depth.pipe.spec.ts`.
+**Category**: security · validation
+
+## Validation — every whole number a DTO takes has an upper bound
+
+**Symptom**: 26 Nov 2026 release review: a merchant order line's quantity
+had a lower bound only; a value past what the column holds passed
+validation and failed in the database as a 500.
+**Fix**: order and refund lines take the invoice line's bound, stock
+fields the stock screens', and an amount in minor units or a revision
+with nothing smaller takes `INT_COLUMN_MAX` (`common/validation.ts`).
+**Rule**: a DTO's whole number has `@Max` (or `@IsIn`) beside its `@Min`.
+Enforced by `src/common/dto-number-bounds.spec.ts`, which reads every
+`*dto.ts` file's validation metadata.
+**Category**: correctness · DTOs
+
+## Limits — a signed-in call counts the person, not the address
+
+**Symptom**: 26 Nov 2026 release review: coupon tries on Plan & billing
+counted per address, and the workspace calls the API from its own
+servers, so every merchant shared one count.
+**Fix**: coupon tries count per business and per signed-in person
+(`billing/checkout.service.ts`). The Book page's timetable read keeps its
+per-visitor count in Redis.
+**Rule**: a limit on a route only signed-in people reach keys on the
+person or the business, never on the address. Tested in
+`billing/coupon-tries.spec.ts`.
+**Category**: limits · `billing`, `bookings`
+
+## Capabilities — only a write that succeeded forgets module lists
+
+**Symptom**: 26 Nov 2026 release review: any write outside a business's
+own path, answered or not, forgot every business's module lists.
+**Fix**: `modules-cache.middleware.ts` forgets only after a 2xx or 3xx: a
+business's path or the business its guard proved forgets that business's
+lists; the admin console, billing and payment webhooks and MCP forget
+them all; anything else forgets nothing.
+**Rule**: a cache is cleared by the writes that can change it, after they
+succeed. Tested in `module-availability.service.spec.ts`.
+**Category**: performance · `capabilities`
+
+## API — a board's list holds its open cards first
+
+**Symptom**: 27 Nov 2026, following the 26 Nov release review: Leads and
+the Pipeline board, a service's bookings and the consents list read every
+row a business had.
+**Fix**: `leads.list` holds at most `LIST_LIMIT`: the open leads first,
+then the newest won and lost ones in what is left, so a board keeps every
+open card for any business with fewer open leads than that. Leads and the
+board say so at the cap. A service's bookings and the consents list read
+the newest `LIST_LIMIT`; the bookings calendar and list already read a
+bounded date range.
+**Rule**: a "newest N" window on a screen that groups rows (a board, a
+worklist) is taken over the rows the screen exists for first, so the cap
+drops history before work in hand. Tested in `leads.service.spec.ts` and
+`leads-container.test.tsx`.
+**Category**: performance · `leads`, `bookings`, `communications`
+
+## Limits — session reads aren't counted by address
+
+**Symptom**: 27 Nov 2026, following the 26 Nov release review: Better
+Auth's per-address limit also counted `/get-session`, which the workspace
+and accounts call from their own servers on every page, so many people
+shared one count.
+**Fix**: `authOptions` sets `rateLimit.customRules` to leave
+`/get-session` out of the address limit (`packages/auth/src/server.ts`).
+It answers nothing without a session cookie signed with the auth secret,
+checked before any database read. Better Auth builds its key from the
+address and path before any custom rule runs, so it can't be re-keyed on
+the person.
+**Rule**: as "a signed-in call counts the person, not the address": a
+route the apps' servers call for everyone isn't held to a per-address
+count. Tested in `packages/auth/src/sign-in-code.test.ts`.
+**Category**: limits · `packages/auth`
+
+## check:draft-words held a page that had stopped being held (27 Nov 2026)
+
+**Symptom**: 26 Nov 2026: `pnpm run check:draft-words` failed three times
+on branches that didn't touch saroh.in, naming
+`.next/server/app/gst/salon-and-beauty-services.html` and the words of the
+salon and gym GST pages. The same thing happens on a clean development
+checkout, so it isn't left over from an old `.next`.
+**Cause**: the check's stand-in publish list made
+`/gst/salon-and-beauty-services` live, counting on its unconfirmed facts to
+hold it back. On 15 Nov (ecd6cfcce) every GST fact was confirmed. The page
+then passed its checks, and the build rightly built it. The unit tests had
+been changed then to add a `toConfirm` of their own; the check had not.
+The gym page's "leak" is the salon page's own description, which shares a
+sentence with it. Not a leak: production builds only the pages listed as live in admin.
+**Fix**: the stand-in list lives in `apps/saroh.in/scripts/draft-words-list.mjs`.
+The held page is now `/guides/reduce-no-shows`, which its words' link to a
+tool that isn't live holds back. The sitemap assertion now covers the
+GST, guide and download groups.
+**Rule**: a slow check's fixture that relies on content staying a certain way gets a
+unit test that runs in CI: `docs-content.test.ts` ("check:draft-words'
+held page is held on today's content") fails the moment the held page
+would build.
+**Category**: testing · `saroh.in`
+
+## A read route's field list dropped what the sheet drew (27 Nov 2026)
+
+**Symptom**: 27 Nov 2026, saroh.io: a membership whose renewal wasn't
+paid opened its quick look with Not paid, Send new link and Record payment,
+but no Subscriber card with Call, though the Owner may read contacts and
+the contact has a phone. "Payment failed" never showed either, even after
+a declined charge.
+**Cause**: the API sent `contact.phone` and `chargeFailed`, but the app's
+read routes pass on only the fields named in `lib/subscriptions/wire.ts`
+(DEC-259), and neither was named. The quick look's tests built the
+subscription by hand, so they never went through the route's list.
+**Fix**: `phone` and `chargeFailed` added to the subscription's shape. The
+API still sends a phone only to `contact:read` (`forViewer`), now tested
+on the list as well as the page.
+**Rule**: when a screen starts drawing a new field, the read route's
+field list gets it too, and the route test says the field arrives
+(`app/api/subscriptions/route.test.ts`, "carries the subscriber's phone
+and whether a charge was declined"). A component test with a hand-built
+object doesn't prove the read carries the field.
+**Category**: data · `app.saroh.in`
+
+## A new figure built from orders skipped the location rule (28 Nov 2026)
+
+**Symptom**: the pre-release pentest found a Storefront team member, whose orders list is narrowed to their location (DEC-074), seeing every location's 30-day sales on the products list.
+**Cause**: `soldLately` (`products/catalogue-page.ts`) was a new raw-SQL read over orders that took only the organization. The location rule is a `where` the order reads spread in, so a new read that doesn't call it is wide open, and the permission check (`order:read`) passes.
+**Fix**: `soldLately` takes the caller and adds `orderLocationSql(who, "o")`; a db spec checks a caller on no storefront sees no sales (DEC-282).
+**Rule**: any new read that sums or lists orders (raw SQL or Prisma) takes the caller and applies `orderLocationSql` / `orderLocationWhere`, not just `order:read`. Same pass: refund lines carry money too (`bookings.service.ts` `detailFor`), and a `%00` in a query is now a 400 for every route (`common/pipes/nul.pipe.ts`), not a 500 from Postgres.

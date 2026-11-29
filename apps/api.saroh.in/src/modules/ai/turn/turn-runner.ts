@@ -1,13 +1,18 @@
-import { Inject, Injectable, Logger } from "@nestjs/common";
+import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
+import type { AskAiAbout, AskAiNext } from "@saroh/api-contract";
 import type { AiTurnOutcome } from "@saroh/database";
 
 import type { OrganizationContext } from "../../../common/types/organization-context";
 import { FeatureFlagService } from "../../feature-flags/feature-flags.service";
+import { MediaService } from "../../media/media.service";
 import type { AskAiRefusal, StartLimits } from "../access/ask-ai-access";
 import { AskAiAccess } from "../access/ask-ai-access";
 import type { AgentDefinition } from "../agents/agent-definition";
 import {
+    aboutTail,
     agentVersion,
+    IMAGES_ONLY_QUESTION,
+    imagesTail,
     inLanguage,
     sharedInstructions,
     statusWordsFor,
@@ -41,7 +46,8 @@ import {
     totalTokens,
     trimHistory,
 } from "./guards";
-import { isCounted } from "./outcome";
+import { nextSteps } from "./next-steps";
+import { countsFor } from "./outcome";
 import type { TurnConversation } from "./turn-store";
 import { TurnStore } from "./turn-store";
 
@@ -66,6 +72,10 @@ export interface TurnInput {
     turnId: string;
     /** From {@link TurnRegistry.begin}: Stop. */
     signal: AbortSignal;
+    /** The page it is asked about (AF 2, 5); none, the whole business. */
+    about?: AskAiAbout;
+    /** The media ids sent with the question, checked by `AskAiService.begin`. */
+    images?: string[];
 }
 
 interface TurnLimits {
@@ -88,6 +98,10 @@ interface Prepared {
     system: AiSystemPart[];
     tools: AiToolDefinition[];
     messages: AiMessage[];
+    /** The question's images, named but not yet read: bytes wait for admission (L4). */
+    imageFiles: { id: string; filename: string; contentType: string }[];
+    /** Messages before this turn's: a starter is free only with none (04-F5). */
+    earlierTurns: number;
 }
 
 /** How the turn is going; `outcome` is set once it has ended. */
@@ -105,6 +119,10 @@ interface TurnState {
     card?: TurnCard;
     /** Reads' cards by tool, shown under the answer once it is done. */
     cards: Map<string, TurnCard>;
+    /** The tools called, in order: what the next steps follow (AF 3). */
+    tools: string[];
+    /** The next steps under the answer, once it is done. */
+    next?: AskAiNext[];
     tokens: TurnTokens;
     rounds: number;
     over100k: boolean;
@@ -138,6 +156,7 @@ export class TurnRunner {
         private readonly flags: FeatureFlagService,
         private readonly store: TurnStore,
         private readonly access: AskAiAccess,
+        @Optional() private readonly media?: MediaService,
     ) {}
 
     /** A new conversation, with the model and effort in effect now stamped on it, titled by its first question. */
@@ -146,6 +165,8 @@ export class TurnRunner {
         agentKey: string,
         /** Its title, sealed. */
         firstQuestion?: string,
+        /** The page it was started on, kept for the list (AF 9). */
+        about?: AskAiAbout,
     ): Promise<TurnConversation> {
         const agent = this.agent(agentKey);
         const keys = agent.models.questions;
@@ -162,6 +183,7 @@ export class TurnRunner {
                 effort,
             },
             firstQuestion,
+            about,
         );
     }
 
@@ -215,6 +237,7 @@ export class TurnRunner {
             input.question,
             now,
             this.access.admit(ctx, entry.row, prepared.start, now),
+            input.images,
         );
         if (refusal) {
             this.logger.log(
@@ -223,9 +246,17 @@ export class TurnRunner {
             yield* refusedTurn(turnId, refusal);
             return;
         }
+        // Asked: the images are the conversation's now, kept for its days.
+        if (input.images?.length) {
+            await this.media?.markAskAiImagesSent(
+                ctx.organizationId,
+                input.images,
+            );
+        }
         const state: TurnState = {
             text: "",
             cards: new Map(),
+            tools: [],
             tokens: NO_TOKENS,
             rounds: 0,
             over100k: false,
@@ -241,6 +272,7 @@ export class TurnRunner {
             ),
         };
         try {
+            await this.attachImages(ctx.organizationId, prepared);
             yield* this.rounds(input, prepared, state);
         } catch (error) {
             end(state, state.text ? "CUT_OFF" : "FAILED", "provider");
@@ -253,17 +285,28 @@ export class TurnRunner {
             if (!state.outcome) {
                 end(state, state.text ? "STOPPED_AFTER" : "STOPPED_BEFORE");
             }
+            if (state.outcome === "ANSWERED") {
+                state.next = nextSteps(
+                    state.tools,
+                    new Set(prepared.tools.map((t) => t.name)),
+                    !!state.card,
+                );
+            }
             await this.finish(input, prepared, state);
         }
         const outcome = state.outcome ?? "FAILED";
         // Whole, under the text, once it is done (never under a draft).
         for (const card of answerCards(state)) yield { type: "card", ...card };
+        if (state.next?.length) yield { type: "next", items: state.next };
         if (state.reason) yield { type: "error", reason: state.reason };
         yield {
             type: "done",
             turnId,
             outcome,
-            counted: isCounted(outcome),
+            counted: countsFor(outcome, input.question, {
+                earlierTurns: prepared.earlierTurns,
+                about: !!input.about,
+            }),
             usage: {
                 rounds: state.rounds,
                 inputTokens: state.tokens.inputTokens,
@@ -291,6 +334,12 @@ export class TurnRunner {
             this.store.language(ctx),
         ]);
         const block = await agent.businessBlock(ctx, language, now);
+        const imageFiles = await this.imageFilesOf(
+            ctx.organizationId,
+            input.images,
+        );
+        const question =
+            input.question || (imageFiles.length ? IMAGES_ONLY_QUESTION : "");
         return {
             conversation,
             agent,
@@ -308,10 +357,53 @@ export class TurnRunner {
                 ...history,
                 {
                     role: "user",
-                    text: withLanguageTail(input.question, language),
+                    text:
+                        withLanguageTail(question, language) +
+                        imagesTail(imageFiles) +
+                        aboutTail(input.about),
                 },
             ],
+            imageFiles,
+            earlierTurns: history.length,
         };
+    }
+
+    /** The images' names and types, from the business's own rows: no bytes read yet. */
+    private async imageFilesOf(
+        organizationId: string,
+        ids: readonly string[] | undefined,
+    ): Promise<{ id: string; filename: string; contentType: string }[]> {
+        if (!ids?.length) return [];
+        if (!this.media) throw new Unavailable();
+        return this.media.askAiImages(organizationId, ids);
+    }
+
+    /** Once the turn is admitted: the bytes, read from the business's own storage, onto the question. */
+    private async attachImages(
+        organizationId: string,
+        p: Prepared,
+    ): Promise<void> {
+        if (!p.imageFiles.length) return;
+        const images = await Promise.all(
+            p.imageFiles.map(async (file) => {
+                const got = await this.media?.readAskAiImage(
+                    organizationId,
+                    file.id,
+                );
+                if (!got) throw new Unavailable();
+                // A plain view: a Buffer would be read as JSON by the prompt estimate.
+                return {
+                    bytes: new Uint8Array(
+                        got.bytes.buffer,
+                        got.bytes.byteOffset,
+                        got.bytes.byteLength,
+                    ),
+                    mediaType: file.contentType,
+                };
+            }),
+        );
+        const question = p.messages[p.messages.length - 1];
+        if (question.role === "user") question.images = images;
     }
 
     private async limits(org: string, model: string): Promise<TurnLimits> {
@@ -459,6 +551,7 @@ export class TurnRunner {
             const results: AiToolResult[] = [];
             for (const call of calls) {
                 if (aborted()) return stopped(state);
+                state.tools.push(call.name);
                 yield {
                     type: "status",
                     tool: call.name,
@@ -521,7 +614,10 @@ export class TurnRunner {
         state: TurnState,
     ): Promise<void> {
         const outcome = state.outcome ?? "FAILED";
-        const counted = isCounted(outcome);
+        const counted = countsFor(outcome, input.question, {
+            earlierTurns: p.earlierTurns,
+            about: !!input.about,
+        });
         const cost = costMicroUsd(state.tokens, p.limits.prices);
         const t = state.tokens;
         this.logger.log(
@@ -534,6 +630,7 @@ export class TurnRunner {
                 ...(answerCards(state).length
                     ? { cards: answerCards(state) }
                     : {}),
+                ...(state.next?.length ? { next: state.next } : {}),
                 outcome,
                 counted,
                 stopped:

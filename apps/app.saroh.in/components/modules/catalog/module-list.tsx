@@ -2,10 +2,10 @@
 
 import { plural } from "@/lib/format/plural";
 import { Button } from "@saroh/ui/button";
+import { IntentLink } from "@saroh/ui/intent-link";
 import { cn } from "@saroh/ui/lib/utils";
 import { Switch } from "@saroh/ui/switch";
 import { showError, showUndo } from "@saroh/ui/toast";
-import Link from "next/link";
 import { useEffect, useId, useRef, useState, useTransition } from "react";
 
 import { PlanWay } from "@/components/billing/plan-way";
@@ -31,6 +31,8 @@ import {
     setupActionLabel,
 } from "@/lib/modules/switch-plan";
 import type { ConnectLocks } from "@/lib/providers/connect-lock";
+import { afterSettingsSave } from "@/lib/query/invalidate";
+import { asOrg, useSettingsSave } from "@/lib/settings/use-settings";
 import { Notice } from "@saroh/ui/notice";
 
 /**
@@ -188,6 +190,7 @@ function ModuleRow({
     onTurnOn: (key: string) => void;
 }) {
     const [pending, startTransition] = useTransition();
+    const { orgId } = useSettingsSave();
     const [asking, setAsking] = useState(false);
     // What the API said turning it off touches (F13), read on the flip: the
     // sentence with real counts, and anything that refuses it.
@@ -244,7 +247,12 @@ function ModuleRow({
         startTransition(async () => {
             for (const [key, status] of changes) {
                 const result = await runAction(() =>
-                    setModuleStatusAction(key, status),
+                    setModuleStatusAction(
+                        key,
+                        status,
+                        undefined,
+                        ...asOrg(orgId),
+                    ),
                 );
                 if (!result) return;
                 if (!result.ok) {
@@ -254,6 +262,8 @@ function ModuleRow({
                     showError(refusalSentence(result));
                     return;
                 }
+                // The rail and the shell's settings read the change.
+                afterSettingsSave();
             }
             onDone();
         });
@@ -373,9 +383,11 @@ function ModuleRow({
                                     // Turn off to press, only the way to clear it.
                                     refusalAction && refusal.actionHref ? (
                                         <Button asChild size="sm">
-                                            <Link href={refusal.actionHref}>
+                                            <IntentLink
+                                                href={refusal.actionHref}
+                                            >
                                                 {refusalAction}
-                                            </Link>
+                                            </IntentLink>
                                         </Button>
                                     ) : null
                                 ) : (
@@ -420,7 +432,9 @@ function ModuleRow({
                         </span>
                         <PlanWay>
                             <Button asChild variant="outline" size="sm">
-                                <Link href={planLock.href}>{planLock.cta}</Link>
+                                <IntentLink href={planLock.href}>
+                                    {planLock.cta}
+                                </IntentLink>
                             </Button>
                         </PlanWay>
                     </div>
@@ -433,7 +447,9 @@ function ModuleRow({
                         </span>
                         {stepAction && step.actionHref && module.canManage ? (
                             <Button asChild variant="outline" size="sm">
-                                <Link href={step.actionHref}>{stepAction}</Link>
+                                <IntentLink href={step.actionHref}>
+                                    {stepAction}
+                                </IntentLink>
                             </Button>
                         ) : null}
                     </div>

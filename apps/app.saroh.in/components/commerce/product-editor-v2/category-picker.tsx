@@ -7,15 +7,17 @@ import {
     CommandItem,
     CommandList,
 } from "@saroh/ui/command";
+import { IntentLink } from "@saroh/ui/intent-link";
 import { cn } from "@saroh/ui/lib/utils";
 import { Popover, PopoverContent, PopoverTrigger } from "@saroh/ui/popover";
 import { showError, showSuccess } from "@saroh/ui/toast";
 import { Check, ChevronDown } from "lucide-react";
-import Link from "next/link";
 import { useState, useTransition } from "react";
 
 import { runAction } from "@/lib/api/run-action";
 import { createCategory } from "@/lib/products/actions";
+import { useOrgIdOrNull } from "@/lib/query/org";
+import { asOrg } from "@/lib/settings/use-settings";
 import { noMatchLine } from "@saroh/ui/lib/state-copy";
 
 export interface CategoryChoice {
@@ -45,6 +47,7 @@ export function CategoryPicker({
     disabled?: boolean;
     id?: string;
 }) {
+    const orgId = useOrgIdOrNull() ?? undefined;
     const [open, setOpen] = useState(false);
     const [query, setQuery] = useState("");
     const [pending, start] = useTransition();
@@ -56,7 +59,9 @@ export function CategoryPicker({
 
     function create() {
         start(async () => {
-            const res = await runAction(() => createCategory({ name: q }));
+            const res = await runAction(() =>
+                createCategory({ name: q }, ...asOrg(orgId)),
+            );
             if (!res) return;
             if (!res.ok) {
                 showError(res.error);
@@ -145,13 +150,13 @@ export function CategoryPicker({
                         ) : null}
                     </CommandList>
                 </Command>
-                <Link
+                <IntentLink
                     data-ph-unmask=""
                     href={manageHref}
                     className="block px-[9px] pb-[3px] pt-[7px] text-[11.5px] text-foreground underline decoration-border-strong underline-offset-4 transition-colors duration-fast hover:decoration-foreground active:text-muted-foreground"
                 >
                     Manage categories
-                </Link>
+                </IntentLink>
             </PopoverContent>
         </Popover>
     );

@@ -1,6 +1,7 @@
 "use client";
 
-import { Chip } from "@saroh/ui/chip";
+import { chipClass } from "@saroh/ui/chip";
+import { ChoiceGroup } from "@saroh/ui/choice-group";
 import { DatePicker } from "@saroh/ui/date-picker";
 import { Input } from "@saroh/ui/input";
 import { Label } from "@saroh/ui/label";
@@ -9,10 +10,10 @@ import { OptionSelect } from "@saroh/ui/option-select";
 import { Segmented } from "@saroh/ui/segmented";
 import { TextLink } from "@saroh/ui/text-link";
 import { showError, showUndo } from "@saroh/ui/toast";
-import { useRouter } from "next/navigation";
 import { useEffect, useId, useState } from "react";
 
 import { runAction } from "@/lib/api/run-action";
+import { useBookingSave } from "@/lib/bookings/use-bookings";
 import { calendarHref } from "@/lib/services/calendar-href";
 import type { LocalDate } from "@/lib/services/diary";
 import { addDays } from "@/lib/services/diary";
@@ -88,7 +89,7 @@ export function AddTimeOffSheet({
     closures: Closure[];
 }) {
     const id = useId();
-    const router = useRouter();
+    const { refresh, org } = useBookingSave();
     const [kind, setKind] = useState<"person" | "business">("person");
     const [staffId, setStaffId] = useState(
         people.some((p) => p.id === startWho)
@@ -168,10 +169,10 @@ export function AddTimeOffSheet({
                 | { ok: false; error: string }
             > => {
                 if (closed) {
-                    const r = await addClosure({
-                        ...range,
-                        reason: why.trim() || "Closed",
-                    });
+                    const r = await addClosure(
+                        { ...range, reason: why.trim() || "Closed" },
+                        ...org,
+                    );
                     return r.ok
                         ? {
                               ok: true,
@@ -180,7 +181,7 @@ export function AddTimeOffSheet({
                           }
                         : r;
                 }
-                const r = await addTimeOff(staffId, range);
+                const r = await addTimeOff(staffId, range, ...org);
                 return r.ok
                     ? {
                           ok: true,
@@ -198,14 +199,14 @@ export function AddTimeOffSheet({
         }
         const added = res.rows.map((r) => r.id).filter((x) => !known.has(x));
         onClose();
-        router.refresh();
+        refresh();
         showUndo(offAdded(res.affected), async () => {
             if (!added.length) return { ok: true };
             const back = closed
-                ? await removeClosures(added)
-                : await removeTimeOffMany(staffId, added);
+                ? await removeClosures(added, ...org)
+                : await removeTimeOffMany(staffId, added, ...org);
             if (!back.ok) return back;
-            router.refresh();
+            refresh();
             return { ok: true };
         });
     }
@@ -257,28 +258,20 @@ export function AddTimeOffSheet({
             <PanelLabel id={`${id}-when`} className="mb-0 mt-3">
                 When
             </PanelLabel>
-            <div
-                role="radiogroup"
-                aria-labelledby={`${id}-when`}
+            <ChoiceGroup
+                labelledBy={`${id}-when`}
                 className="flex gap-1.5"
-            >
-                {(
-                    [
-                        ["today", "Today"],
-                        ["tomorrow", "Tomorrow"],
-                        ["pick", "Pick dates"],
-                    ] as const
-                ).map(([w, label]) => (
-                    <Chip
-                        key={w}
-                        on={when === w}
-                        onClick={() => quick(w)}
-                        className="h-11 flex-1 justify-center px-2"
-                    >
-                        {label}
-                    </Chip>
-                ))}
-            </div>
+                value={when}
+                onChange={quick}
+                choices={[
+                    { value: "today", label: "Today" },
+                    { value: "tomorrow", label: "Tomorrow" },
+                    { value: "pick", label: "Pick dates" },
+                ]}
+                itemClassName={(on) =>
+                    chipClass(on, "h-11 flex-1 justify-center px-2")
+                }
+            />
             <div className="flex flex-wrap gap-3">
                 <div className="grid min-w-[9.5rem] flex-1 gap-1.5">
                     <Label htmlFor={`${id}-from`}>From</Label>

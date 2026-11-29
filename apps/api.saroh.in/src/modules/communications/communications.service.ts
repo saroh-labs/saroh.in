@@ -20,6 +20,7 @@ import {
     attentionOf,
     NO_ATTENTION,
 } from "../../common/providers/provider-attention";
+import { LIST_LIMIT } from "../../common/store-list-query";
 import type { OrganizationContext } from "../../common/types/organization-context";
 import { planMeter } from "../billing/metering.service";
 import { isReservedContactEmail } from "../contacts/contact-email";
@@ -50,8 +51,8 @@ import {
     COMMS_PROVIDER_FACTORY,
     isCommsChannel,
     isSupportedComms,
+    sendable,
 } from "./providers/provider.port";
-import { relayBase } from "./providers/relay-base";
 import type {
     AutopayTemplate,
     InvoiceMailVars,
@@ -263,14 +264,16 @@ export class CommunicationsService {
         }
 
         const credentials = this.normalizeCredentials(input.credentials);
-        // A relay is a merchant's address the API will call: refused now
-        // rather than on the first send.
-        await relayBase(credentials.baseUrl, "").catch((error: Error) => {
+        // A relay address would skip the key check below and save as
+        // connected unchecked (04 S12); the screens never send one, so the
+        // API takes none either. A row saved with one before keeps working.
+        if ("baseUrl" in credentials) {
             throw new BadRequestException({
-                message: error.message,
+                message:
+                    "A relay address can't be saved. Use the provider's own keys.",
                 field: "baseUrl",
             });
-        });
+        }
 
         // The key must work before it is kept (UX-012); Resend's sending
         // domain must be verified too. 400 when the provider refuses.
@@ -470,6 +473,7 @@ export class CommunicationsService {
     /**
      * List the org's consents, optionally scoped to one contact. `consent:read`.
      * When a `contactId` is given it must belong to the org (404 otherwise).
+     * The newest `LIST_LIMIT`; one contact has one per channel.
      */
     async listConsents(
         ctx: OrganizationContext,
@@ -485,6 +489,7 @@ export class CommunicationsService {
                 ...(contactId ? { contactId } : {}),
             },
             orderBy: { createdAt: "desc" },
+            take: LIST_LIMIT,
         });
     }
 
@@ -647,7 +652,7 @@ export class CommunicationsService {
                 `No connected provider for channel "${channel}"`,
             );
         }
-        if (providerRow.status !== "CONNECTED") {
+        if (!sendable(providerRow)) {
             throw new ConflictException(
                 `Provider for channel "${channel}" is not connected`,
             );
@@ -714,9 +719,9 @@ export class CommunicationsService {
             where: {
                 organizationId_channel: { organizationId, channel: "EMAIL" },
             },
-            select: { status: true },
+            select: { status: true, channel: true, provider: true },
         });
-        return row?.status === "CONNECTED";
+        return sendable(row);
     }
 
     /**
@@ -987,7 +992,8 @@ export class CommunicationsService {
 
     /**
      * List the org's messages (+ their deliveries), optionally scoped to a Lead
-     * or Contact — the auditable lifecycle view. `message:read`.
+     * or Contact — the auditable lifecycle view. The newest `LIST_LIMIT`.
+     * `message:read`.
      */
     async listMessages(
         ctx: OrganizationContext,
@@ -1002,6 +1008,7 @@ export class CommunicationsService {
             },
             include: { deliveries: { orderBy: { createdAt: "asc" } } },
             orderBy: { createdAt: "desc" },
+            take: LIST_LIMIT,
         });
     }
 

@@ -2,7 +2,7 @@
 
 import { Button } from "@saroh/ui/button";
 import { PartialNotice } from "@saroh/ui/data-state";
-import Link from "next/link";
+import { IntentLink } from "@saroh/ui/intent-link";
 import { useRouter } from "next/navigation";
 
 import type { ReviewPanelAbilities } from "@/components/sites/review/review-panel";
@@ -46,6 +46,7 @@ export function ReleaseReviewView({
     sitePages,
     canComment,
     can,
+    saved,
 }: {
     siteId: string;
     release: TestRelease;
@@ -69,6 +70,8 @@ export function ReleaseReviewView({
     sitePages: SitePage[];
     canComment: boolean;
     can: ReviewPanelAbilities;
+    /** After a note, a verdict or a request: the release is read again. */
+    saved: () => Promise<void>;
 }) {
     const router = useRouter();
     const base = `/sites/${siteId}/releases/${release.id}`;
@@ -80,7 +83,7 @@ export function ReleaseReviewView({
             <div className="min-w-0 space-y-4">
                 {pages.length > 1 ? (
                     <nav
-                        aria-label="Pages in this test release"
+                        aria-label="Pages in this test link"
                         className="flex flex-wrap gap-2"
                     >
                         {pages.map((p) => (
@@ -95,7 +98,7 @@ export function ReleaseReviewView({
                                         : "ghost"
                                 }
                             >
-                                <Link
+                                <IntentLink
                                     href={hrefFor(p.path)}
                                     aria-current={
                                         p.path === activePath
@@ -104,7 +107,7 @@ export function ReleaseReviewView({
                                     }
                                 >
                                     {p.title}
-                                </Link>
+                                </IntentLink>
                             </Button>
                         ))}
                     </nav>
@@ -120,7 +123,7 @@ export function ReleaseReviewView({
 
                 {activePath === null ? (
                     <p className="text-sm text-muted-foreground">
-                        This test release holds no pages.
+                        This test link holds no pages.
                     </p>
                 ) : (
                     <SectionReview
@@ -133,6 +136,7 @@ export function ReleaseReviewView({
                         variables={variables}
                         canComment={canComment && pageId !== null}
                         testReleaseId={release.id}
+                        onChanged={saved}
                     />
                 )}
                 {activePath !== null && pageId === null && canComment ? (
@@ -159,7 +163,7 @@ export function ReleaseReviewView({
             </div>
 
             <aside
-                aria-label="Review this test release"
+                aria-label="Review this test link"
                 className="flex min-w-0 flex-col overflow-hidden rounded-xl border bg-card lg:sticky lg:top-4"
             >
                 <ReviewPanel
@@ -173,7 +177,7 @@ export function ReleaseReviewView({
                         name: release.name,
                     }}
                     can={can}
-                    onChanged={() => router.refresh()}
+                    onChanged={() => void saved()}
                     onJump={(jumpPageId) => {
                         // A note names a draft page; the release names its
                         // pages by path. Open that path here.

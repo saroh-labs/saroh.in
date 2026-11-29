@@ -21,7 +21,12 @@ import {
     type,
 } from "../billing-profiles/test-kit";
 
-import { PhoneSignIn, STALE_WORDS } from "./phone-sign-in";
+import {
+    NO_CODE_WORDS,
+    PHONE_SIGN_IN_WORDS,
+    PhoneSignIn,
+    STALE_WORDS,
+} from "./phone-sign-in";
 
 const api = vi.hoisted(() => ({
     startPhone: vi.fn(),
@@ -83,6 +88,20 @@ describe("signing in with a phone", () => {
         expect(onUseEmail).toHaveBeenCalled();
     });
 
+    // Owner, 18 Nov: codes only reach numbers already on an account.
+    it("says the code reaches only a number on an account, and offers sign-up by email", () => {
+        drawIt();
+        expect(text(host)).toContain(PHONE_SIGN_IN_WORDS.whatsapp);
+        expect(text(host)).toContain("New to Saroh? Sign up with email");
+        const link = must(
+            [...host.querySelectorAll<HTMLAnchorElement>("a")].find(
+                (a) => a.textContent === PHONE_SIGN_IN_WORDS.signUp,
+            ),
+            "sign-up link",
+        );
+        expect(link.getAttribute("href")).toBe("/signup");
+    });
+
     it("sends on WhatsApp first, and hands the API the typed code", async () => {
         api.startPhone.mockResolvedValue({
             data: { whatsapp: { resendAfterSeconds: 30 } },
@@ -98,9 +117,11 @@ describe("signing in with a phone", () => {
             turnstileToken: null,
         });
         expect(text(host)).toContain("Check your WhatsApp");
+        // Sent or not, the step never says the number has an account.
         expect(text(host)).toContain(
-            "We sent a 6-digit code on WhatsApp to +91",
+            "If +91 98450 12345 is on a Saroh account, a 6-digit code is on its way on WhatsApp.",
         );
+        expect(text(host)).not.toContain("We sent");
         const code = must(
             host.querySelector<HTMLInputElement>("input[name=code]"),
         );
@@ -131,6 +152,64 @@ describe("signing in with a phone", () => {
             "Couldn't send on WhatsApp. Try SMS instead.",
         );
         expect(button("Get the code by SMS instead", host)).toBeTruthy();
+    });
+
+    // Owner, 19 Nov: every number hears the same answer and the send goes
+    // after it, so a failed one is invisible. SMS is the offered next step.
+    describe("no code yet", () => {
+        beforeEach(() => {
+            vi.useFakeTimers({ shouldAdvanceTime: true });
+            api.startPhone.mockResolvedValue({
+                data: { whatsapp: { resendAfterSeconds: 30 } },
+                error: null,
+            });
+        });
+        afterEach(() => vi.useRealTimers());
+
+        const waitOut = () =>
+            act(async () => {
+                vi.advanceTimersByTime(31_000);
+                await Promise.resolve();
+            });
+
+        it("offers SMS once the resend wait is over, beside Resend, and keeps the number", async () => {
+            drawIt();
+            await sendFor("98450 12345");
+            expect(text(host)).toContain("Check your WhatsApp");
+            expect(text(host)).not.toContain(NO_CODE_WORDS.line);
+            await waitOut();
+            expect(text(host)).toContain(NO_CODE_WORDS.line);
+            expect(button("Resend code", host)).toBeTruthy();
+            await press(button(NO_CODE_WORDS.action, host));
+            expect(button("Send me a code", host)).toBeTruthy();
+            expect(numberBox().value).toContain("98450");
+            await act(async () => {
+                must(host.querySelector("form")).requestSubmit();
+                await new Promise((r) => setTimeout(r, 30));
+            });
+            expect(api.startPhone).toHaveBeenLastCalledWith({
+                phone: "+919845012345",
+                channel: "sms",
+                purpose: "sign-in",
+                turnstileToken: null,
+            });
+        });
+
+        it("is offered for a number with no account too, so it says nothing about it", async () => {
+            // The API answers every number alike; the screen can't tell them apart.
+            drawIt();
+            await sendFor("90000 00001");
+            await waitOut();
+            expect(button(NO_CODE_WORDS.action, host)).toBeTruthy();
+        });
+
+        it("is not offered when the SMS widget isn't set up", async () => {
+            drawIt({ sms: false });
+            await sendFor("98450 12345");
+            await waitOut();
+            expect(text(host)).not.toContain(NO_CODE_WORDS.line);
+            expect(button("Resend code", host)).toBeTruthy();
+        });
     });
 
     it("hides the SMS link when the widget isn't set up", () => {

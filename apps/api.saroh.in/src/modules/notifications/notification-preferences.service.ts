@@ -11,6 +11,7 @@ import {
 } from "../audit/audit.service";
 import { ModuleAvailabilityService } from "../capabilities/module-availability.service";
 import type { ModuleKey } from "../capabilities/module-registry";
+import { sendable } from "../communications/providers/provider.port";
 import { FeatureFlagService } from "../feature-flags/feature-flags.service";
 import { FlagKey } from "../feature-flags/flags";
 import { allows } from "../organizations/organization-policy";
@@ -41,7 +42,7 @@ export interface AlertPreferencesView {
     alerts: AlertRowView[];
     /** What each channel can do for them here; an unavailable one reads as off. */
     channels: Record<AlertChannel, ChannelState>;
-    /** They may connect a provider themselves (Settings › Providers). */
+    /** They may connect a provider themselves (Settings › Integrations). */
     canConnect: boolean;
 }
 
@@ -205,8 +206,16 @@ export class NotificationPreferencesService {
         const website =
             readable.includes("site") && (await this.websiteRowOn(ctx));
         const diary = readable.includes("mine") && (await this.onDiary(ctx));
+        // Saroh Social's row only once it is rolled out to the business.
+        const social =
+            readable.includes("social") &&
+            (await this.flags.isEnabled(
+                FlagKey.MODULE_SOCIAL,
+                ctx.organizationId,
+            ));
         return readable.filter((e) => {
             if (e === "site" && !website) return false;
+            if (e === "social" && !social) return false;
             if (e === "mine" && !diary) return false;
             const module = ALERT_MODULE[e];
             return module === null || on.get(module) === true;
@@ -275,11 +284,11 @@ export class NotificationPreferencesService {
                 status: "CONNECTED",
                 channel: "WHATSAPP",
             },
-            select: { channel: true },
+            select: { status: true, channel: true, provider: true },
         });
         const input = {
             seesInbox: allows(ctx, "notification:read"),
-            whatsappConnected: whatsapp.some((p) => p.channel === "WHATSAPP"),
+            whatsappConnected: whatsapp.some(sendable),
         };
         return Object.fromEntries(
             ALERT_CHANNELS.map((channel) => [

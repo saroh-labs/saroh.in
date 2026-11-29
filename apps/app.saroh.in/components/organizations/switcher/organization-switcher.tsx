@@ -1,12 +1,11 @@
 "use client";
 
 import { Input } from "@saroh/ui/input";
+import { IntentLink } from "@saroh/ui/intent-link";
 import { cn } from "@saroh/ui/lib/utils";
 import { Popover, PopoverContent, PopoverTrigger } from "@saroh/ui/popover";
 import { showError } from "@saroh/ui/toast";
 import { Check, ChevronsUpDown, Plus } from "lucide-react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
 import { runAction } from "@/lib/api/run-action";
@@ -16,6 +15,7 @@ import type {
     Organization,
     OrganizationRole,
 } from "@/lib/organizations/service";
+import { afterSwitch } from "@/lib/query/invalidate";
 import { noMatchLine } from "@saroh/ui/lib/state-copy";
 
 const ROLE_LABEL: Record<OrganizationRole, string> = {
@@ -61,8 +61,10 @@ function BusinessTile({
  * Businesses you own are listed apart from the ones you were invited to,
  * because leaving the second kind is a different act from closing the first.
  * Selecting one persists the `active_org` cookie through a membership-guarded
- * server action and refreshes, so every server component re-reads under the
- * new tenant.
+ * server action. Setting a cookie makes Next render the page again in the
+ * action's own response, so every server component re-reads under the new
+ * tenant with no `router.refresh()` after it: that was a second render of
+ * the whole page (24 Nov 2026).
  */
 export function OrganizationSwitcher({
     organizations,
@@ -71,7 +73,6 @@ export function OrganizationSwitcher({
     organizations: Organization[];
     activeOrgId: string;
 }) {
-    const router = useRouter();
     const [pending, startTransition] = useTransition();
     const [open, setOpen] = useState(false);
     const [query, setQuery] = useState("");
@@ -95,7 +96,9 @@ export function OrganizationSwitcher({
             }
             setOpen(false);
             setQuery("");
-            router.refresh();
+            // The other tabs draw themselves under the new business. The
+            // cache stays: its keys carry the business (DEC-259).
+            afterSwitch();
         });
     }
 
@@ -226,7 +229,7 @@ export function OrganizationSwitcher({
                     </p>
                 ) : null}
                 <div className="mt-1.5 border-t border-muted pt-1.5">
-                    <Link
+                    <IntentLink
                         href="/onboarding"
                         onClick={() => setOpen(false)}
                         className="flex items-center gap-[9px] rounded-lg px-[9px] py-2 text-[12.5px] text-neutral-600 transition-colors duration-fast hover:bg-foreground/[0.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring dark:text-muted-foreground"
@@ -235,7 +238,7 @@ export function OrganizationSwitcher({
                         {/* Setup asks what it is (DEC-070): not always a
                             business. */}
                         Set up another
-                    </Link>
+                    </IntentLink>
                 </div>
             </PopoverContent>
         </Popover>

@@ -1,37 +1,28 @@
 import type { Section, SectionType } from "@/lib/sites/service";
+import type { BlockFamily } from "@saroh/block-contract";
+import {
+    blockFamilies,
+    blockHeading,
+    blockSearchText,
+    SECTION_TYPES,
+} from "@saroh/block-contract";
+
+// The canvas's hover label draws the kind's icon (D8); re-exported so the
+// canvas imports its blocks from @saroh/site-blocks alone.
+export { SECTION_ICONS } from "@/components/sites/blocks/block-icons";
 
 /**
  * The editor's fixed vocabulary — what each block is called, the order the
  * picker offers them in, and the preview's device and zoom steps.
  *
- * Split out of `site-editor.tsx` (#260). `SECTION_LABELS` keeps its
- * `Record<SectionType, string>` annotation on purpose: it is what makes a block
- * type added without a label a compile error, and the reason a forgotten
- * section type has never silently shipped.
+ * Split out of `site-editor.tsx` (#260). `SECTION_LABELS` is the contract's
+ * `blockHeading` for every section type, so it stays in step with
+ * `BLOCK_META` ("Highlights", "Visit us · Hours"; KD5) and a new type gets a
+ * label the moment the contract has one.
  */
-
-export const SECTION_LABELS: Record<SectionType, string> = {
-    hero: "Hero",
-    richText: "Rich text",
-    cta: "Call to action",
-    gallery: "Gallery",
-    enquiry: "Enquiry form",
-    booking: "Booking",
-    features: "Features",
-    faq: "FAQ",
-    testimonials: "Testimonials",
-    contact: "Contact",
-    servicesList: "Services",
-    visitUs: "Visit us",
-    journal: "Journal",
-    plans: "Plans",
-    packs: "Class packs",
-    productGrid: "Product grid",
-    projects: "Projects",
-    timetable: "Timetable",
-    hours: "Opening hours",
-    person: "Person",
-};
+export const SECTION_LABELS = Object.fromEntries(
+    SECTION_TYPES.map((t) => [t, blockHeading(t)]),
+) as Record<SectionType, string>;
 
 /**
  * One line per block for the Add-section picker (#267), in a merchant's words.
@@ -64,6 +55,34 @@ export const SECTION_HINTS: Record<SectionType, string> = {
         "This week's classes by day, with who takes each and the places left, always up to date.",
     hours: "Your opening hours as a table, with Open now, always up to date.",
     person: "One person: a photo, their name, what they do, their qualifications and a few lines.",
+};
+
+/**
+ * What a section shows, in two or three words, for a row that names it
+ * (`fix/WXNReorder`: "Reviews", "Booking", "From Services"). Typed like the
+ * hints, so a new block without a line does not compile.
+ */
+export const SECTION_SHOWS: Record<SectionType, string> = {
+    hero: "Heading and button",
+    richText: "Your own words",
+    cta: "A button",
+    gallery: "Photos",
+    enquiry: "A form",
+    booking: "Booking",
+    features: "Short points",
+    faq: "Questions and answers",
+    testimonials: "Reviews",
+    contact: "Address and contact",
+    servicesList: "From Services",
+    visitUs: "Address and hours",
+    journal: "Latest posts",
+    plans: "Plans on sale",
+    packs: "Class packs on sale",
+    productGrid: "From Products",
+    projects: "Your work",
+    timetable: "Classes this week",
+    hours: "Opening hours",
+    person: "One person",
 };
 
 /** Preview widths. The phone value is a real handset, not a breakpoint. */
@@ -128,10 +147,10 @@ export const SECTION_ORDER: SectionType[] = [
     "features",
     "faq",
     "testimonials",
-    "contact",
     "servicesList",
     "visitUs",
     "hours",
+    "contact",
     "timetable",
     "journal",
     "plans",
@@ -166,6 +185,28 @@ export function addableSections(
         (t) =>
             (shopOpen || !SHOP_BLOCKS.includes(t)) &&
             (packsOpen || !PACKS_BLOCKS.includes(t)),
+    );
+}
+
+/**
+ * The Add block entries: one per family with its layouts (KD5), filtered by
+ * a search over each layout's name, old names and line. A layout matched on
+ * its own ("contact") comes back as its family with just that layout.
+ */
+export function addableFamilies(
+    shopOpen: boolean,
+    packsOpen = false,
+    query = "",
+): BlockFamily[] {
+    const q = query.trim().toLowerCase();
+    return blockFamilies(
+        addableSections(shopOpen, packsOpen).filter(
+            (t) =>
+                q === "" ||
+                `${blockSearchText(t)} ${SECTION_HINTS[t].toLowerCase()}`.includes(
+                    q,
+                ),
+        ),
     );
 }
 

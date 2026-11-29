@@ -5,7 +5,7 @@ import {
     simulateReadableStream,
 } from "ai/test";
 
-import { AiSdkAdapter } from "./ai-sdk.adapter";
+import { AiSdkAdapter, failureOf } from "./ai-sdk.adapter";
 import { FakeAiProvider } from "./fake.provider";
 import type { AiEvent, AiStreamRequest } from "./provider.port";
 
@@ -130,6 +130,50 @@ describe("AiSdkAdapter", () => {
         expect(sent.tools?.map((tool) => tool.name)).toEqual(["list_orders"]);
     });
 
+    it("sends a message's images to the provider as image blocks before its words", async () => {
+        const model = modelOf([
+            { type: "stream-start", warnings: [] },
+            {
+                type: "finish",
+                finishReason: { unified: "stop", raw: "end_turn" },
+                usage,
+            },
+        ]);
+        const withImages: AiStreamRequest = {
+            ...request,
+            messages: [
+                {
+                    role: "user",
+                    text: "Alt text for these",
+                    images: [
+                        {
+                            bytes: new Uint8Array([1, 2, 3]),
+                            mediaType: "image/png",
+                        },
+                        { bytes: new Uint8Array([4]), mediaType: "image/jpeg" },
+                    ],
+                },
+            ],
+        };
+        for await (const _ of new AiSdkAdapter(() => model).stream(
+            withImages,
+            new AbortController().signal,
+        )) {
+            // drained
+        }
+        const user = model.doStreamCalls[0]!.prompt.find(
+            (m) => m.role === "user",
+        );
+        const kinds = (
+            user?.content as { type: string; mediaType?: string }[]
+        ).map((p) => [p.type, p.mediaType]);
+        expect(kinds).toEqual([
+            ["file", "image/png"],
+            ["file", "image/jpeg"],
+            ["text", undefined],
+        ]);
+    });
+
     it("ends at once when the signal fires", async () => {
         const model = new MockLanguageModelV4({
             doStream: async () => ({
@@ -217,6 +261,52 @@ describe("AiSdkAdapter", () => {
                 { type: "failed", reason: "overloaded", status: 529 },
             ]);
             expectNoQuestion(events);
+        });
+
+        it("the provider out of credit is its billing, not a bad request from Saroh (P3)", async () => {
+            const model = new MockLanguageModelV4({
+                doStream: async () => {
+                    throw new APICallError({
+                        message:
+                            "Your credit balance is too low to access the Anthropic API.",
+                        url: "https://provider.example/v1/messages",
+                        requestBodyValues: {
+                            messages: [{ content: QUESTION }],
+                        },
+                        statusCode: 400,
+                        responseBody: JSON.stringify({ echo: QUESTION }),
+                        isRetryable: false,
+                    });
+                },
+            });
+            expect(await collect(new AiSdkAdapter(() => model))).toEqual([
+                { type: "failed", reason: "provider-billing", status: 400 },
+            ]);
+            // Mid-stream, as an error chunk.
+            const streamed = modelOf([
+                {
+                    type: "error",
+                    error: {
+                        type: "error",
+                        error: {
+                            type: "invalid_request_error",
+                            message: "Your credit balance is too low.",
+                        },
+                    },
+                },
+            ]);
+            const events = await collect(new AiSdkAdapter(() => streamed));
+            expect(events).toEqual([
+                { type: "failed", reason: "provider-billing" },
+            ]);
+            expectNoQuestion(events);
+            // Any other bad request is still one.
+            expect(
+                failureOf({
+                    type: "error",
+                    error: { type: "invalid_request_error", message: "bad" },
+                }),
+            ).toEqual({ type: "failed", reason: "invalid-request" });
         });
 
         it("an error in the middle of the stream ends it the same way", async () => {

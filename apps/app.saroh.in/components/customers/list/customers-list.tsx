@@ -1,18 +1,22 @@
 "use client";
 
+import {
+    FigureLoading,
+    PageLoading,
+} from "@/components/shared/page/page-loading";
+import { PendingRegion } from "@/components/shared/page/screen-pending";
 import { Button } from "@saroh/ui/button";
+import { IntentLink } from "@saroh/ui/intent-link";
 import { rememberPageSize } from "@saroh/ui/page-sizes";
 import { Upload } from "lucide-react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
-import { useCallback, useTransition } from "react";
+import { useCallback } from "react";
 
 import { importCustomersHref, newCustomerHref } from "@/lib/customers/links";
 import type { CustomersPage, ListQuery } from "@/lib/customers/list";
 import {
-    customersText,
     emptyTitle,
+    headerCount,
     isNarrowed,
     listHref,
     pageText,
@@ -44,9 +48,16 @@ export function CustomersList({
     canLink,
     tabs = null,
     banner = null,
+    pending = false,
+    may,
 }: {
+    /** What the viewer may ask, for the controls before the first page. */
+    may?: (action: string) => boolean;
+    /** The page asked for is on its way: the last rows stay, greyed. */
+    pending?: boolean;
     query: ListQuery;
-    page: CustomersPage;
+    /** Null until the first page is read: the frame, rows as skeletons. */
+    page: CustomersPage | null;
     /** The business's open storefronts, for Add customer and Import. */
     stores: { id: string; name: string }[];
     /** How many contacts, for the first-run state; `null` if unknown. */
@@ -58,14 +69,11 @@ export function CustomersList({
     /** The one banner while removal requests are open (DEC-172). */
     banner?: ReactNode;
 }) {
-    const router = useRouter();
-    const [navigating, startNavigation] = useTransition();
+    // In place: the address is the list's key (no server render, DEC-259).
     const go = useCallback(
         (patch: Partial<ListQuery>) =>
-            startNavigation(() =>
-                router.replace(listHref(query, patch), { scroll: false }),
-            ),
-        [query, router],
+            window.history.replaceState(null, "", listHref(query, patch)),
+        [query],
     );
 
     const first = stores.at(0);
@@ -76,43 +84,95 @@ export function CustomersList({
         <>
             {first ? (
                 <Button variant="outline" asChild>
-                    <Link href={importCustomersHref(target)}>
+                    <IntentLink href={importCustomersHref(target)}>
                         <Upload className="mr-1.5 size-4" />
                         Import
-                    </Link>
+                    </IntentLink>
                 </Button>
             ) : null}
             <Button asChild>
-                <Link href={newCustomerHref()}>New customer</Link>
+                <IntentLink href={newCustomerHref()}>New customer</IntentLink>
             </Button>
         </>
     );
 
+    // The whole truth (DEC-275): those linked, and those who paid and wait.
+    const said = page ? headerCount(page) : null;
     const heading = (
         <>
             <ListHeading
-                count={page.everyone > 0 ? customersText(page.everyone) : null}
+                count={
+                    !page ? (
+                        <FigureLoading />
+                    ) : said ? (
+                        <>
+                            {said.customers}
+                            {said.customers && said.waiting ? " · " : null}
+                            {said.waiting && said.customers ? (
+                                <Button
+                                    type="button"
+                                    variant="link"
+                                    size="inline"
+                                    data-ph-unmask=""
+                                    onClick={() => go({ chip: "unlinked" })}
+                                >
+                                    {said.waiting}
+                                </Button>
+                            ) : (
+                                said.waiting
+                            )}
+                        </>
+                    ) : null
+                }
                 actions={actions}
             />
             {tabs ? <div className="mb-4">{tabs}</div> : null}
             {banner}
         </>
     );
-    const notice = (
-        <UnlinkedNotice
-            count={page.unlinkedPaying}
-            store={query.store}
-            canLink={canLink}
-        />
-    );
-
-    // Nobody at all, and nothing narrowing: the one place "No customers
-    // yet" is true. Unlinked paying customers still get their notice.
-    if (page.everyone === 0 && !isNarrowed(query)) {
+    if (!page) {
         return (
             <div>
                 {heading}
-                {notice}
+                <Filters
+                    query={query}
+                    page={null}
+                    go={go}
+                    may={may}
+                    stores={stores}
+                />
+                <PageLoading
+                    bare
+                    width="full"
+                    shape="rows"
+                    label="Loading customers"
+                />
+            </div>
+        );
+    }
+
+    // Nobody linked yet, but people have paid (DEC-275): their rows, under
+    // the one card that offers to review them one by one. With some linked,
+    // the header's count and the Not linked view say it instead.
+    const notice =
+        page.everyone === 0 ? (
+            <UnlinkedNotice
+                count={page.unlinkedPaying}
+                store={query.store}
+                canLink={canLink}
+            />
+        ) : null;
+
+    // Nobody has paid, signs in or was added, and nothing narrows: the one
+    // place "No customers yet" is true.
+    if (
+        page.everyone === 0 &&
+        page.unlinkedPaying === 0 &&
+        !isNarrowed(query)
+    ) {
+        return (
+            <div>
+                {heading}
                 <ListFirstRun
                     contacts={contacts}
                     hasStorefront={stores.length > 0}
@@ -128,13 +188,14 @@ export function CustomersList({
                 query={query}
                 page={page}
                 go={go}
-                searching={navigating}
+                searching={pending}
                 count={page.total > page.pageSize ? pageText(page) : null}
             />
             {notice}
-            <div aria-busy={navigating}>
+            <PendingRegion pending={pending}>
                 <Rows
                     page={page}
+                    canLink={canLink}
                     empty={
                         <NoMatch
                             title={emptyTitle(query)}
@@ -145,7 +206,7 @@ export function CustomersList({
                         />
                     }
                 />
-            </div>
+            </PendingRegion>
             <ListPaging
                 label="Pages of customers"
                 page={page.page}

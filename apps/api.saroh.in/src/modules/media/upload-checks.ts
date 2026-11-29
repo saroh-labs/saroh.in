@@ -1,14 +1,28 @@
 import { BadRequestException } from "@nestjs/common";
 import {
+    IMAGE_FULL_MAX_BYTES,
+    IMAGE_FULL_MAX_EDGE,
+    isValidPlaceholder,
+    variantWidthsFor,
+} from "@saroh/block-contract";
+import {
     DEFAULT_ALLOWED_CONTENT_TYPES,
     DEFAULT_MAX_UPLOAD_BYTES,
     DEFAULT_MAX_VIDEO_UPLOAD_BYTES,
     hasImageSignature,
     hasIsoBmffSignature,
+    imageEndsCleanly,
     isAllowedContentType,
     isVideoContentType,
     VIDEO_UPLOAD_PURPOSE,
 } from "@saroh/object-storage";
+
+import {
+    ASK_AI_IMAGE_MAX_BYTES,
+    ASK_AI_IMAGE_PURPOSE,
+    ASK_AI_IMAGE_TYPES,
+    ASK_AI_SENT_PURPOSE,
+} from "@saroh/api-contract";
 
 import { LOGO_CONTENT_TYPES } from "../organizations/business-logo";
 
@@ -39,6 +53,10 @@ export const NOT_AN_IMAGE_MESSAGE =
  * words Settings → Business already uses before an upload starts.
  */
 export const NOT_A_LOGO_MESSAGE = "That file isn't a PNG, JPG or WebP image.";
+/** What a person reads when an Ask AI image is not one Ask AI can read. */
+export const ASK_AI_NOT_IMAGE_MESSAGE =
+    "Choose a JPG, PNG, WebP or GIF. Ask AI can't read other files.";
+export const ASK_AI_TOO_BIG_MESSAGE = "Each image can be up to 5 MB.";
 /** What a merchant reads when nothing reached storage. */
 export const NOTHING_UPLOADED_MESSAGE =
     "That upload didn't go through. Upload the file again.";
@@ -46,12 +64,79 @@ export const NOTHING_UPLOADED_MESSAGE =
 /** The purpose the business logo is uploaded under. */
 export const LOGO_UPLOAD_PURPOSE = "business-logo";
 
+/**
+ * What a merchant reads when the copies the browser made don't add up — a
+ * fault in the app, not something they did, so it says to try again.
+ */
+export const BAD_SIZES_MESSAGE =
+    "We couldn't get that photo ready. Choose it again.";
+
+/** What a browser re-draws a photo as: WebP, or JPEG where it can't. */
+const COPY_TYPES = new Set(["image/webp", "image/jpeg"]);
+
 /** Input for issuing an upload URL — the validated `CreateUploadDto` shape. */
 export interface CreateUploadInput {
     contentType: string;
     contentLength: number;
     filename: string;
     purpose?: string;
+    /** The stored copy's size in pixels, and its ThumbHash (DEC-246). */
+    width?: number;
+    height?: number;
+    placeholder?: string;
+    /** The smaller WebP copies the browser made, narrowest first. */
+    variants?: { width: number; contentLength: number }[];
+}
+
+/**
+ * Do the sizes and copies an upload declares agree (DEC-246)? Checked
+ * before anything is signed:
+ *
+ * - a size is both width and height, the longest side within the full
+ *   copy's cap; a placeholder is a ThumbHash;
+ * - copies come only with a photo the browser re-drew, under 4 MB, (WebP, or JPEG where
+ *   it can't write WebP) of known width, and are exactly
+ *   the ladder's widths below it, narrowest first (none missing, none
+ *   extra, none out of order), each smaller in bytes than the photo.
+ */
+export function uploadSizesProblem(input: CreateUploadInput): string | null {
+    const sized = input.width !== undefined || input.height !== undefined;
+    if (sized) {
+        if (input.width === undefined || input.height === undefined) {
+            return BAD_SIZES_MESSAGE;
+        }
+        if (isVideoContentType(input.contentType)) return BAD_SIZES_MESSAGE;
+    }
+    if (
+        input.placeholder !== undefined &&
+        !isValidPlaceholder(input.placeholder)
+    ) {
+        return BAD_SIZES_MESSAGE;
+    }
+    const variants = input.variants;
+    if (variants === undefined || variants.length === 0) return null;
+    if (!COPY_TYPES.has(input.contentType) || input.width === undefined) {
+        return BAD_SIZES_MESSAGE;
+    }
+    // The browser's full copy stays well under the 5 MB Ask AI takes.
+    if (
+        Math.max(input.width, input.height ?? 0) > IMAGE_FULL_MAX_EDGE ||
+        input.contentLength > IMAGE_FULL_MAX_BYTES
+    ) {
+        return BAD_SIZES_MESSAGE;
+    }
+    const expected = variantWidthsFor(input.width);
+    if (
+        variants.length !== expected.length ||
+        variants.some(
+            (v, i) =>
+                v.width !== expected[i] ||
+                v.contentLength >= input.contentLength,
+        )
+    ) {
+        return BAD_SIZES_MESSAGE;
+    }
+    return null;
 }
 
 /**
@@ -74,6 +159,28 @@ export function assertUploadType(input: CreateUploadInput): void {
         }
         if (input.contentLength > DEFAULT_MAX_VIDEO_UPLOAD_BYTES) {
             throw new BadRequestException(VIDEO_TOO_BIG_MESSAGE);
+        }
+        return;
+    }
+    // Only the server moves an image to "sent", when a question carries it.
+    if (input.purpose === ASK_AI_SENT_PURPOSE) {
+        throw new BadRequestException(NOT_AN_IMAGE_MESSAGE);
+    }
+    // An image for Ask AI: what the provider reads, at its per-image size.
+    if (input.purpose === ASK_AI_IMAGE_PURPOSE) {
+        // Smaller copies are for the library's pages; a chat image has none.
+        if (input.variants?.length) {
+            throw new BadRequestException(NOT_AN_IMAGE_MESSAGE);
+        }
+        if (
+            !(ASK_AI_IMAGE_TYPES as readonly string[]).includes(
+                input.contentType,
+            )
+        ) {
+            throw new BadRequestException(ASK_AI_NOT_IMAGE_MESSAGE);
+        }
+        if (input.contentLength > ASK_AI_IMAGE_MAX_BYTES) {
+            throw new BadRequestException(ASK_AI_TOO_BIG_MESSAGE);
         }
         return;
     }
@@ -123,6 +230,30 @@ export function storedBytesProblem(
         return seesUploads ? NOTHING_UPLOADED_MESSAGE : null;
     }
     if (hasImageSignature(media.contentType, start)) return null;
+    return media.purpose === LOGO_UPLOAD_PURPOSE
+        ? NOT_A_LOGO_MESSAGE
+        : NOT_AN_IMAGE_MESSAGE;
+}
+
+/**
+ * Why a stored file is not the whole of what its format says, or null when
+ * it is (DEC-246): the bytes past where the image ends are refused — a zip
+ * or a page tucked after a photo. Every image, from the browser or the API.
+ * `end` null means its tail could not be read: refused where storage sees
+ * uploads, let through on local development's in-memory storage.
+ */
+export function storedEndProblem(
+    media: { contentType: string; purpose: string | null },
+    start: Uint8Array | null,
+    end: Uint8Array | null,
+    size: number | undefined,
+    seesUploads: boolean,
+): string | null {
+    if (isVideoContentType(media.contentType)) return null;
+    if (start === null || end === null || size === undefined) {
+        return seesUploads ? NOTHING_UPLOADED_MESSAGE : null;
+    }
+    if (imageEndsCleanly(media.contentType, start, end, size)) return null;
     return media.purpose === LOGO_UPLOAD_PURPOSE
         ? NOT_A_LOGO_MESSAGE
         : NOT_AN_IMAGE_MESSAGE;

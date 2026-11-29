@@ -3,10 +3,10 @@
 import { count } from "@/lib/format/plural";
 import { Button } from "@saroh/ui/button";
 import { PartialRead } from "@saroh/ui/failed-read";
+import { IntentLink } from "@saroh/ui/intent-link";
 import { cn } from "@saroh/ui/lib/utils";
 import { Skeleton } from "@saroh/ui/skeleton";
 import { ChevronRight } from "lucide-react";
-import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import { BusinessDate } from "@/components/shared/dates/business-zone";
@@ -16,21 +16,22 @@ import { customerHref } from "@/lib/customers/links";
 import { formatMoneyMajor } from "@/lib/format/money";
 import { attentionLines } from "@/lib/orders/attention";
 import type { OrderRow } from "@/lib/orders/business-service";
-import { goesToAddress } from "@/lib/orders/lifecycle";
+import { deliveryPlace, goesToAddress } from "@/lib/orders/lifecycle";
 import { loadOrderQuickView } from "@/lib/orders/list-actions";
-import { rowCustomer } from "@/lib/orders/list-row";
+import { rowAge, rowCustomer } from "@/lib/orders/list-row";
 import { kitchenPayment } from "@/lib/orders/pay-on-handover";
 import type { OrderRead } from "@/lib/orders/read";
-import { deliveryPlace } from "@/lib/orders/read";
 import type { OrderAbilities } from "@/lib/orders/row-menu";
 import {
     orderPageHref,
+    quickBlocked,
     quickNext,
     quickPayment,
     quickSteps,
 } from "@/lib/orders/row-menu";
 import { quickVisitsText } from "@/lib/orders/visits";
 
+import { StatusBadge } from "@/components/shared/lists/status-badge";
 import { Notice } from "@saroh/ui/notice";
 import { useOrderStep } from "./use-order-step";
 
@@ -137,6 +138,10 @@ export function OrderQuickView({
     const order = read.state === "ready" ? read.order : null;
     const next = order ? quickNext(order, can) : null;
     const customer = rowCustomer(row);
+    // What the row says and the panel used to drop (finding 15): how late,
+    // and why there is no next step when it is the money.
+    const age = rowAge(row);
+    const blocked = order && !next ? quickBlocked(row, can) : null;
 
     return (
         <QuickLook
@@ -161,10 +166,10 @@ export function OrderQuickView({
                         variant="outline"
                         className="mr-auto cursor-pointer gap-[7px] active:scale-[0.98]"
                     >
-                        <Link href={orderPageHref(row.store.id, row.id)}>
+                        <IntentLink href={orderPageHref(row.store.id, row.id)}>
                             Open full page
                             <ChevronRight aria-hidden className="size-[13px]" />
-                        </Link>
+                        </IntentLink>
                     </Button>
                     {order && next ? (
                         next.via === "page" ? (
@@ -172,7 +177,7 @@ export function OrderQuickView({
                                 asChild
                                 className="cursor-pointer active:scale-[0.98]"
                             >
-                                <Link
+                                <IntentLink
                                     href={orderPageHref(
                                         row.store.id,
                                         row.id,
@@ -180,7 +185,7 @@ export function OrderQuickView({
                                     )}
                                 >
                                     {next.label}…
-                                </Link>
+                                </IntentLink>
                             </Button>
                         ) : (
                             <Button
@@ -221,7 +226,11 @@ export function OrderQuickView({
                     </div>
                 </Notice>
             ) : order ? (
-                <QuickViewBody order={order} />
+                <QuickViewBody
+                    order={order}
+                    late={age?.late ? age.text : null}
+                    blocked={blocked}
+                />
             ) : (
                 <div className="grid gap-3" role="status" aria-busy="true">
                     <span className="sr-only">Loading order {ref}</span>
@@ -242,7 +251,17 @@ export function OrderQuickView({
 const CUSTOMER_LINK =
     "cursor-pointer rounded-sm text-foreground underline decoration-border-strong underline-offset-4 transition-colors duration-fast hover:decoration-foreground active:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
-export function QuickViewBody({ order }: { order: OrderRead }) {
+export function QuickViewBody({
+    order,
+    late = null,
+    blocked = null,
+}: {
+    order: OrderRead;
+    /** "Late · 2 h", as the row says it; null when it isn't late. */
+    late?: string | null;
+    /** Why no next step is offered: "Mark it paid first, then …". */
+    blocked?: string | null;
+}) {
     const money = order.money;
     const currency = money?.currency ?? "INR";
     const format = (a: string | number) => formatMoneyMajor(a, currency);
@@ -279,9 +298,16 @@ export function QuickViewBody({ order }: { order: OrderRead }) {
     const reach = c
         ? [c.phone, c.email].filter(Boolean).join(" · ")
         : (walkIn?.phone ?? "");
+    // Only with `contact:read`: the API sends no phone otherwise.
+    const phone = c ? c.phone : walkIn?.phone;
 
     return (
         <>
+            {late ? (
+                <div>
+                    <StatusBadge tone="error">{late}</StatusBadge>
+                </div>
+            ) : null}
             <ol aria-label="Steps" className="flex flex-wrap gap-1">
                 {quickSteps(order).map((s) => (
                     <li
@@ -296,6 +322,9 @@ export function QuickViewBody({ order }: { order: OrderRead }) {
                     </li>
                 ))}
             </ol>
+            {blocked ? (
+                <p className="text-[12.5px] text-muted-foreground">{blocked}</p>
+            ) : null}
 
             {/* Needs attention (B15): what the API let this viewer see. */}
             {attentionLines(order.attention).map((a) => (
@@ -394,9 +423,12 @@ export function QuickViewBody({ order }: { order: OrderRead }) {
                 </dt>
                 <dd className="min-w-0">
                     {c && customerLink ? (
-                        <Link href={customerLink} className={CUSTOMER_LINK}>
+                        <IntentLink
+                            href={customerLink}
+                            className={CUSTOMER_LINK}
+                        >
                             {c.name ?? c.email ?? "Customer"}
-                        </Link>
+                        </IntentLink>
                     ) : walkIn ? (
                         <span>Walk-in · {walkIn.name}</span>
                     ) : (
@@ -411,6 +443,18 @@ export function QuickViewBody({ order }: { order: OrderRead }) {
                         <span className="block break-words text-muted-foreground">
                             {reach}
                         </span>
+                    ) : null}
+                    {phone ? (
+                        <Button
+                            asChild
+                            variant="outline"
+                            size="sm"
+                            className="mt-1.5"
+                        >
+                            <a href={`tel:${phone.replace(/[^\d+]/g, "")}`}>
+                                Call
+                            </a>
+                        </Button>
                     ) : null}
                 </dd>
                 {address ? (

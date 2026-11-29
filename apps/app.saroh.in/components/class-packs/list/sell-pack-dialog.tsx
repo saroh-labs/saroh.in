@@ -1,10 +1,9 @@
 "use client";
 
 import { FormDialog } from "@saroh/ui/form-dialog";
+import { IntentLink } from "@saroh/ui/intent-link";
 import { Label } from "@saroh/ui/label";
 import { showError, showSuccess } from "@saroh/ui/toast";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
 
 import { useGstRateStep } from "@/components/gst-rates/use-gst-rate-step";
@@ -31,6 +30,7 @@ import {
     sellTerms,
     soldMessage,
 } from "@/lib/class-packs/sell-words";
+import { useClassPackSave } from "@/lib/class-packs/use-class-packs";
 import type { GstAsk } from "@/lib/gst/item-words";
 import { ChipGroup } from "@saroh/ui/choice-group";
 import { OptionSelect } from "@saroh/ui/option-select";
@@ -96,7 +96,7 @@ export function SellPackDialog({
     /** Purchases the page read, for first-pack-only and "Has 4 left". */
     held?: readonly HeldPack[];
 }) {
-    const router = useRouter();
+    const save = useClassPackSave();
     const ids = {
         who: useId(),
         pack: useId(),
@@ -123,7 +123,11 @@ export function SellPackDialog({
     });
 
     const pack = fixed ?? onSale.find((p) => p.id === packId);
-    const person = contacts.find((c) => c.id === contactId);
+    // Found by a search, or read by id: not among the recent few.
+    const [found, setFound] = useState<ContactOption | null>(null);
+    const person =
+        contacts.find((c) => c.id === contactId) ??
+        (found?.id === contactId ? found : undefined);
     const who = person?.name ?? "They";
     const kinds = new Map<string, PackKind>(
         packs.map((p) => [p.id, packKind(p)]),
@@ -137,12 +141,15 @@ export function SellPackDialog({
         : null;
     const missing = !contactId || !paidBy || !pack;
 
-    async function save() {
+    async function submit() {
         setTried(true);
         if (!pack || !contactId || !paidBy || blocked) return;
         // No GST rate on the pack: chosen here, saved on it, then sold.
         const res = await runAction(
-            () => rates.run(() => sellPack(pack.id, contactId, paidBy)),
+            () =>
+                rates.run(() =>
+                    sellPack(pack.id, contactId, paidBy, save.orgId),
+                ),
             { setBusy },
         );
         // Unreached, or the rate sheet was closed: nothing was sold.
@@ -153,7 +160,8 @@ export function SellPackDialog({
         setContactId(initialContactId ?? "");
         setPaidBy("");
         setTried(false);
-        router.refresh();
+        // Class packs and the customer's page read again (DEC-259).
+        await save.saved();
     }
 
     const nothingToSell = onSale.length === 0 || (initialPackId && !fixed);
@@ -193,18 +201,18 @@ export function SellPackDialog({
                     setTried(false);
                     onOpenChange(false);
                 }}
-                onSubmit={save}
+                onSubmit={submit}
             >
                 {nothingToSell ? (
                     <p className="text-[13px] text-muted-foreground">
                         There is no pack on sale yet.{" "}
-                        <Link
+                        <IntentLink
                             data-ph-unmask=""
                             href="/class-packs/new"
                             className="font-medium text-foreground underline underline-offset-4 hover:decoration-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
                         >
                             Make one
-                        </Link>{" "}
+                        </IntentLink>{" "}
                         first.
                     </p>
                 ) : nobody ? (
@@ -248,6 +256,7 @@ export function SellPackDialog({
                                 contacts={contacts}
                                 value={contactId}
                                 onValueChange={setContactId}
+                                onContact={setFound}
                                 placeholder="Choose a customer"
                                 aria-invalid={blocked ? true : undefined}
                                 aria-describedby={

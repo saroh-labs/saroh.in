@@ -70,7 +70,10 @@ const envSchema = z.object({
     RENDERER_URL: z.url().optional(),
     // The sign-in app's own address (accounts), for links someone opens to
     // create their account — waitlist invitations. Unset: the local accounts
-    // app in development, and no invitation link anywhere else.
+    // app in development, and no invitation link anywhere else. Also who may
+    // ask for a code, with every edition's accounts in its environment
+    // (`common/accounts-origins.ts`); unset, that environment comes from
+    // BETTER_AUTH_URL.
     ACCOUNTS_URL: z.url().optional(),
     // The admin console's own address, for links staff open from an email —
     // a manager's daily list of quiet businesses. Unset: the local admin app
@@ -90,6 +93,14 @@ const envSchema = z.object({
     R2_ACCESS_KEY_ID: z.string().optional(),
     R2_SECRET_ACCESS_KEY: z.string().optional(),
     R2_PUBLIC_BASE_URL: z.string().optional(),
+    // Global-edition businesses' own bucket (owner, 22 Nov 2026): same
+    // account and R2_ENDPOINT, its own bucket, key and public domain. Unset,
+    // Global uploads go to the main bucket as before; set, all four are
+    // required together (checked below). `media/object-storage.provider.ts`.
+    R2_GLOBAL_BUCKET: z.string().optional(),
+    R2_GLOBAL_PUBLIC_BASE_URL: z.string().optional(),
+    R2_GLOBAL_ACCESS_KEY_ID: z.string().optional(),
+    R2_GLOBAL_SECRET_ACCESS_KEY: z.string().optional(),
 
     // Email (Nodemailer). Legacy aliases kept until callers converge.
     EMAIL_FROM: z.string().optional(),
@@ -120,10 +131,12 @@ const envSchema = z.object({
     // The secret a public page view's visitor hash is derived from, by a
     // salt that changes every day (U15 privacy review): the hash is
     // sha256(HMAC(secret, the UTC day) : site : address), so a visitor can't
-    // be followed from day to day. Unset: a fixed public value in
-    // development and test, and a random one per process anywhere else
-    // (with a warning; a restart splits a day's unique visitors). Read in
-    // `modules/analytics/visitor-hash.ts`. Never logged.
+    // be followed from day to day. It also keys the phone-number and
+    // address hashes the durable sign-in limits count by, so production
+    // refuses to boot without it (03-M3). Unset elsewhere: a fixed public
+    // value in development and test, a random one per process otherwise
+    // (with a warning). Read in `modules/analytics/visitor-hash.ts`. Never
+    // logged.
     ANALYTICS_IP_SALT: z.string().min(1).optional(),
     // Signs the pricing draft-preview token staff mint in the admin console
     // (plans catalogue KTD-10): at most 15 minutes, bound to one draft
@@ -191,6 +204,39 @@ const envSchema = z.object({
     // Refused at boot under NODE_ENV=production (below), and honoured only in
     // a test run, as STRIPE_FAKE is (`ai/providers/fake-script.ts`).
     AI_PROVIDER_FAKE: z.enum(["1"]).optional(),
+    // TEST ONLY. `1`: Google Calendar sync runs on an in-memory fake Google
+    // (#1047): consent, tokens, events, busy times and Meet links are made
+    // up; nothing calls Google. Refused at boot under NODE_ENV=production
+    // (below), and honoured only in a test run, as STRIPE_FAKE is
+    // (`calendar-sync/google/google-calendar.provider.ts`).
+    GOOGLE_CALENDAR_FAKE: z.enum(["1"]).optional(),
+    // LOCAL ONLY. Google won't take `https://api.saroh.localhost` as a
+    // redirect address, so a laptop registers `http://localhost:<PORT>` +
+    // the callback path and sets it here; that bare-port hit (no session
+    // cookie there) is bounced to API_PUBLIC_URL's callback. Refused at boot
+    // under NODE_ENV=production (below).
+    GOOGLE_CALENDAR_LOCAL_REDIRECT: z.string().url().optional(),
+    // Google Calendar changes one business may ask for an hour: "Move my
+    // upcoming bookings", Meet access, a booking's own link
+    // (`calendar-sync/calendar-bookings.service.ts`). Past it 429. Unset: 120.
+    GOOGLE_CALENDAR_CHANGES_PER_HOUR: z.coerce
+        .number()
+        .int()
+        .min(1)
+        .default(120),
+    // Days a disconnected Google account's row (its address and the ids of
+    // the events left in Google, for a reconnect) is kept before the hourly
+    // calendar sweep deletes it. The Privacy Policy says 30. Unset: 30.
+    GOOGLE_CALENDAR_DISCONNECTED_KEEP_DAYS: z.coerce
+        .number()
+        .int()
+        .min(1)
+        .default(30),
+    // TEST ONLY. `1`: a business's email or WhatsApp keys are taken without
+    // asking Resend or Meta (the email-setup browser spec connects one).
+    // Refused at boot under NODE_ENV=production (below), and honoured only in
+    // a test run, as STRIPE_FAKE is (`communications/provider-keys.ts`).
+    COMMS_KEYS_FAKE: z.enum(["1"]).optional(),
     // Cloudflare Turnstile, the bot challenge a code needs past a shared
     // ceiling. Unset: no challenge is ever asked (and an ERROR says when one
     // would have been), so a customer is never stuck on a widget that can't load.
@@ -250,6 +296,27 @@ const envSchema = z.object({
     META_WA_TEMPLATE_LANG: z.string().optional(),
     // TEST ONLY in practice: where Graph API calls go, version included.
     META_GRAPH_BASE_URL: z.url().optional(),
+    // Saroh Social (plan saroh-social 2026-11-18-001): one Meta app.
+    // Facebook Pages and Instagram both sign in with Facebook Login for
+    // Business: the app's id, its secret (META_APP_SECRET, above) and a
+    // login configuration's id each (Instagram Login isn't offered to newer
+    // apps). Threads has its own app id and secret inside the same Meta app.
+    // Each is read when used: a missing one makes connecting that channel
+    // answer 503, never a failed boot. Secrets never logged.
+    META_APP_ID: z.string().optional(),
+    META_FB_LOGIN_CONFIG_ID: z.string().optional(),
+    META_IG_LOGIN_CONFIG_ID: z.string().optional(),
+    THREADS_APP_ID: z.string().optional(),
+    THREADS_APP_SECRET: z.string().optional(),
+    // Seals a connected channel's token to its row (DEC-214 ring, like the
+    // keys below). Checked at use; never logged, never in an example file
+    // with a value.
+    SOCIAL_ENC_KEY: z.string().optional(),
+    // TEST ONLY. `1`: Saroh Social talks to an in-memory Meta (the browser
+    // specs): connecting returns at once with a made-up account, and posts
+    // are kept in memory. Refused at boot under NODE_ENV=production, and
+    // honoured only in a test run (`social/meta/provider.ts`).
+    SOCIAL_FAKE: z.enum(["1"]).optional(),
     // A 32-byte AES-256-GCM key (base64 or 64-hex) sealing a queued
     // WhatsApp send's number and words until the provider accepts it (a
     // retry). Its own key, never the payments one. Development and test
@@ -261,6 +328,42 @@ const envSchema = z.object({
     // header in MSG91's webhook settings; delivery reports without it are
     // refused (`messaging/msg91-webhook.controller.ts`). Unset, all are.
     MSG91_WEBHOOK_SECRET: z.string().min(32).optional(),
+    // The platform-wide ceiling on Saroh-paid WhatsApp sign-in codes
+    // (03-H1): past this many in an hour, or in a day, no more are sent
+    // until the window turns (SMS still is), and Platform owners are
+    // emailed. Unset: 100 an hour, 500 a day
+    // (`account-phone/whatsapp-ceiling.ts`).
+    // Invitation emails a day (A-02, `organizations/invite-send-limit.ts`):
+    // sends, not live invites, so withdrawing and inviting again counts
+    // each time. One budget per business (business and location invites
+    // together) and one per recipient address across every business.
+    INVITE_SENDS_PER_BUSINESS_PER_DAY: z.string().regex(/^\d+$/).optional(),
+    INVITE_SENDS_PER_EMAIL_PER_DAY: z.string().regex(/^\d+$/).optional(),
+    // Wrong passwords one account may take in a window, from any address,
+    // before password sign-in for it waits for the window to turn (A-03,
+    // `common/auth/password-tries.ts`).
+    PASSWORD_FAILS_PER_ACCOUNT: z.string().regex(/^\d+$/).optional(),
+    PASSWORD_FAIL_WINDOW_MINUTES: z.string().regex(/^\d+$/).optional(),
+    // How long a write waits for its plan meter lock before a 429 (A-01,
+    // `billing/metering.service.ts`), in ms.
+    PLAN_METER_LOCK_WAIT_MS: z.string().regex(/^\d+$/).optional(),
+    WHATSAPP_CODES_PER_HOUR: z.string().regex(/^\d+$/).optional(),
+    WHATSAPP_CODES_PER_DAY: z.string().regex(/^\d+$/).optional(),
+    // When account phone WhatsApp codes count as failing: at least this
+    // many failures, and this percent of sends, in one 15-minute window.
+    // Then `account_phone_whatsapp_failing` is logged at ERROR and Platform
+    // owners are emailed, at most once an hour. Unset: 5 and 30
+    // (`messaging/whatsapp-signin-health.ts`).
+    WHATSAPP_FAILURES_MIN: z.string().regex(/^\d+$/).optional(),
+    WHATSAPP_FAILURES_PERCENT: z.string().regex(/^\d+$/).optional(),
+    // Requests a minute one signed-in person may make to the API, every
+    // business together (04-F9, `common/guards/better-auth.guard.ts`).
+    // Unset: 1200. 0 turns it off (the browser-test stacks, where many
+    // workers share one seeded login).
+    MEMBER_REQUESTS_PER_MINUTE: z.string().regex(/^\d+$/).optional(),
+    // Businesses one person may set up a day (M-4, DEC-227,
+    // `organizations/free-business.ts`). Unset: 5. 0 turns it off.
+    BUSINESS_CREATES_PER_DAY: z.string().regex(/^\d+$/).optional(),
     // The opening-day launch offer (marketing plan U31, OQ-1): how many days
     // of the offer plan a business made through a waitlist invite gets, from
     // the moment it is made. The owner's number, set per instance, never
@@ -290,6 +393,11 @@ const envSchema = z.object({
     // them (`share-posts/share-posts-switch.ts`). Off in production until
     // the owner opens it; the app's NEXT_PUBLIC_SHARE_POSTS hides the screens.
     SHARE_POSTS: z.enum(["on", "off"]).optional(),
+    // The Website area (owner, 20-21 Nov 2026, DEC-240;
+    // sites/website-area-switch.ts): the one switch, which the app asks
+    // for. `on` applies the new editor's rules; `off` keeps today's. Unset
+    // is on only under NODE_ENV=development.
+    WEBSITE_AREA: z.enum(["on", "off"]).optional(),
     // `on` adds `X-Robots-Tag: noindex, nofollow` to every answer
     // (`src/common/robots-header.ts`): set on the dev API (api.saroh.io) so
     // search engines never list it. Unset or `off`: no header (production).
@@ -335,6 +443,10 @@ const envSchema = z.object({
     // Ask AI (DEC-220): seals conversation and report text. Its own 32-byte
     // key or ring, checked at use like the keys above; never logged.
     AI_TEXT_ENC_KEY: z.string().optional(),
+    // Google Calendar (#1047): seals each person's Google refresh token. Its
+    // own 32-byte key or ring, checked at use like the keys above; never
+    // logged. The Google client itself is AUTH_GOOGLE_ID / AUTH_GOOGLE_SECRET.
+    CALENDAR_ENC_KEY: z.string().optional(),
     // Ask AI's provider (DEC-220): Anthropic's API key. Optional at boot;
     // read only by `modules/ai/providers/ai-sdk.adapter.ts`, which refuses
     // a call without it. Never logged, never in an example file with a value.
@@ -345,6 +457,12 @@ const envSchema = z.object({
     API_REPLICAS: z.coerce.number().int().positive().default(1),
     // The pg pool's `max` (`@saroh/database` reads it); unset keeps pg's 10.
     DB_POOL_MAX: z.coerce.number().int().positive().optional(),
+    // Bounds on every database wait (A-01, `@saroh/database` pool-options),
+    // in ms; 0 turns one off. Taking a connection from a full pool, one
+    // statement, and a transaction left idle.
+    DB_POOL_CONNECT_TIMEOUT_MS: z.string().regex(/^\d+$/).optional(),
+    DB_STATEMENT_TIMEOUT_MS: z.string().regex(/^\d+$/).optional(),
+    DB_IDLE_IN_TRANSACTION_TIMEOUT_MS: z.string().regex(/^\d+$/).optional(),
     // Which Cashfree the API talks to, for merchants' payments and Saroh's own
     // billing alike: `sandbox` for test credentials, `production` (default)
     // for live ones. The API sends the mode with every checkout's client
@@ -399,6 +517,21 @@ const envSchema = z.object({
     // should normally hold one break-glass address or be empty. Unset = nobody,
     // and the guard still fails closed.
     ADMIN_ALLOWLIST: z.string().optional(),
+    // The admin console's session (review A2): `/admin` refuses a session
+    // signed in longer ago than this many minutes (default 720, 12 hours),
+    // and a dangerous admin write (grants, people, sign-in help, flags,
+    // overrides, deploys) one older than ADMIN_STEP_UP_MAX_AGE_MINUTES
+    // (default 60). The console sends the person to sign in again.
+    ADMIN_SESSION_MAX_AGE_MINUTES: z.coerce
+        .number()
+        .int()
+        .positive()
+        .default(720),
+    ADMIN_STEP_UP_MAX_AGE_MINUTES: z.coerce
+        .number()
+        .int()
+        .positive()
+        .default(60),
 
     // Set automatically by npm/pnpm run scripts; used for the health probe.
     // Background job worker (S3-003 — durable JobQueue outbox + worker).
@@ -449,11 +582,25 @@ const envSchema = z.object({
  * at boot, so a missing one stops the deploy instead (plan
  * 2026-10-05-001, KTD-2).
  */
-const REQUIRED_IN_PRODUCTION = [
+type EnvKey = keyof z.infer<typeof envSchema>;
+
+const REQUIRED_IN_PRODUCTION: readonly (EnvKey | readonly EnvKey[])[] = [
     "RENDERER_URL",
     "APP_URL",
-    "EMAIL_FROM",
-] as const;
+    // A list is one setting under any name the code reads; the first is the
+    // one named when all are missing.
+    ["EMAIL_FROM", "SENDER_EMAIL_ID"],
+    // Keys every phone and address hash the durable limits count by: unset,
+    // they were random per process, so phone-code limits started over on
+    // every deploy and a code sent before one could never be checked (03-M3).
+    "ANALYTICS_IP_SALT",
+    // Saroh's own email (review 04 H3): unset, every sign-in code and
+    // reset link was written to the log and the screen said "sent". Under
+    // either name `common/email.ts` reads (07 F11); with no host it sends
+    // through Gmail, so the host is not required.
+    ["SMTP_USER", "USER_ACCOUNT"],
+    ["SMTP_PASS", "USER_PASSWORD"],
+];
 
 /**
  * Test-only switches: a deployed API refuses to boot with any of them set,
@@ -464,9 +611,41 @@ const TEST_ONLY = [
     "DOMAIN_HOSTING_FAKE",
     "STRIPE_FAKE",
     "AI_PROVIDER_FAKE",
+    "SOCIAL_FAKE",
+    "GOOGLE_CALENDAR_FAKE",
+    "GOOGLE_CALENDAR_LOCAL_REDIRECT",
+    "COMMS_KEYS_FAKE",
+    // Where Saroh's Meta token and MSG91 key are sent: a value left in
+    // production would hand them to that host (03-L8).
+    "META_GRAPH_BASE_URL",
+    "MSG91_BASE_URL",
+] as const;
+
+/** Global's media bucket: all of these or none (owner, 22 Nov 2026). */
+const R2_GLOBAL = [
+    "R2_GLOBAL_BUCKET",
+    "R2_GLOBAL_PUBLIC_BASE_URL",
+    "R2_GLOBAL_ACCESS_KEY_ID",
+    "R2_GLOBAL_SECRET_ACCESS_KEY",
+    // The same account's endpoint the main bucket uses.
+    "R2_ENDPOINT",
 ] as const;
 
 const checkedSchema = envSchema.superRefine((value, ctx) => {
+    // Some of Global's bucket set and not the rest: Global uploads would go
+    // nowhere, or back into the main bucket. Refuse to boot instead.
+    if (R2_GLOBAL.slice(0, 4).some((key) => value[key])) {
+        for (const key of R2_GLOBAL) {
+            if (!value[key]) {
+                ctx.addIssue({
+                    code: "custom",
+                    path: [key],
+                    message:
+                        "required with the other R2_GLOBAL_* variables: set all four (and R2_ENDPOINT) or none",
+                });
+            }
+        }
+    }
     // Two editions never share a series (stage 9, KTD6).
     if (
         value.SAROH_INVOICE_PREFIX_GLOBAL &&
@@ -490,11 +669,12 @@ const checkedSchema = envSchema.superRefine((value, ctx) => {
             });
         }
     }
-    for (const key of REQUIRED_IN_PRODUCTION) {
-        if (!value[key]) {
+    for (const required of REQUIRED_IN_PRODUCTION) {
+        const names = typeof required === "string" ? [required] : required;
+        if (!names.some((name) => value[name])) {
             ctx.addIssue({
                 code: "custom",
-                path: [key],
+                path: [names[0] ?? ""],
                 message: "required when NODE_ENV=production",
             });
         }

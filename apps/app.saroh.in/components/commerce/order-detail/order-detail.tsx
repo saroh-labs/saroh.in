@@ -14,6 +14,7 @@ import { shipmentOf } from "@/lib/orders/courier";
 import {
     allergenWords,
     allergyCheck,
+    deliveryPlace,
     goesToAddress,
     headerStep,
     isOpen,
@@ -25,7 +26,6 @@ import type { StepTone } from "@/lib/orders/list-row";
 import { onlinePaymentWords } from "@/lib/orders/online-payment";
 import { handoverPayment } from "@/lib/orders/pay-on-handover";
 import type { AllergyNote, KitchenStage, OrderRead } from "@/lib/orders/read";
-import { deliveryPlace } from "@/lib/orders/read";
 import type { Arrival } from "@/lib/orders/row-menu";
 import type { Sellable } from "@/lib/orders/sellables";
 import { orderTimelineSteps } from "@/lib/orders/timeline-steps";
@@ -198,8 +198,14 @@ export function OrderDetail({
             ? (order.next.stages[0] ?? null)
             : null;
     const open = isOpen(order);
+    // Before the clock is read (the server's paint and hydration) the pill's
+    // place is kept, so it doesn't push the page down under a tap.
     const age =
-        open && clock !== null && !appointment ? waiting(order, clock) : null;
+        open && !appointment
+            ? clock === null
+                ? ("soon" as const)
+                : waiting(order, clock)
+            : null;
     const delivery = goesToAddress(order);
     const provider =
         payments?.intents.find((i) => i.status === "SUCCEEDED")?.provider ??

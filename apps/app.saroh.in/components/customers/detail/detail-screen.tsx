@@ -1,7 +1,6 @@
 "use client";
 
 import { showError, showSuccess, showUndo } from "@saroh/ui/toast";
-import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { useState } from "react";
 
@@ -30,6 +29,7 @@ import {
     crumbsUnderSell,
     initials,
     kindOf,
+    leadLine,
     owedLine,
     sinceLine,
     tabsFor,
@@ -48,6 +48,8 @@ import { useMoreActions } from "@/components/customers/more-actions/more-actions
 import { runAction } from "@/lib/api/run-action";
 import type { DataRequestRow } from "@/lib/customer-workspace/data-requests-view";
 import { requestsHref } from "@/lib/customer-workspace/data-requests-view";
+import { useCustomerSave } from "@/lib/customers/use-customers";
+import { cameFrom } from "@/lib/nav/use-nav-pathname";
 import { InvoicesTab, SubscriptionsTab } from "./billing-tabs";
 import { BookingsTab } from "./bookings-tab";
 import { Header, Tabs } from "./header";
@@ -55,6 +57,7 @@ import { MessagesTab } from "./messages-tab";
 import { Notes } from "./notes";
 import { DuplicateNotice, PartialNotice, PossibleMatch } from "./notices";
 import { OrdersTab } from "./orders-tab";
+
 import { Overview } from "./overview";
 import type { PackSale } from "./packs-tab";
 import { useCustomerPacks } from "./packs-tab";
@@ -162,7 +165,7 @@ export function CustomerDetailScreen({
      */
     dataRequest?: DataRequestRow | null;
 }) {
-    const router = useRouter();
+    const { orgId, saved } = useCustomerSave();
     const now = new Date(nowIso);
     const kind = kindOf(d);
     const tabs = withPersonTabs(tabsFor(d, thread, reviews), extra);
@@ -209,19 +212,20 @@ export function CustomerDetailScreen({
     };
 
     async function stop() {
-        const res = await runAction(() => stopOffersAction(d.contact.id), {
-            setBusy: setStopping,
-        });
+        const res = await runAction(
+            () => stopOffersAction(d.contact.id, orgId),
+            { setBusy: setStopping },
+        );
         if (!res) return;
         if (!res.ok) return showError(res.error);
-        router.refresh();
+        void saved();
         const said = `Recorded: no more offers to ${name}.`;
         // Undo puts back the yes they gave; with no yes on record there is
         // nothing to put back, and inventing one would be a false consent.
         if (d.consent?.status !== "GRANTED") return showSuccess(said);
         showUndo(said, async () => {
-            const back = await restoreOffersAction(d.contact.id);
-            router.refresh();
+            const back = await restoreOffersAction(d.contact.id, orgId);
+            if (back.ok) await saved();
             return back;
         });
     }
@@ -352,7 +356,11 @@ export function CustomerDetailScreen({
         <>
             <div className="px-[26px] pt-5">
                 <Header
-                    sells={crumbsSell ?? crumbsUnderSell(sells, d)}
+                    sells={
+                        crumbsFromList(cameFrom()) ??
+                        crumbsSell ??
+                        crumbsUnderSell(sells, d)
+                    }
                     name={name}
                     initials={initials(name)}
                     tag={tagFor(d)}
@@ -368,6 +376,11 @@ export function CustomerDetailScreen({
                     onEdit={more.edit}
                     menu={more.menu}
                     starts={starts}
+                    unnamed={
+                        !d.contact.firstName?.trim() &&
+                        !d.contact.lastName?.trim()
+                    }
+                    lead={<LeadLine d={d} now={now} />}
                 />
                 {dataRequest ? (
                     <RequestBanner
@@ -439,4 +452,37 @@ export function CustomerDetailScreen({
             ) : null}
         </>
     );
+}
+
+/**
+ * What they owe and how they buy, in one line under the header (DEC-276):
+ * "Owes ₹2,150 on 2 invoices · 1 open order · last bought 21 Nov". Only
+ * what this viewer reads; nothing when there is nothing to say.
+ */
+function LeadLine({ d, now }: { d: CustomerDetail; now: Date }) {
+    const line = leadLine(d, now);
+    if (!line) return null;
+    return (
+        <p
+            data-ph-mask=""
+            className="mb-3 rounded-xl border border-border bg-card px-4 py-3 text-[13.5px]"
+        >
+            {line.owes ? (
+                <span className="font-semibold">{line.owes}</span>
+            ) : null}
+            {line.owes && line.rest ? " · " : null}
+            {line.rest}
+        </p>
+    );
+}
+
+/**
+ * The crumbs follow the list the person was opened from (DEC-264):
+ * Customers › name from Customers, Contacts › name from Contacts; null
+ * when they came from elsewhere, and the page's own rule decides.
+ */
+function crumbsFromList(from: string | null): boolean | null {
+    if (from === "/commerce/customers") return true;
+    if (from === "/contacts") return false;
+    return null;
 }

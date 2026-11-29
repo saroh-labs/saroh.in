@@ -1,12 +1,17 @@
 "use client";
 
+import {
+    FigureLoading,
+    PageLoading,
+} from "@/components/shared/page/page-loading";
+import { PendingRegion } from "@/components/shared/page/screen-pending";
 import { Button } from "@saroh/ui/button";
 import { countLabel } from "@saroh/ui/page-header";
 import { rememberPageSize } from "@saroh/ui/page-sizes";
-import { useRouter } from "next/navigation";
-import { useCallback, useState, useTransition } from "react";
+import { useCallback, useState } from "react";
 
 import {
+    ListFilter,
     ListPaging,
     ListToolbar,
     MoreFilters,
@@ -20,8 +25,16 @@ import type {
     OrderListPage,
 } from "@/lib/orders/business-service";
 import { filtersActive, NO_FILTERS } from "@/lib/orders/list-filters";
-import type { OrdersQuery } from "@/lib/orders/list-query";
-import { ordersHref, pageHref, pageRange } from "@/lib/orders/list-query";
+import type { OrdersQuery, OrdersSort } from "@/lib/orders/list-query";
+import {
+    foldsOlder,
+    ORDERS_SORTS,
+    ordersHref,
+    ordersSort,
+    pageHref,
+    pageRange,
+    viewTotal,
+} from "@/lib/orders/list-query";
 import { newOrderStores } from "@/lib/orders/new-order-stores";
 import type { OrderAbilities } from "@/lib/orders/row-menu";
 import type { ShareLink } from "@/lib/sites/share-links";
@@ -48,6 +61,7 @@ import {
     OrdersEmpty,
     OrdersHeading,
 } from "./orders-states";
+import { useAskedPending } from "./use-asked-pending";
 import { useOrderSelection } from "./use-order-selection";
 
 /**
@@ -69,6 +83,13 @@ import { useOrderSelection } from "./use-order-selection";
  * With `order:stage`, rows can be selected and moved a step together, or
  * their tickets printed (B6, `bulk-bar.tsx`). Loading, failed, locked and
  * every empty list are in `orders-states.tsx` (B7).
+ *
+ * On React Query (DEC-259, `orders-container.tsx`): a tab, filter or search
+ * changes the address in place and the container reads that page, the last
+ * rows greyed (`pending`) until it lands. Before the first page is read
+ * (`page` null) the whole frame is here and works, a search or a filter
+ * keying the read; the rows, the counts and Export wait for the page
+ * (owner, 25 Nov).
  */
 export function OrdersScreen({
     query,
@@ -82,12 +103,24 @@ export function OrdersScreen({
     share = null,
     can = NO_ABILITIES,
     newOrder = null,
+    pending = false,
+    searchContacts = false,
+    onRetry,
 }: {
+    /**
+     * `contact:read`: the search finds a customer's phone too, and its
+     * hint says so (the API decides either way).
+     */
+    searchContacts?: boolean;
+    /** The page asked for is on its way: the last rows stay, greyed. */
+    pending?: boolean;
+    /** Read the page again (Needs attention couldn't be read for it). */
+    onRetry: () => void;
     /** The page's notices, drawn under its header. */
     notices?: React.ReactNode;
     query: OrdersQuery;
-    /** The page on screen, read on the server. */
-    page: OrderListPage;
+    /** The page on screen; null until the first one is read. */
+    page: OrderListPage | null;
     /**
      * What the filter bar offers (B4); null when it couldn't be read, and
      * the bar leaves out the menus it would fill.
@@ -153,13 +186,11 @@ export function OrdersScreen({
         places?: readonly OrderPlace[];
     } | null;
 }) {
-    const router = useRouter();
-    const [navigating, startNavigation] = useTransition();
     // A phone's quick view rises from the bottom (B5).
     const narrow = useNarrow();
     const many = stores.length > 1;
     const store = stores.find((s) => s.id === query.storefront) ?? null;
-    const rows = page.rows;
+    const rows = page?.rows ?? NO_ROWS;
     const money = !kitchen && rows.some((r) => r.total !== undefined);
     // The row whose quick view is open (B5).
     const [peekId, setPeekId] = useState<string | null>(null);
@@ -184,23 +215,38 @@ export function OrdersScreen({
     );
     const selectable = can.stage;
 
+    // The rows dim only for a change the person asked for, once it is
+    // slow: never on the first load or a refresh (finding 22).
+    const { dim, ask } = useAskedPending(pending);
+    // In place: the address is the list's key (no server render).
     const go = useCallback(
-        (patch: Partial<OrdersQuery>) =>
-            startNavigation(() =>
-                router.replace(ordersHref(query, patch), { scroll: false }),
-            ),
-        [query, router],
+        (patch: Partial<OrdersQuery>) => {
+            ask();
+            window.history.replaceState(null, "", ordersHref(query, patch));
+        },
+        [query, ask],
     );
 
-    const total = page.counts[query.tab];
-    const range = pageRange(query, rows.length, total);
+    // Unknown until the page is read: Export waits, and no pages are drawn.
+    const total = page ? viewTotal(query, page.counts) : 0;
+    // Open orders placed a month ago or more: listed with the rest, and
+    // one line above the list counts them, with their own list a press
+    // away to close them (DEC-265; owner, 27 Nov 2026).
+    const stale = page?.counts.stale ?? 0;
+    const folded = foldsOlder(query) && stale > 0 ? stale : 0;
+    // When every open order is folded, the fold line is the one message:
+    // the empty state would say "Nothing left to fulfil" above it.
+    const allFolded = rows.length === 0 && folded > 0;
+    const range = page ? pageRange(query, rows.length, total) : null;
     const firstStore = stores.length === 1 ? stores[0] : undefined;
     // Anything narrowed, a search with words in it included: the toolbar
     // then offers the way back to every order.
     const narrowed =
         filtersActive(query) ||
         query.q.trim() !== "" ||
-        query.tab !== "all" ||
+        query.tab !== "open" ||
+        query.older ||
+        query.sort !== null ||
         query.storefront !== null;
     // Needs attention couldn't be read for this page (B15): the API sends
     // null rather than an empty list, and the page says so.
@@ -211,10 +257,16 @@ export function OrdersScreen({
     return (
         <div className="min-w-0">
             <OrdersHeading
-                count={countLabel(page.counts.all, {
-                    one: "order",
-                    other: "orders",
-                })}
+                count={
+                    page ? (
+                        countLabel(page.counts.all, {
+                            one: "order",
+                            other: "orders",
+                        })
+                    ) : (
+                        <FigureLoading />
+                    )
+                }
                 actions={
                     stores.length > 0 &&
                     (!kitchen || orderStores.length > 0) ? (
@@ -224,7 +276,7 @@ export function OrdersScreen({
                             {can.export ? (
                                 <OrderExport
                                     query={query}
-                                    total={page.counts[query.tab]}
+                                    total={total}
                                     storeName={store?.name}
                                 />
                             ) : null}
@@ -267,15 +319,30 @@ export function OrdersScreen({
                 attention toggle, Clear filters, and the range. */}
             <ListToolbar
                 search={
-                    <SearchField query={query} go={go} searching={navigating} />
+                    <SearchField
+                        query={query}
+                        go={go}
+                        searching={pending}
+                        phone={searchContacts}
+                    />
                 }
                 // The three most used: the status, the date, the location.
                 filters={
                     <>
                         <OrderStatusFilter
                             query={query}
-                            counts={page.counts}
+                            counts={page?.counts ?? null}
                             go={go}
+                        />
+                        {/* Due soonest first on Open (DEC-265). */}
+                        <ListFilter<OrdersSort>
+                            label="Sort orders"
+                            value={ordersSort(query)}
+                            onValueChange={(sort) => go({ sort })}
+                            options={ORDERS_SORTS.map((s) => ({
+                                value: s.id,
+                                label: s.label,
+                            }))}
                         />
                         {/* The desk's; a phone has the date in the sheet. */}
                         <div className="max-[759px]:hidden min-[760px]:contents">
@@ -346,12 +413,18 @@ export function OrdersScreen({
                               go({
                                   ...NO_FILTERS,
                                   q: "",
-                                  tab: "all",
+                                  tab: "open",
+                                  sort: null,
+                                  older: false,
                                   storefront: null,
                               })
                         : undefined
                 }
-                count={range ? `Showing ${range}` : null}
+                // The range's room while the page is on its way: on a phone
+                // it is a line of its own above the rows.
+                count={
+                    range ? `Showing ${range}` : page ? null : <FigureLoading />
+                }
             />
 
             {/* From Home's "Last 24 hours" (F6): the list is narrowed, and
@@ -360,7 +433,7 @@ export function OrdersScreen({
             {query.since ? (
                 <div className="pt-3.5">
                     <SinceNotice
-                        count={page.counts[query.tab]}
+                        count={page ? total : null}
                         noun={{ one: "order", other: "orders" }}
                         verb="placed"
                         clearHref={ordersHref(query, { since: null })}
@@ -368,15 +441,63 @@ export function OrdersScreen({
                 </div>
             ) : null}
 
-            <div aria-busy={navigating} className="pt-3.5">
-                {attentionUnread ? (
-                    <OrdersAttentionPartial
-                        onRetry={() => startNavigation(() => router.refresh())}
-                    />
+            {query.older ? (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-3.5 text-[13px]">
+                    <span className="min-w-0 flex-1 text-pretty">
+                        <strong data-ph-unmask="" className="font-semibold">
+                            Orders open over a month.
+                        </strong>{" "}
+                        <span
+                            data-ph-unmask=""
+                            className="text-muted-foreground"
+                        >
+                            Most were collected and never marked. Select them to
+                            move them on.
+                        </span>
+                    </span>
+                    <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => go({ older: false })}
+                    >
+                        Back to open orders
+                    </Button>
+                </div>
+            ) : null}
+
+            <PendingRegion pending={dim} className="pt-3.5">
+                {folded > 0 ? (
+                    <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[11px] border border-border bg-muted px-3.5 py-2.5 text-[13px]">
+                        <span className="min-w-0 flex-1 font-semibold">
+                            {folded === 1
+                                ? "1 of these was placed over a month ago"
+                                : `${folded} of these were placed over a month ago`}
+                        </span>
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => go({ older: true })}
+                        >
+                            {selectable ? "Close them" : "See only them"}
+                        </Button>
+                    </div>
                 ) : null}
-                {rows.length === 0 ? (
+                {attentionUnread ? (
+                    <OrdersAttentionPartial onRetry={onRetry} />
+                ) : null}
+                {!page ? (
+                    <PageLoading
+                        bare
+                        width="full"
+                        shape="rows"
+                        label="Loading orders"
+                    />
+                ) : allFolded ? null : rows.length === 0 ? (
                     <OrdersEmpty
                         query={query}
+                        everything={page.counts.all}
                         storeName={store?.name ?? firstStore?.name ?? null}
                         options={filterOptions}
                         go={go}
@@ -442,9 +563,18 @@ export function OrdersScreen({
                     </>
                 )}
                 {selectable ? (
-                    <BulkBar selected={pick.selected} onClear={pick.clear} />
+                    <BulkBar
+                        selected={pick.selected}
+                        onClear={pick.clear}
+                        // Month-old orders move on only once asked (DEC-265).
+                        confirm={
+                            query.older
+                                ? "These were placed over a month ago. Each one that can move on does it now, and the rest stay as they are."
+                                : null
+                        }
+                    />
                 ) : null}
-            </div>
+            </PendingRegion>
 
             <OrderQuickView
                 row={peek}
@@ -463,9 +593,7 @@ export function OrdersScreen({
                         // Opened by ?new=1: closing it leaves the list's
                         // own address, so a reload doesn't open it again.
                         if (!open && newOrder.openOnArrival) {
-                            router.replace(ordersHref(query, {}), {
-                                scroll: false,
-                            });
+                            go({});
                         }
                     }}
                     stores={orderStores}
@@ -490,7 +618,7 @@ export function OrdersScreen({
                 page={query.page}
                 total={total}
                 size={query.size}
-                to={(n) => ({ href: pageHref(query, n) })}
+                to={(n) => ({ href: pageHref(query, n), onNavigate: ask })}
                 onSize={(size) => {
                     rememberPageSize("orders", size);
                     go({ size });
@@ -499,6 +627,8 @@ export function OrdersScreen({
         </div>
     );
 }
+
+const NO_ROWS: OrderListPage["rows"] = [];
 
 /** Before the page says: nothing beyond opening the order. */
 const NO_ABILITIES: OrderAbilities = {

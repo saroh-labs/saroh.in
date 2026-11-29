@@ -1,11 +1,13 @@
 "use client";
 
 import * as TabsPrimitive from "@radix-ui/react-tabs";
-import Link from "next/link";
+import { IntentLink } from "./intent-link";
+
 import * as React from "react";
 import { cn } from "../../lib/utils";
 import type { CountTone } from "./count-badge";
 import { CountBadge } from "./count-badge";
+import { LinkPending } from "./link-pending";
 import { ScrollX } from "./scroll-x";
 
 /*
@@ -43,6 +45,11 @@ export interface TabItem<V extends string = string> {
     label: React.ReactNode;
     /** Link mode: where this tab lives. */
     href?: string;
+    /**
+     * Link mode: the link's client navigation, for a screen that changes
+     * its address in place (`preventDefault()` keeps Next's away).
+     */
+    onNavigate?: (e: { preventDefault: () => void }) => void;
     /**
      * Shown after the label. `null` is a count that could not be read ("—");
      * leave it out for no count at all.
@@ -151,17 +158,19 @@ export function TabStrip<V extends string = string>({
                     />
                 ) : null}
                 {links ? (
-                    <Link
+                    <IntentLink
                         id={idOf(t.value)}
                         // A tab's name is Saroh's own words, as on `TabsTrigger`.
                         data-ph-unmask=""
                         href={t.href ?? "#"}
+                        onNavigate={t.onNavigate}
                         scroll={false}
                         aria-current={on ? "page" : undefined}
-                        className={cls}
+                        className={cn(cls, "relative")}
                     >
                         {body(t, on)}
-                    </Link>
+                        <LinkPending />
+                    </IntentLink>
                 ) : (
                     <button
                         id={idOf(t.value)}

@@ -5,10 +5,14 @@ import { PausedNote } from "@/components/billing/paused-banner";
 import { navCan } from "@/components/shared/navigation/nav-items";
 import { PageContainer } from "@/components/shared/page/page-container";
 import { WebsiteHeader } from "@/components/sites/header/website-header";
+import { mayReadForms } from "@/components/sites/shell/group-map";
+import { SiteFrame } from "@/components/sites/shell/site-frame";
+import { askAiOn } from "@/lib/ask-ai/ask-ai-switch";
 import { pausedSiteIds, pausedWords } from "@/lib/billing/paused";
 import { listPostCategories, listPosts } from "@/lib/content/service";
 import { businessZone } from "@/lib/format/business-zone";
 import { listForms } from "@/lib/forms/service";
+import { permits } from "@/lib/organizations/permits";
 import { resolveActiveOrganization } from "@/lib/organizations/service";
 import { pausedOrNull } from "@/lib/saroh-billing/service";
 import { requireSession } from "@/lib/session";
@@ -19,6 +23,7 @@ import {
     RENDERER_APEX,
 } from "@/lib/sites/share-links-read";
 import { siteState } from "@/lib/sites/site-state";
+import { websiteAreaOn } from "@/lib/sites/website-area-switch";
 
 /**
  * The Website screen — one header and one row of tabs over Pages, Posts and
@@ -29,7 +34,18 @@ import { siteState } from "@/lib/sites/site-state";
  * list. The editor, a post and the version history are not tabs — they are
  * places a tab leads to — so they live outside this group and keep their own
  * screens.
+ *
+ * With the Website area on (the api's switch, DEC-240), the redesigned
+ * area (plan 2026-11-18-001 U3) on React Query (DEC-259): this layout
+ * awaits only its gates (the session, the switch, what this person may do)
+ * and `SiteFrame` reads the site header in the browser. Off, today's
+ * header and tabs, unchanged and read here.
  */
+/** When this render ran: what `SiteFrame` compares to see a later one. */
+function renderedNow(): string {
+    return String(Date.now());
+}
+
 export default async function WebsiteTabsLayout({
     params,
     children,
@@ -39,6 +55,33 @@ export default async function WebsiteTabsLayout({
 }) {
     const { siteId } = await params;
     await requireSession();
+
+    if (await websiteAreaOn()) {
+        const organization = await resolveActiveOrganization();
+        const actor = {
+            role: organization?.role ?? null,
+            actions: organization?.actions,
+        };
+        return (
+            <SiteFrame
+                siteId={siteId}
+                access={{
+                    // The API's `site.can.edit` is `section:write`.
+                    canEdit: permits(organization, "section:write"),
+                    mayReadForms: mayReadForms(organization),
+                    mayBusiness: navCan(actor, "org:settings:read"),
+                    mayTeam: navCan(actor, "member:read"),
+                }}
+                mayCreate={navCan(actor, "site:create")}
+                askAi={askAiOn() && organization?.role !== "REVIEWER"}
+                // A later render (a tab not on React Query yet saved and
+                // refreshed) reads the header again.
+                rendered={renderedNow()}
+            >
+                {children}
+            </SiteFrame>
+        );
+    }
 
     const [site, sites, organization, posts, webAddress, paused] =
         await Promise.all([
@@ -61,13 +104,11 @@ export default async function WebsiteTabsLayout({
     // Forms follow `form:read`, which not everyone who can open the site has
     // (#385). The count is this site's entries; a failed read leaves the tab
     // with no count rather than taking it away.
-    const mayReadForms = organization?.actions
-        ? organization.actions.includes("form:read")
-        : organization?.role === "OWNER" || organization?.role === "ADMIN";
+    const formsReadable = mayReadForms(organization);
     // Asked only of someone who may read them: for anyone else the API's 403
     // would be the whole page's answer.
-    const forms = mayReadForms ? await listForms().catch(() => null) : null;
-    const formEntries = mayReadForms
+    const forms = formsReadable ? await listForms().catch(() => null) : null;
+    const formEntries = formsReadable
         ? forms === null
             ? null
             : forms
@@ -98,6 +139,10 @@ export default async function WebsiteTabsLayout({
     }));
     const thisPaused = pausedSites.includes(site.id);
     const reached = siteAddressOf(site, webAddress, RENDERER_APEX);
+    const mayCreate = navCan(
+        { role: organization?.role ?? null, actions: organization?.actions },
+        "site:create",
+    );
 
     return (
         <PageContainer width="full">
@@ -125,13 +170,7 @@ export default async function WebsiteTabsLayout({
                     }
                     qrUrl={reached?.url ?? null}
                     canEdit={site.can.edit}
-                    mayCreate={navCan(
-                        {
-                            role: organization?.role ?? null,
-                            actions: organization?.actions,
-                        },
-                        "site:create",
-                    )}
+                    mayCreate={mayCreate}
                     pageCount={site.pages.length}
                     postCount={posts?.length ?? null}
                     formEntries={formEntries}

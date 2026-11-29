@@ -10,8 +10,8 @@ import {
     Search,
     Unplug,
 } from "lucide-react";
-import Link from "next/link";
 import * as React from "react";
+import { IntentLink } from "./intent-link";
 
 import type { NoResultsCause, ProviderKind } from "../../lib/state-copy";
 import {
@@ -297,7 +297,7 @@ function StateAction({
     reload?: boolean;
 }) {
     // A plain anchor for a full load, the router's link otherwise.
-    const Anchor = reload ? "a" : Link;
+    const Anchor = reload ? "a" : IntentLink;
     if (size === "inline") {
         const text =
             "wk-press inline-flex items-center rounded-sm font-medium text-foreground underline underline-offset-[3px] hover:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:text-muted-foreground coarse:min-h-11";
@@ -793,6 +793,12 @@ export interface FailedStateProps extends Omit<
 > {
     icon?: React.ReactNode;
     /**
+     * Danger by default. Neutral where nothing broke on Saroh's side and
+     * red would alarm: a dropped connection the merchant can retry (the
+     * site editor's page switch, D5).
+     */
+    tone?: StateTone;
+    /**
      * Optional: a failure has a usable default. A caller that knows WHAT
      * failed says so with `couldntLoad("orders")`: "Couldn't load orders"
      * beats "Couldn't load this" on a screen showing three panels.
@@ -838,6 +844,7 @@ export function FailedState({
     action,
     reference,
     size = "page",
+    tone = "danger",
     ...props
 }: FailedStateProps) {
     const retry =
@@ -862,7 +869,7 @@ export function FailedState({
             title={title}
             description={description}
             outline="solid"
-            tone="danger"
+            tone={tone}
             action={
                 retry || action || showReference ? (
                     <div
@@ -898,7 +905,7 @@ export interface ProviderDisconnectedStateProps extends Omit<
     /** Whether the person reading may connect one. */
     canConnect?: boolean;
     /**
-     * Where it is connected. Settings › Providers unless one is closer, and
+     * Where it is connected. Settings › Integrations unless one is closer, and
      * `null` on the Providers screen itself, where the list below is the way.
      */
     href?: string | null;
@@ -909,7 +916,7 @@ export interface ProviderDisconnectedStateProps extends Omit<
  * NOT CONNECTED: payments or email has no provider, so the thing on this
  * screen can't happen yet. One wording and one action wherever it is met
  * (a page, a pay-way row, the composer, a share sheet): what is missing,
- * what that stops, and "Connect in Providers". Not a failure, and not off.
+ * what that stops, and "Connect in Integrations". Not a failure, and not off.
  */
 export function ProviderDisconnectedState({
     provider,

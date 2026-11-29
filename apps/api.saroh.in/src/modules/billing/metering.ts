@@ -18,9 +18,10 @@
  * | `integrations`     | connected payment and messaging providers                              |
  * | `shopLocations`    | locations not deleted whose settings say `SHOP` (customers visit); an online-only one, or one with no settings, never counts |
  * | `sites`            | websites not deleted                                                   |
- * | `storageGb`        | photos and videos uploaded and checked (`Media.status` READY), in GB  |
+ * | `storageGb`        | photos (with their smaller copies) and videos uploaded and checked (READY) or still uploading (PENDING, at the size it said, until swept), in GB |
  * | `visitsPerMonth`   | this month's site views (`site.view`), from the daily rollup          |
  * | `aiQuestionsPerMonth` | Ask AI turns that counted (`AiUsage.counted`, DEC-220): answered, drafted or stopped after the answer began |
+ * | `socialPostsPerMonth` | Saroh Social posts going out in the window (by `publishAt`, so one scheduled into next month counts there), once each however many channels; drafts and posts cancelled before they started never count |
  *
  * A cap inside one thing (a product's variants, `variantsPerProduct`) is
  * not counted here: it has no total across the business, so it is no meter
@@ -37,7 +38,10 @@
  *
  * Storage is in decimal gigabytes ({@link BYTES_PER_GB}, as a disk is sold),
  * rounded UP to the hundredth so a business with anything stored never reads
- * as using 0 GB. Failed or unconfirmed uploads hold nothing.
+ * as using 0 GB. An upload holds its space from the moment it starts, so
+ * uploads started side by side can't pass a hard storage cap (M-5); one
+ * never confirmed is swept (`media/pending-upload-sweep.job.ts`). A failed
+ * upload holds nothing: its object was deleted.
  */
 import type { Prisma } from "@saroh/database";
 import type { LimitPeriod, LimitWords } from "@saroh/pricing-catalog";
@@ -50,6 +54,7 @@ import {
 import { DateTime } from "luxon";
 
 import { businessTimezone } from "../bookings/staff-availability";
+import { sendable } from "../communications/providers/provider.port";
 import { BOOKABLE_STAFF, countedOnDiary } from "./seats";
 
 /** The limit keys metering counts, in `MODULE_MAP`'s words. */
@@ -65,6 +70,7 @@ export const METERED_LIMIT_KEYS = [
     "storageGb",
     "visitsPerMonth",
     "aiQuestionsPerMonth",
+    "socialPostsPerMonth",
 ] as const;
 export type MeteredLimitKey = (typeof METERED_LIMIT_KEYS)[number];
 
@@ -73,7 +79,10 @@ export type MeteredLimitKey = (typeof METERED_LIMIT_KEYS)[number];
  * Never metered: no count across the business exists for them. Their rule
  * is `item-limits.ts`.
  */
-export const ITEM_LIMIT_KEYS = ["variantsPerProduct"] as const;
+export const ITEM_LIMIT_KEYS = [
+    "variantsPerProduct",
+    "googleAccountsPerPerson",
+] as const;
 export type ItemLimitKey = (typeof ITEM_LIMIT_KEYS)[number];
 
 const METERED: ReadonlySet<string> = new Set(METERED_LIMIT_KEYS);
@@ -256,6 +265,7 @@ export type MeterDb = Pick<
     | "analyticsDailyAggregate"
     | "subscription"
     | "aiUsage"
+    | "socialPost"
 >;
 
 /**
@@ -311,8 +321,14 @@ export function openInvitations(now: Date) {
     return { status: "PENDING", expiresAt: { gt: now } } as const;
 }
 
-/** Media that holds space: uploaded and checked. */
-export const STORED = "READY";
+/**
+ * The one media status that holds no space: a failed upload, whose object
+ * was deleted. READY and PENDING (an upload in progress) both hold it.
+ */
+export const NOT_STORED = "FAILED";
+
+/** Media that holds space: anything but a failed upload. */
+export const STORED_MEDIA = { status: { not: NOT_STORED } } as const;
 
 /** A location customers visit (`StoreSettings.kind`). */
 export const SHOP_KIND = "SHOP";
@@ -357,6 +373,26 @@ export function standingBookings(since: Date): Prisma.BookingWhereInput {
 /** Ask AI turns that count, started from `since` (DEC-220, `ai/turn/outcome.ts`). */
 export function countedQuestions(since: Date): Prisma.AiUsageWhereInput {
     return { counted: true, startedAt: { gte: since } };
+}
+
+/** Saroh Social's statuses that hold a place: going out, or gone out (well or not). */
+export const COUNTED_POST_STATUSES = [
+    "SCHEDULED",
+    "PUBLISHING",
+    "DONE",
+    "PARTLY_DONE",
+    "FAILED",
+] as const;
+
+/** Saroh Social posts that count in a window: by when they go out. */
+export function countedPosts(window: {
+    start: Date;
+    end: Date;
+}): Prisma.SocialPostWhereInput {
+    return {
+        status: { in: [...COUNTED_POST_STATUSES] },
+        publishAt: { gte: window.start, lt: window.end },
+    };
 }
 
 /**
@@ -414,11 +450,14 @@ export async function countUsage(
                 db.merchantPaymentProvider.count({
                     where: { organizationId, status: "CONNECTED" },
                 }),
-                db.communicationProvider.count({
+                // Only rows that can send: a retired provider's row still
+                // reads CONNECTED but never sends (N11).
+                db.communicationProvider.findMany({
                     where: { organizationId, status: "CONNECTED" },
+                    select: { status: true, channel: true, provider: true },
                 }),
             ]);
-            return payments + messaging;
+            return payments + messaging.filter(sendable).length;
         }
         case "shopLocations":
             return db.store.count({
@@ -433,11 +472,15 @@ export async function countUsage(
                 where: { organizationId, deletedAt: null },
             });
         case "storageGb": {
+            // Every stored file: the photo and its smaller copies (DEC-246).
             const sum = await db.media.aggregate({
-                where: { organizationId, status: STORED },
-                _sum: { sizeBytes: true },
+                where: { organizationId, ...STORED_MEDIA },
+                _sum: { sizeBytes: true, variantBytes: true },
             });
-            return bytesToGb(Number(sum._sum.sizeBytes ?? 0));
+            return bytesToGb(
+                Number(sum._sum.sizeBytes ?? 0) +
+                    Number(sum._sum.variantBytes ?? 0),
+            );
         }
         case "visitsPerMonth": {
             const { start, zone } = await meterWindow(db, organizationId, now);
@@ -454,6 +497,12 @@ export async function countUsage(
             const { start } = await meterWindow(db, organizationId, now);
             return db.aiUsage.count({
                 where: { organizationId, ...countedQuestions(start) },
+            });
+        }
+        case "socialPostsPerMonth": {
+            const window = await meterWindow(db, organizationId, now);
+            return db.socialPost.count({
+                where: { organizationId, ...countedPosts(window) },
             });
         }
     }

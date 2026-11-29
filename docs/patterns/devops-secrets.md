@@ -21,12 +21,17 @@
   is set, or its last 4 characters to `team:pay` holders, and every such read
   or replacement is on the admin ledger. The owner sets the value on Coolify;
   it is never written in the repo.
-- The API's five encryption keys (`PAYMENTS_ENC_KEY`, `STAFF_PII_ENC_KEY`,
-  `MESSAGING_ENC_KEY`, `APIKEY_ENC_KEY`, `WEBHOOK_SECRET_KEY`) are key rings
+- The API's encryption keys (`PAYMENTS_ENC_KEY`, `STAFF_PII_ENC_KEY`,
+  `MESSAGING_ENC_KEY`, `APIKEY_ENC_KEY`, `WEBHOOK_SECRET_KEY`,
+  `AI_TEXT_ENC_KEY` and `CALENDAR_ENC_KEY`) are key rings
   (DEC-214): one key, or `v2:<key>,v1:<key>` newest first. Each stored value
   names the key that sealed it, so any key can be replaced without breaking
   stored data. How, routinely or after a leak:
   `docs/architecture/runbooks/KEY_ROTATION.md`.
+- A person's Google refresh token for Calendar sync (#1047) is sealed under
+  its own key, `CALENDAR_ENC_KEY`, bound to its connection
+  (`calendar-sync/sealing.ts`). Access tokens are never stored: each job
+  refreshes one and keeps it in memory. Neither is logged or returned.
 - Test fixtures use visibly fake values (`user:pass@prod-host`).
 - `.claude/settings.local.json` is ignored by git.
 
@@ -60,3 +65,18 @@ values, read from `$SAROH_PRIVATE_TERMS` or
 `~/.config/saroh/private-terms.txt` (one Perl-style regex per line). That
 file lives only on the owner's machine, so the values it guards never reach
 the repo through the check itself. Without it the step says SKIP, never PASS.
+
+## Deploy keys live in GitHub environments, never repo-wide
+
+- Every secret a deploy uses (the server's SSH key, its host and pinned host
+  key, Cloudflare deploy tokens) is an **environment** secret:
+  `cloudflare-production` (opens only to `main`) or `cloudflare-development`
+  (opens only to `development`). A repo-wide secret can be read by a workflow
+  on any branch anyone can push, so it gives every pusher production
+  (security review 19 Nov 2026, T1).
+- Each environment holds its own `VPS_SSH_KEY`. The host restricts each key to
+  one command; the development key is forced to the development target.
+- A deploy job names its environment (`environment:`). Before a job switches
+  to environment secrets, set them in **both** environments first: an
+  environment without the secret falls back to a repo-wide one of the same
+  name.

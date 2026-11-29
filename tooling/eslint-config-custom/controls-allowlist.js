@@ -20,20 +20,33 @@
 export const RAW_ALLOWED = {
     // button: a conversation row in Ask AI's list, pressed to open it (U10)
     "components/ask-ai/panel-states.tsx": ["button"],
+    // button: a suggestion row, and the page label's clear and undo (AF boards)
+    "components/ask-ai/about-label.tsx": ["button"],
+    "components/ask-ai/suggestions.tsx": ["button"],
+    // button: a thumbnail's remove, and a Your photos tile pressed to choose it; input: the file pickers behind Add images (owner, 22 Nov)
+    "components/ask-ai/attach.tsx": ["button", "input"],
+    // button: a sent image's tile, pressed to open it; the viewer's previous and next
+    "components/ask-ai/question-images.tsx": ["button"],
     // button: a template's row in its preview's list, pressed to show it (DEC-216)
     "components/sites/templates/template-preview.tsx": ["button"],
     // button: a connection, key or address row that is one button, opening its sheet (U14)
     "components/settings/developers/ai-apps.tsx": ["button"],
     "components/settings/developers/keys.tsx": ["button"],
     "components/settings/developers/webhooks.tsx": ["button"],
+    // button: a Google account row that opens its sheet, and Add another (GC2Accounts)
+    "components/settings/google-calendar/google-calendar-screen.tsx": [
+        "button",
+    ],
     // button: a row or card that is one button; input: a hidden form value
     "app/choose/page.tsx": ["button", "input"],
     // button: a bar of a chart, pressed to read it
     "components/analytics/readout-bars.tsx": ["button"],
     // button: Came and Didn't come, a finished row's two outcome chips (U11)
     "components/bookings/all-bookings/booking-row.tsx": ["button"],
-    // button: the More filters chip at the end of All bookings' views
+    // button: the Filters button of All bookings' header (BLHB)
     "components/bookings/all-bookings/more-filters.tsx": ["button"],
+    // button: the Showing picker, the search icon and a narrowing pill's remove (BLHB)
+    "components/bookings/all-bookings/list-header.tsx": ["button"],
     // button: each item of a row's menu sheet on a phone, a row that is one button
     "components/bookings/all-bookings/row-menu.tsx": ["button"],
     // button: a row that is one button (a rule, opened to change it)
@@ -61,14 +74,20 @@ export const RAW_ALLOWED = {
     "components/bookings/new-booking/flow-frame.tsx": ["button"],
     // button: the List's free times card that opens, and each free time a row
     "components/bookings/calendar/list/list-free-times.tsx": ["button"],
-    // button: each booked row of the List, one button
-    "components/bookings/calendar/list/list-view.tsx": ["button"],
+    // button: a phone sheet's grab handle, dragged or tapped between half
+    // and full height
+    "components/bookings/calendar/header/header-overlay.tsx": ["button"],
+    // button: the "…" sheet's rows that open a choice in place, and Back
+    "components/bookings/calendar/header/options-sheet.tsx": ["button"],
+    // button: one booking as a line (Agenda, the phone's Week), the whole
+    // row one button that opens the quick look
+    "components/bookings/calendar/booking-line.tsx": ["button"],
+    // button: a class start on the List, one row that opens its people
+    "components/bookings/all-bookings/class-row.tsx": ["button"],
     // button: the date title and the person chip of header C, and "…"
     "components/bookings/calendar/header/calendar-header.tsx": ["button"],
     // button: a calendar cell (the week strip and the month), a step
     "components/bookings/calendar/header/date-sheet.tsx": ["button"],
-    // button: a row that is one button (a person, picked to see theirs)
-    "components/bookings/calendar/header/people-sheet.tsx": ["button"],
     // button: a menu row that is one button (the quick look's More)
     "components/bookings/quick-look/quick-look-more.tsx": ["button"],
     // button: a cell covered by its button, a row or card that is one button
@@ -85,8 +104,6 @@ export const RAW_ALLOWED = {
     "components/bookings/calendar/week-blocks.tsx": ["button"],
     // button: a row that is one button (a free time, a booking)
     "components/bookings/calendar/week-day-rows.tsx": ["button"],
-    // button: a calendar cell (the week strip)
-    "components/bookings/calendar/week-phone.tsx": ["button"],
     // button: a calendar cell
     "components/calendar/month-grid.tsx": ["button"],
     // button: the filter chip, a chip, a row that is one button (a person,
@@ -135,6 +152,8 @@ export const RAW_ALLOWED = {
     "components/commerce/product-sections/shop-switch.tsx": ["button"],
     // button: a row or card that is one button
     "components/commerce/product-settings/option-sheet.tsx": ["button"],
+    // Our team's People list: each row's drag handle, as option-sheet's.
+    "components/sites/editor/inspector/team-people.tsx": ["button"],
     // button: a chip that adds a token to the pattern
     "components/commerce/product-settings/sku-tab.tsx": ["button"],
     // button: a chip
@@ -198,12 +217,16 @@ export const RAW_ALLOWED = {
     "components/settings/activity/activity-list.tsx": ["button"],
     // button: a control styled by its screen's own helper, an option in a list; input: a field its screen draws itself
     "components/shared/navigation/settings-search.tsx": ["button", "input"],
+    // button: a menu group's label as its fold (aria-expanded, DEC-279), on the rail and in the More sheet
+    "components/shared/navigation/nav-group-toggle.tsx": ["button"],
     // button: a row or card that is one button
     "components/shared/shell/app-sidebar.tsx": ["button"],
     // button: Other rate, a chip-shaped disclosure (aria-expanded) beside the rates (DEC-176)
     "components/shared/fields/gst-rate-picker.tsx": ["button"],
     // input: a file picker
     "components/shared/fields/logo-upload.tsx": ["input"],
+    // input: a file picker (a team member's photo)
+    "components/staff/profile-photo.tsx": ["input"],
     // button: a control styled by its screen's own helper
     "components/shared/shell/tab-bar.tsx": ["button"],
     // button: a chip
@@ -222,8 +245,51 @@ export const RAW_ALLOWED = {
     "components/sites/editor/editor-rail.tsx": ["button"],
     // button: a Brand tab colour row, one line that opens its swatches (DEC-184)
     "components/sites/looks/colour-picker.tsx": ["button"],
+    // button: Custom's swatch, a site colour row, a Recent swatch and the
+    // contrast guard's two fixes; input: the hue strip (DEC-254, CSI-C, CS4)
+    // button: one step of the shade strip, a colour swatch (ERVPalette)
+    "components/sites/editor/inspector/shade-strip.tsx": ["button"],
+    "components/sites/editor/inspector/button-colour-picker.tsx": [
+        "button",
+        "input",
+    ],
+    // button: a palette row tried live on the page (CSI-C)
+    "components/sites/looks/site-colours-card.tsx": ["button"],
+    // button: Brand's "Customise components" row, two lines that open the list (DEC-237)
+    "components/sites/looks/component-styles.tsx": ["button"],
+    // button, input: today's Brand panel, parked behind the Website area switch (owner, 20 Nov)
+    "components/sites/looks/legacy/component-styles.tsx": ["button"],
+    "components/sites/looks/legacy/style-panel.tsx": ["input"],
     // button: a row or card that is one button, a row that opens
     "components/sites/editor/editor-top-bar.tsx": ["button"],
+    // button: the page picker and the phone's page and ⋯ More, moved from editor-top-bar.tsx (U46)
+    "components/sites/editor/phone/phone-top-bar.tsx": ["button"],
+    // button: the desk bar's page picker (page over site) and status chip (U46)
+    "components/sites/editor/shell/desk-top-bar.tsx": ["button"],
+    // button: the post bar's post picker and status chip (U15)
+    "components/sites/posts/editor/post-top-bar.tsx": ["button"],
+    // button: the phone post editor's writing tools and format panel toggles (U16)
+    "components/sites/posts/phone/writing-tools.tsx": ["button"],
+    // button: the phone Add sheet's tiles and rows, and More's rows, each one button (U16)
+    "components/sites/posts/phone/phone-menus.tsx": ["button"],
+    // button: Details' Search and sharing row, two lines that open its sheet (U16)
+    "components/sites/posts/phone/details-sheet.tsx": ["button"],
+    // button: a heading row of a post's outline, pressed to scroll there (U15)
+    "components/sites/posts/editor/posts-left-panel.tsx": ["button"],
+    // button, input: the format bar's toggles and link box over a selection, and the add menu's rows (U15)
+    "components/sites/rich-text/writing-menus.tsx": ["button", "input"],
+    // button: a rail tab, its icon over its word (U46)
+    "components/sites/editor/shell/editor-trail.tsx": ["button"],
+    // button: a row of the Pages tree, one button (U46)
+    "components/sites/editor/shell/pages-tree.tsx": ["button"],
+    // button: the one phone editor's bar cells, icon over word (U49)
+    "components/sites/editor/phone/phone-bar.tsx": ["button"],
+    // button: a section sheet's action tiles, icon over word, and its More row (U49)
+    "components/sites/editor/phone/section-sheet.tsx": ["button"],
+    // button: a row of the phone's Sections sheet, one button (U49)
+    "components/sites/editor/phone/sections-sheet.tsx": ["button"],
+    // button: the phone's page picker (page over site) and a reader's rows (U49)
+    "components/sites/editor/phone/page-menu-sheet.tsx": ["button"],
     // button: a phone's floating pill, Blocks · + · Brand (DEC-185)
     "components/sites/editor/edit-pill.tsx": ["button"],
     // button: a bottom sheet's grip, pulled or pressed to make it taller
@@ -236,18 +302,16 @@ export const RAW_ALLOWED = {
     "components/sites/editor/top-bar-actions.tsx": ["button"],
     // input: a file picker
     "components/shared/fields/media-picker.tsx": ["input"],
+    // button: a photo in the library, one button; input: a file picker (U46d)
+    "components/sites/editor/sheets/photo-sheet.tsx": ["button", "input"],
     // button: a row or card that is one button, an option in a list
     "components/sites/pages/pages-panel.tsx": ["button"],
-    // input: a field its screen draws itself
-    "components/sites/posts/post-editor.tsx": ["input"],
     // button: a colour swatch in the toolbar; input: a field its screen draws itself
     "components/sites/rich-text/rich-text-editor.tsx": ["button", "input"],
     // input: a slider
     "components/sites/section-fields/padding.tsx": ["input"],
     // button: a block's name tag on the canvas
     "components/sites/canvas/section-preview.tsx": ["button"],
-    // input: a slider
-    "components/sites/looks/style-panel.tsx": ["input"],
     // input: a file picker
     "components/stores/import/csv-import.tsx": ["input"],
     // button: a post picture that is one button, picked from a row or swiped to (#1375)

@@ -1,8 +1,8 @@
 import { Button } from "@saroh/ui/button";
 import { EmptyState, PermissionDeniedState } from "@saroh/ui/data-state";
 import { PartialRead } from "@saroh/ui/failed-read";
+import { IntentLink } from "@saroh/ui/intent-link";
 import { Home } from "lucide-react";
-import Link from "next/link";
 
 import { upgradeHref } from "@/lib/billing/access";
 import type { InvoiceJobFacts } from "@/lib/home/first-run";
@@ -12,10 +12,12 @@ import {
     mayManageModules,
     onButNotOpen,
 } from "@/lib/home/first-run";
+import { holdsNews } from "@/lib/home/late-orders";
 import { formatList } from "@/lib/home/needs";
 import type { HomeModel } from "@/lib/home/service";
 import { rolledOut } from "@/lib/modules/rollout";
 import type { ModuleView } from "@/lib/modules/schema";
+import type { MomentView } from "@/lib/moments/keys";
 import { plansShown } from "@/lib/saroh-billing/plans-shown";
 import { firstStepsLead } from "@/lib/settings/ready";
 
@@ -61,7 +63,11 @@ export function HomeDashboard({
     kind,
     invoicing,
     insights = false,
+    news = null,
+    onRetry,
 }: {
+    /** Try again on what couldn't be read: Home read again (absent, the page is). */
+    onRetry?: () => void;
     home: HomeModel;
     /** Read only for a business with nothing on — the first-run question. */
     modules: ModuleView[] | null;
@@ -77,6 +83,8 @@ export function HomeDashboard({
     invoicing?: InvoiceJobFacts;
     /** Whether Insights is open to them: "See how the month went". */
     insights?: boolean;
+    /** A new feature, said under the work as one line (`NewsLine`). */
+    news?: MomentView | null;
 }) {
     // Nothing on yet: ask what the business wants to do, on Home itself,
     // rather than an empty dashboard whose every band says "nothing yet".
@@ -96,6 +104,8 @@ export function HomeDashboard({
     const first =
         setup?.first && firstStepsLead(setup.first) ? setup.first : null;
     const money = first ? null : setup;
+    // Held back while any order is over 3 days late (owner, 15 Nov).
+    const shownNews = news && !holdsNews(home, now) ? news : null;
 
     return (
         <div className="grid gap-[22px]">
@@ -107,6 +117,7 @@ export function HomeDashboard({
             {home.unavailable.length > 0 ? (
                 <div className="hidden sm:block">
                     <PartialRead
+                        onRetry={onRetry}
                         things={formatList(
                             home.unavailable.map((part) => part.label),
                         )}
@@ -135,6 +146,7 @@ export function HomeDashboard({
                     setup={money}
                     now={now}
                     insights={insights}
+                    news={shownNews}
                 />
             </div>
             <div data-home-layout="phone" className="sm:hidden">
@@ -143,6 +155,7 @@ export function HomeDashboard({
                     setup={money}
                     now={now}
                     insights={insights}
+                    news={shownNews}
                 />
             </div>
         </div>
@@ -187,9 +200,9 @@ function FirstRun({
                 description={`Pick what Saroh does for ${businessName}. Each one adds its own rows to the sidebar, and nothing is lost if you turn it off again.`}
                 action={
                     <Button asChild variant="brand">
-                        <Link href="/onboarding/modules">
+                        <IntentLink href="/onboarding/modules">
                             Choose what it does
-                        </Link>
+                        </IntentLink>
                     </Button>
                 }
             />
@@ -237,9 +250,9 @@ function FirstRun({
                 description={`Pick what Saroh does for ${businessName}. Each one adds its own rows to the sidebar, and nothing is lost if you turn it off again.`}
                 action={
                     <Button asChild variant="brand">
-                        <Link href="/settings/modules">
+                        <IntentLink href="/settings/modules">
                             Choose what it does
-                        </Link>
+                        </IntentLink>
                     </Button>
                 }
             />

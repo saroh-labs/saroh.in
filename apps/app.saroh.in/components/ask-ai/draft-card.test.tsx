@@ -19,6 +19,11 @@ const actions = vi.hoisted(() => ({
     handOffDraft: vi.fn(),
 }));
 vi.mock("@/lib/ask-ai/panel-actions", () => actions);
+const people = vi.hoisted(() => ({
+    findCustomers: vi.fn(),
+    readCustomerAttention: vi.fn(),
+}));
+vi.mock("@/lib/customers/actions", () => people);
 const router = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
 vi.mock("next/link", () => ({
@@ -31,7 +36,7 @@ vi.mock("next/link", () => ({
     }) => <a href={href}>{children}</a>,
 }));
 
-import { DraftCard } from "./draft-card";
+import { DraftCard, forgetSettledDrafts } from "./draft-card";
 
 const EDIT: AskAiDraftCard = {
     draftId: "d1",
@@ -110,6 +115,7 @@ beforeEach(() => {
     vi.clearAllMocks();
 });
 afterEach(() => {
+    forgetSettledDrafts();
     act(() => root.unmount());
     document.body.innerHTML = "";
 });
@@ -373,4 +379,265 @@ it("draws values as text, never markup", () => {
     });
     expect(host.querySelector("img")).toBeNull();
     expect(text()).toContain('<img src="https://evil.example/x">');
+});
+
+describe("a booking from a free time (AF 4)", () => {
+    const BOOK: AskAiDraftCard = {
+        ...EDIT,
+        draftId: "d9",
+        tool: "create_booking",
+        kind: "booking",
+        action: "create",
+        targetId: null,
+        targetName: "Cake tasting",
+        fields: [
+            {
+                field: "service",
+                label: "Service",
+                old: null,
+                new: "Cake tasting",
+            },
+            {
+                field: "when",
+                label: "When",
+                old: null,
+                new: "Tue 17 Nov, 12:00 pm",
+            },
+        ],
+        missing: [{ field: "customer_id", label: "Who" }],
+        note: "The customer is told when you confirm.",
+    };
+
+    it("asks who with the customer picker; Book it waits for a pick", async () => {
+        people.findCustomers.mockResolvedValue({ ok: true, results: [] });
+        render(BOOK);
+        await settle();
+        expect(text()).toContain("Pick who it's for.");
+        expect(button("Book it")?.disabled).toBe(true);
+        expect(host.querySelector("input")).not.toBeNull();
+    });
+
+    it("Booked with Undo; Undo calls it off", async () => {
+        actions.confirmDraft.mockResolvedValue(
+            result(
+                { ...BOOK, status: "confirmed", targetId: "b1", missing: [] },
+                {
+                    outcome: "added",
+                    words: "Booked Cake tasting, Kavya Iyer.",
+                    canUndo: true,
+                    open: { kind: "booking", id: "b1" },
+                },
+            ),
+        );
+        render({ ...BOOK, missing: [] });
+        act(() => button("Book it")?.click());
+        await settle();
+        expect(actions.confirmDraft).toHaveBeenCalledWith("d9", undefined);
+        expect(text()).toContain("Booked · Cake tasting");
+        expect(button("Undo")).toBeDefined();
+    });
+});
+
+describe("several orders at once (AF 8)", () => {
+    const MANY: AskAiDraftCard = {
+        ...EDIT,
+        draftId: "d8",
+        tool: "update_orders_status",
+        kind: "order",
+        targetId: "o1,o2,o3",
+        targetName: "ORD-118, ORD-121, ORD-124",
+        fields: [
+            { field: "stage", label: "Step", old: "preparing", new: "ready" },
+        ],
+    };
+
+    it("names the orders and says Mark 3 ready", () => {
+        render(MANY);
+        expect(text()).toContain("Change 3 orders");
+        expect(text()).toContain("OrdersORD-118, ORD-121, ORD-124");
+        expect(button("Mark 3 ready")).toBeDefined();
+    });
+});
+
+describe("a section's words (owner, 21 Nov)", () => {
+    const SECTION: AskAiDraftCard = {
+        ...EDIT,
+        draftId: "d9",
+        tool: "edit_section",
+        kind: "section",
+        targetId: "s1:p1:k1",
+        targetName: "Home · Top of the page",
+        fields: [
+            {
+                field: "heading",
+                label: "Heading",
+                old: "Packaging, storage and safety supplies",
+                new: "Packaging, storage that arrives whole, now 20% off",
+            },
+        ],
+        note: "Applies to your website's draft. Visitors see it when you publish.",
+        checks: [
+            {
+                id: "heading:percent:20",
+                field: "heading",
+                words: "20% off",
+                why: "An offer that isn't in your Discounts or on this page",
+            },
+        ],
+        basedOn: "This section's words now, your Services, Discounts and hours",
+    };
+
+    it("shows Now and New with the changed words marked, Check this, and what it is based on", () => {
+        render(SECTION);
+        expect(text()).toContain("Home · Top of the page");
+        expect(text()).toContain("Now");
+        expect(text()).toContain("New");
+        const removed = Array.from(host.querySelectorAll("del")).map(
+            (d) => d.textContent,
+        );
+        const added = Array.from(host.querySelectorAll("ins")).map(
+            (d) => d.textContent,
+        );
+        expect(removed).toEqual(["and", "safety", "supplies"]);
+        expect(added).toEqual(
+            expect.arrayContaining(["that", "arrives", "whole,", "20%"]),
+        );
+        expect(added).not.toContain("storage");
+        expect(text()).toContain("Check this");
+        expect(text()).toContain("Based on: This section's words now");
+        expect(button("Not now")).toBeTruthy();
+    });
+
+    it("keeps Apply off until the fact is confirmed, then sends only its id", async () => {
+        render(SECTION);
+        expect(button("Apply")?.disabled).toBe(true);
+        const tick = host.querySelector<HTMLElement>(
+            "[data-check-this] button[role=checkbox]",
+        );
+        act(() => tick?.click());
+        expect(button("Apply")?.disabled).toBe(false);
+        actions.confirmDraft.mockResolvedValueOnce(
+            result(
+                { ...SECTION, status: "confirmed" },
+                { words: "Saved · goes live when you publish" },
+            ),
+        );
+        const heard = vi.fn();
+        window.addEventListener("saroh:site-draft-changed", heard);
+        act(() => button("Apply")?.click());
+        await settle();
+        window.removeEventListener("saroh:site-draft-changed", heard);
+        expect(actions.confirmDraft).toHaveBeenCalledWith("d9", undefined, [
+            "heading:percent:20",
+        ]);
+        expect(text()).toContain("Saved · goes live when you publish");
+        expect(button("Undo")).toBeTruthy();
+        // The open editor is told to read its draft again.
+        expect(heard).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe("a photo placed (owner, 22 Nov)", () => {
+    const PHOTO: AskAiDraftCard = {
+        draftId: "d9",
+        tool: "place_image",
+        kind: "image",
+        action: "edit",
+        status: "drafted",
+        targetId: "section:s1:p1:k1",
+        targetName: "Home · Hero",
+        fields: [
+            {
+                field: "photo",
+                label: "Photo",
+                old: null,
+                new: "https://media.test/aisle.webp",
+            },
+            {
+                field: "alt",
+                label: "Alt text",
+                old: null,
+                new: "A warehouse aisle",
+            },
+        ],
+        missing: [],
+        refusal: null,
+        note: null,
+        expiresAt: "2026-11-14T18:30:00.000Z",
+        basedOn: "Your photo and where it goes",
+    };
+
+    it("shows Now with no photo and New with a thumbnail and its alt text, then Apply", () => {
+        render(PHOTO);
+        expect(text()).toContain("New photo");
+        expect(text()).toContain("Not applied yet");
+        expect(text()).toContain("Now");
+        expect(text()).toContain("No photo");
+        expect(text()).toContain("A warehouse aisle");
+        const img = host.querySelector<HTMLImageElement>("img");
+        expect(img?.src).toBe("https://media.test/aisle.webp");
+        expect(button("Apply")).toBeTruthy();
+        expect(button("Not now")).toBeTruthy();
+        expect(text()).toContain("Based on: Your photo and where it goes");
+    });
+
+    it("draws only a web address as a picture, never anything else", () => {
+        render({
+            ...PHOTO,
+            fields: [
+                {
+                    field: "photo",
+                    label: "Photo",
+                    old: null,
+                    new: "javascript:alert(1)",
+                },
+            ],
+        });
+        expect(host.querySelector("img")).toBeNull();
+    });
+
+    it("Apply on a product photo says the shop shows it at once; Undo takes it off", async () => {
+        const product = {
+            ...PHOTO,
+            targetId: "product:pr1",
+            targetName: "Cartons",
+        };
+        actions.confirmDraft.mockResolvedValue(
+            result({ ...product, status: "confirmed" }, { outcome: "done" }),
+        );
+        render(product);
+        act(() => button("Apply")?.click());
+        await settle();
+        expect(text()).toContain("Saved · shows in your shop");
+        expect(button("Undo")).toBeTruthy();
+    });
+
+    it("a photo for a section is previewed on the open page's canvas while the card is open, and taken back after", () => {
+        const heard: unknown[] = [];
+        const on = (e: Event) => heard.push((e as CustomEvent).detail);
+        window.addEventListener("saroh:site-photo-preview", on);
+        render(PHOTO);
+        expect(heard).toEqual([
+            {
+                kind: "set",
+                siteId: "s1",
+                pageId: "p1",
+                sectionKey: "k1",
+                src: "https://media.test/aisle.webp",
+                alt: "A warehouse aisle",
+            },
+        ]);
+        act(() => root.render(<div />));
+        expect(heard.at(-1)).toEqual({ kind: "clear", sectionKey: "k1" });
+        window.removeEventListener("saroh:site-photo-preview", on);
+    });
+
+    it("a product's photo has nothing to preview on a canvas", () => {
+        const heard: unknown[] = [];
+        const on = (e: Event) => heard.push((e as CustomEvent).detail);
+        window.addEventListener("saroh:site-photo-preview", on);
+        render({ ...PHOTO, targetId: "product:pr1" });
+        expect(heard).toEqual([]);
+        window.removeEventListener("saroh:site-photo-preview", on);
+    });
 });

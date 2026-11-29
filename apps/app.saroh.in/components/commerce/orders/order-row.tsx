@@ -1,6 +1,6 @@
 import { Checkbox } from "@saroh/ui/checkbox";
+import { IntentLink } from "@saroh/ui/intent-link";
 import { cn } from "@saroh/ui/lib/utils";
-import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { BusinessDate } from "@/components/shared/dates/business-zone";
@@ -14,6 +14,7 @@ import {
     rowCustomer,
     rowInitials,
     rowMoney,
+    rowProducts,
     rowProgress,
     rowSubline,
 } from "@/lib/orders/list-row";
@@ -282,7 +283,7 @@ export function OrderGridRow({
                                 {v.customer}
                             </button>
                         ) : (
-                            <Link
+                            <IntentLink
                                 href={v.href}
                                 className={cn(
                                     ROW_LINK,
@@ -290,7 +291,7 @@ export function OrderGridRow({
                                 )}
                             >
                                 {v.customer}
-                            </Link>
+                            </IntentLink>
                         )}
                         <AttentionTag attention={v.attention} />
                     </div>
@@ -405,9 +406,9 @@ export function OrderCardFrame({
                             {words}
                         </button>
                     ) : (
-                        <Link href={href} className={cn(ROW_LINK, name)}>
+                        <IntentLink href={href} className={cn(ROW_LINK, name)}>
                             {words}
-                        </Link>
+                        </IntentLink>
                     )}
                     {aside}
                 </div>
@@ -475,6 +476,10 @@ export function OrderCard({
             }
             meta={
                 <>
+                    {/* What to pack, on its own line (finding 5). */}
+                    <span className="min-w-0 basis-full truncate text-foreground">
+                        {rowProducts(row)}
+                    </span>
                     <span className="font-mono">{v.ref}</span>
                     <StepPill progress={v.progress} dot={false} />
                     <span>{row.fulfilmentLabel}</span>
