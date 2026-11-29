@@ -52,6 +52,7 @@ const input: CatalogInput = {
             featured: true,
             retired: false,
             trial: { on: true, days: 30 },
+            autopayStepPaise: 50_000,
         },
         {
             id: "pro",
@@ -62,6 +63,22 @@ const input: CatalogInput = {
             featured: false,
             retired: false,
             trial: { on: true, days: 30 },
+            autopayStepPaise: 1_00_000,
+        },
+        // Shown here so development sees it; production's catalogue has it
+        // hidden until the owner switches it in admin. Cells are Pro's with
+        // higher limits (added below), and no yearly price.
+        {
+            id: "max",
+            name: "Max",
+            pricePaise: 1_60_000,
+            tagline: "For a business that needs room to grow.",
+            cta: "Choose Max",
+            featured: false,
+            retired: false,
+            hidden: false,
+            yearlyOff: true,
+            autopayStepPaise: 2_00_000,
         },
     ],
     groups: [
@@ -466,6 +483,19 @@ const input: CatalogInput = {
     ],
     yearly: { on: true, paid: 10 },
     gst: { show: "excl" },
+    // Made-up autopay steps and launch offer for the token path (U3).
+    autopay: { charges: 12, stepsPaise: [50_000, 1_00_000, 2_00_000] },
+    offer: {
+        id: "sample-launch",
+        plans: {
+            grow: { monthlyPaise: 15_000, yearlyPaise: 1_50_000 },
+            pro: { monthlyPaise: 45_000, yearlyPaise: 4_50_000 },
+            max: { monthlyPaise: 1_25_000 },
+        },
+        addonPercentOff: 25,
+        months: 5,
+        lastSignupDay: "2030-12-31",
+    },
     // Which looks every business may choose (DEC-177): none beyond Classic,
     // which is always free and needs no entry (owner, 21 Oct); Quiet, Folio
     // and Live come with the `themes` row. Typefaces and colourways are
@@ -514,6 +544,15 @@ const input: CatalogInput = {
     ],
 };
 
+// Max: Pro's cells, each cap doubled (sample limits, like every number here).
+for (const m of input.modules) {
+    const pro = m.cells.pro;
+    m.cells.max =
+        pro.inc && typeof pro.limit === "number"
+            ? { ...pro, limit: pro.limit * 2 }
+            : { ...pro };
+}
+
 /** Version 1, validated. */
 export const SEED_CATALOG: Catalog = parseCatalog(input);
 
@@ -529,9 +568,14 @@ export const GLOBAL_SEED_CATALOG: Catalog = parseCatalog({
     currency: "USD",
     tax: "none",
     yearly: { ...input.yearly, on: false },
-    plans: input.plans.map(({ trial: _trial, ...p }) => ({
-        ...p,
-        pricePaise: 0,
-    })),
+    // Autopay steps are rupees only; the offer is entered in admin.
+    autopay: { charges: 12 },
+    offer: undefined,
+    plans: input.plans.map(
+        ({ trial: _trial, autopayStepPaise: _step, ...p }) => ({
+            ...p,
+            pricePaise: 0,
+        }),
+    ),
     addons: (input.addons ?? []).map((a) => ({ ...a, pricePaise: 0 })),
 });

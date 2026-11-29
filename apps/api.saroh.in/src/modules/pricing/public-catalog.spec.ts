@@ -83,6 +83,41 @@ describe("publicCatalog", () => {
         expect(() => parseCatalog(retiredB)).not.toThrow();
     });
 
+    it("leaves out a hidden plan, its offer entry and its only-on-it add-ons (billing map U3)", () => {
+        const c = fakeCatalog((x) => {
+            x.plans[2]!.hidden = true;
+            x.addons.push({
+                id: "things-on-c",
+                kind: "members",
+                name: "More people on C",
+                pricePaise: 111,
+                mode: "unit",
+                qty: 1,
+                plans: ["c"],
+            });
+            x.offer = {
+                id: "sample-launch",
+                plans: {
+                    b: { monthlyPaise: 16_650 },
+                    c: { monthlyPaise: 24_975 },
+                },
+                addonPercentOff: 25,
+                months: 5,
+                lastSignupDay: "2030-12-31",
+            };
+        });
+        const out = publicCatalog(c);
+        expect(out.plans.map((p) => p.id)).toEqual(["free", "b"]);
+        expect(out.addons.map((a) => a.id)).not.toContain("things-on-c");
+        expect(out.offer).toEqual({
+            ...c.offer,
+            plans: { b: { monthlyPaise: 16_650 } },
+        });
+        expect(() => parseCatalog(out)).not.toThrow();
+        // No offer published: none served.
+        expect(publicCatalog(fakeCatalog())).not.toHaveProperty("offer");
+    });
+
     it("keeps coming-soon modules", () => {
         const out = publicCatalog(fakeCatalog());
         expect(out.modules.find((m) => m.id === "themes")?.pricing).toBe(

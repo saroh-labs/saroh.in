@@ -5,7 +5,12 @@ import type {
     LimitPeriod,
     Plan,
 } from "@saroh/pricing-catalog";
-import { cellOf, formatCount } from "@saroh/pricing-catalog";
+import {
+    autopayStepsOf,
+    catalogMoney,
+    cellOf,
+    formatCount,
+} from "@saroh/pricing-catalog";
 
 import type { AdminPlanCount, ImpactItem } from "@/lib/pricing-types";
 
@@ -178,4 +183,23 @@ export function keepersLine(businesses: number): string {
         return "The 1 business on it keeps it until it changes plan.";
     }
     return `The ${formatCount(businesses)} businesses on it keep it until they change plan.`;
+}
+
+/**
+ * The autopay steps a plan can pick in its sheet (billing map U3), lowest
+ * first, and the one it is on: its own, else the lowest. None on a dollar
+ * catalogue or one without steps.
+ */
+export function stepChoices(
+    catalog: Catalog,
+    planId: string,
+): { steps: number[]; current: number | null } {
+    const steps = autopayStepsOf({
+        ...catalog,
+        currency: catalogMoney(catalog).currency,
+        autopay: catalog.autopay,
+    });
+    const plan = catalog.plans.find((p) => p.id === planId);
+    if (!plan || steps.length === 0) return { steps: [], current: null };
+    return { steps, current: plan.autopayStepPaise ?? steps[0] };
 }

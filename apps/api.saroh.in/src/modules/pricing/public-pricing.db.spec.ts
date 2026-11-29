@@ -131,6 +131,46 @@ describe("public pricing (DB, U3)", () => {
         expect(nothing).toBeUndefined();
     });
 
+    it("leaves out a hidden plan, its offer entry and its only-on-it add-ons; shown plans carry their offer (billing map U3)", async () => {
+        await publish(
+            1,
+            new Date(Date.now() - DAY),
+            fakeCatalog((c) => {
+                c.plans[2]!.hidden = true;
+                c.addons.push({
+                    id: "people-on-c",
+                    kind: "members",
+                    name: "More people on C",
+                    pricePaise: 111,
+                    mode: "unit",
+                    qty: 1,
+                    plans: ["c"],
+                });
+                c.offer = {
+                    id: "sample-launch",
+                    plans: {
+                        b: { monthlyPaise: 16_650 },
+                        c: { monthlyPaise: 24_975 },
+                    },
+                    addonPercentOff: 25,
+                    months: 5,
+                    lastSignupDay: "2030-12-31",
+                };
+            }),
+        );
+
+        const body = await service.publicPricing("INDIA", new Date());
+        expect(body.catalog.plans.map((p) => p.id)).toEqual(["free", "b"]);
+        expect(body.catalog.addons.map((a) => a.id)).not.toContain(
+            "people-on-c",
+        );
+        expect(body.catalog.offer).toMatchObject({
+            id: "sample-launch",
+            plans: { b: { monthlyPaise: 16_650 } },
+        });
+        expect(Object.keys(body.catalog.offer!.plans)).toEqual(["b"]);
+    });
+
     it("keeps serving the previous version until a scheduled one goes live", async () => {
         const now = new Date();
         await publish(1, new Date(now.getTime() - DAY), fakeCatalog());

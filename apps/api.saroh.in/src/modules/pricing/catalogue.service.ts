@@ -113,6 +113,8 @@ export interface AdminPlanCount {
     planId: string;
     name: string;
     retired: boolean;
+    /** Not shown or sold; businesses on it keep it (billing map U3). */
+    hidden: boolean;
     businesses: number;
     /** Of those, on a catalogue version other than the live one. */
     olderVersion: number;
@@ -476,6 +478,7 @@ export class CatalogueService {
                     planId: p.id,
                     name: p.name,
                     retired: p.retired,
+                    hidden: p.hidden,
                     businesses: list.length,
                     olderVersion: list.filter(
                         (b) =>

@@ -19,6 +19,8 @@ describe("planRows", () => {
             "catalog.b@7/year",
             "catalog.c@7/month",
             "catalog.c@7/year",
+            "catalog.d@7/month",
+            "catalog.d@7/year",
         ]);
         const b = rows.filter((r) => r.key === "catalog.b");
         expect(b.map((r) => r.priceCents)).toEqual([11_100, 99_900]);

@@ -186,3 +186,50 @@ test.describe("the feature and plan sheets", () => {
         await expect(page.getByText(/^Draft ·/)).toHaveCount(0);
     });
 });
+
+/**
+ * The launch offer editor (billing map U3) on the seeded sample offer.
+ * `@serial`: it starts the shared pricing draft, saves it, reads it back
+ * after a reload and discards it, so no other spec meets a draft. Nothing
+ * is published: a publish changes every business's pricing page.
+ */
+test.describe("the launch offer", () => {
+    test(
+        "enters an offer price, saves the draft, reads it back, and discards it",
+        { tag: "@serial" },
+        async ({ page }) => {
+            await useSession(page, "staff");
+            await page.goto(`${urls.ADMIN_URL}/plans?tab=offers`);
+            const offer = page.getByRole("region", { name: "Launch offer" });
+            await expect(offer.getByLabel("Offer name (id)")).toHaveValue(
+                "sample-launch",
+            );
+            const grow = offer.getByLabel(
+                "Grow monthly offer price, before GST",
+            );
+            await expect(grow).toHaveValue("150");
+            await grow.fill("140");
+            await grow.blur();
+            await expect(page.getByText(/^Saved /)).toBeVisible();
+
+            await page.reload();
+            await expect(
+                page
+                    .getByRole("region", { name: "Launch offer" })
+                    .getByLabel("Grow monthly offer price, before GST"),
+            ).toHaveValue("140");
+
+            await page.getByRole("button", { name: "Discard…" }).click();
+            await page
+                .getByRole("dialog")
+                .getByRole("button", { name: "Discard draft" })
+                .click();
+            await expect(page.getByText("Draft discarded")).toBeVisible();
+            await expect(
+                page
+                    .getByRole("region", { name: "Launch offer" })
+                    .getByLabel("Grow monthly offer price, before GST"),
+            ).toHaveValue("150");
+        },
+    );
+});

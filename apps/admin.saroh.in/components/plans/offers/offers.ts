@@ -2,6 +2,7 @@ import type {
     Addon,
     AddonKind,
     Catalog,
+    CatalogOffer,
     Plan,
     Trial,
 } from "@saroh/pricing-catalog";
@@ -289,4 +290,68 @@ export function addonProspects(
     return addon.kind === "module"
         ? `${who} could buy it today`
         : `${who} near their limit could use it`;
+}
+
+// ── Launch offer and autopay steps (billing map U3) ───────────────────────
+
+/** The plans a launch offer can price: paid and not retired (hidden ones too). */
+export function offerablePlans(catalog: Catalog): Plan[] {
+    return catalog.plans.filter((p) => p.pricePaise > 0 && !p.retired);
+}
+
+/** A new offer: no plan priced yet, ending on `lastSignupDay`. */
+export function blankOffer(lastSignupDay: string): CatalogOffer {
+    return {
+        id: "launch",
+        plans: {},
+        addonPercentOff: 0,
+        months: 1,
+        lastSignupDay,
+    };
+}
+
+/**
+ * Set a plan's offer price for a cycle; 0 takes it away. A plan with no
+ * monthly offer price has no entry, so its yearly one goes with it.
+ */
+export function setOfferPrice(
+    offer: CatalogOffer,
+    planId: string,
+    cycle: "month" | "year",
+    paise: number,
+): void {
+    const entry = offer.plans[planId] as
+        CatalogOffer["plans"][string] | undefined;
+    if (cycle === "month") {
+        if (paise > 0) offer.plans[planId] = { ...entry, monthlyPaise: paise };
+        else delete offer.plans[planId];
+        return;
+    }
+    if (!entry) return;
+    if (paise > 0) entry.yearlyPaise = paise;
+    else delete entry.yearlyPaise;
+}
+
+/** "YYYY-MM-DD" for a day the date picker gave, in the operator's calendar. */
+export function dayText(d: Date): string {
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/** The date picker's day for "YYYY-MM-DD"; undefined for anything else. */
+export function dayOfText(text: string): Date | undefined {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+    return m
+        ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
+        : undefined;
+}
+
+/** The draft's messages under one path ("offer", "autopay.stepsPaise"), in order. */
+export function messagesUnder(
+    errors: ReadonlyMap<string, string>,
+    prefix: string,
+): string[] {
+    return [...errors]
+        .filter(([path]) => path === prefix || path.startsWith(`${prefix}.`))
+        .map(([, message]) => message);
 }

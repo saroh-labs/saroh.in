@@ -175,6 +175,16 @@ export const FlagKey = {
     SAROH_BILLING_GLOBAL: "SAROH_BILLING_GLOBAL",
 
     /**
+     * Saroh billing by autopay tokens (U3, billing map): new Saroh checkouts
+     * collect by Razorpay tokens and Saroh's own bills, not Razorpay
+     * Subscriptions. Off everywhere by default; read as the global value.
+     * Readers: catalogue publish (`catalogue-writes.service.ts`, no provider
+     * plans while no SUBSCRIPTIONS subscription is live in the edition), the
+     * token checkout and the token adapter.
+     */
+    SAROH_BILLING_TOKENS: "SAROH_BILLING_TOKENS",
+
+    /**
      * Choosing a website template (DEC-216, DEC-135): the API half of the
      * workspace's `NEXT_PUBLIC_TEMPLATES`. On in local development, CI and
      * the development environment; off in production until MCP testing
@@ -442,6 +452,16 @@ export const FLAG_METADATA: Record<FlagKey, FlagMetadata> = {
         reviewBy: "2027-03-31",
         removeWhen:
             "Saroh's plans have been on for every Global business for a release, and SarohBillsService no longer asks it.",
+    },
+    SAROH_BILLING_TOKENS: {
+        shownAs: "Saroh billing by autopay tokens",
+        group: "migration",
+        purpose:
+            "New Saroh checkouts collect by Razorpay tokens and Saroh's pay page, not Razorpay Subscriptions. Renewals and webhooks follow each subscription's collection, so turning it off never strands a business already paying by token. Readers: catalogue publish (no provider plans), the token checkout and the token adapter (checked before reading keys).",
+        owner: "Owner",
+        reviewBy: "2027-06-30",
+        removeWhen:
+            "U12 has shipped and no subscription is on the Subscriptions collection.",
     },
     SITE_TEMPLATE_CHOICE: {
         shownAs: "Website templates",

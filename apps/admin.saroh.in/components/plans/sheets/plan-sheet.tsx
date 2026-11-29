@@ -2,6 +2,7 @@
 
 import type { Plan } from "@saroh/pricing-catalog";
 import { Button } from "@saroh/ui/button";
+import { Checkbox } from "@saroh/ui/checkbox";
 import { cn } from "@saroh/ui/lib/utils";
 import {
     Sheet,
@@ -10,16 +11,19 @@ import {
     SheetHeader,
     SheetTitle,
 } from "@saroh/ui/sheet";
-import { useMemo } from "react";
+import { useId, useMemo } from "react";
+
+import { planMoney } from "@/lib/plan-money";
 
 import { useDraft } from "../draft-store";
 import { priceWas } from "../grid/grid-model";
+import { Segmented } from "../offers/parts";
 import { usePlans } from "../plans-context";
 import { errorsByPath, toggleFeatured } from "../plans/catalog-edits";
 import { PlanFields, SMALL_BUTTON } from "../plans/plan-fields";
 import { CardPreview } from "./card-preview";
 import { SheetFoot } from "./sheet-foot";
-import { keepersLine, onPlanLine } from "./sheet-model";
+import { keepersLine, onPlanLine, stepChoices } from "./sheet-model";
 
 /**
  * A plan's own sheet, from its pencil in the pricing table (admin redesign
@@ -46,6 +50,7 @@ export function PlanSheet({
 }) {
     const { catalog, live, edit, check, canEdit } = useDraft();
     const { pricing } = usePlans();
+    const boxId = useId();
     const errors = useMemo(() => errorsByPath(check.errors), [check.errors]);
     const index = catalog?.plans.findIndex((p) => p.id === planId) ?? -1;
     const plan = index >= 0 ? catalog?.plans[index] : undefined;
@@ -55,6 +60,8 @@ export function PlanSheet({
     const count = pricing.plans.find((p) => p.planId === plan.id);
     const on = count?.businesses ?? 0;
     const at = (path: string) => errors.get(path);
+    const step = stepChoices(catalog, plan.id);
+    const stepError = at(`plans.${index}.autopayStepPaise`);
     const change = (fn: (p: Plan) => void) =>
         edit((c) => {
             const p = c.plans.find((x) => x.id === plan.id);
@@ -122,6 +129,88 @@ export function PlanSheet({
                                 edit((c) => toggleFeatured(c, plan.id))
                             }
                         />
+
+                        <section
+                            aria-label="Who can buy it"
+                            className="grid gap-3"
+                        >
+                            <div className="grid gap-1">
+                                <div className="flex items-center gap-2.5">
+                                    <Checkbox
+                                        id={`${boxId}-hidden`}
+                                        checked={plan.hidden}
+                                        disabled={!canEdit}
+                                        aria-describedby={`${boxId}-hidden-help`}
+                                        onCheckedChange={(v) =>
+                                            change((p) => {
+                                                p.hidden = v === true;
+                                            })
+                                        }
+                                    />
+                                    <label
+                                        htmlFor={`${boxId}-hidden`}
+                                        className="cursor-pointer text-[13px]"
+                                    >
+                                        Hidden
+                                    </label>
+                                </div>
+                                <span
+                                    id={`${boxId}-hidden-help`}
+                                    className="text-[12px] text-muted-foreground"
+                                >
+                                    Not shown or sold. Businesses already on it
+                                    keep it.
+                                </span>
+                            </div>
+                            <div className="flex items-center gap-2.5">
+                                <Checkbox
+                                    id={`${boxId}-noyear`}
+                                    checked={plan.yearlyOff}
+                                    disabled={!canEdit}
+                                    onCheckedChange={(v) =>
+                                        change((p) => {
+                                            p.yearlyOff = v === true;
+                                        })
+                                    }
+                                />
+                                <label
+                                    htmlFor={`${boxId}-noyear`}
+                                    className="cursor-pointer text-[13px]"
+                                >
+                                    No yearly
+                                </label>
+                            </div>
+                            {step.steps.length > 0 && step.current !== null ? (
+                                <div className="grid gap-1">
+                                    <span className="text-[13px] font-medium">
+                                        Autopay step
+                                    </span>
+                                    <Segmented
+                                        label="Autopay step"
+                                        size="sm"
+                                        value={String(step.current)}
+                                        options={step.steps.map((x) => ({
+                                            value: String(x),
+                                            label: planMoney(x),
+                                        }))}
+                                        disabled={!canEdit}
+                                        onValue={(v) =>
+                                            change((p) => {
+                                                p.autopayStepPaise = Number(v);
+                                            })
+                                        }
+                                    />
+                                </div>
+                            ) : null}
+                            {stepError ? (
+                                <p
+                                    role="alert"
+                                    className="text-[12px] text-destructive"
+                                >
+                                    {stepError}
+                                </p>
+                            ) : null}
+                        </section>
 
                         <section
                             aria-label={`Retire ${name}`}

@@ -9,6 +9,7 @@ import {
     Inject,
     Injectable,
     Logger,
+    NotFoundException,
     Optional,
     ServiceUnavailableException,
 } from "@nestjs/common";
@@ -1069,6 +1070,17 @@ export class CheckoutService {
             where: { organizationId },
             select: SUB_SELECT,
         });
+        // A hidden plan is sold only to a business already on it (U3).
+        if (
+            target.hidden &&
+            !(
+                subscription &&
+                subscription.status !== "CANCELLED" &&
+                subscription.plan.key === target.key
+            )
+        ) {
+            throw new NotFoundException("This plan isn't available.");
+        }
         const planId = catalogPlanIdForKey(target.key) ?? input.plan;
         // The live version's offers: the plan's trial, while the business
         // may still have one (U16).

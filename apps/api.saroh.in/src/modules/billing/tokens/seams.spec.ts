@@ -17,6 +17,8 @@ const MODULES_DIR = join(__dirname, "../..");
 const PINNED = [
     // 11: billedByProvider callers (checkout, add-ons, profile switch).
     "billing/change-timing.ts:billedByProvider",
+    // 12: catalogue publish writes provider plans only while one is live.
+    "pricing/catalogue-writes.service.ts:subscriptionsLiveIn",
 ];
 
 const CALL = /\b(collectionOf|tokensForNewCheckout)\(/g;
