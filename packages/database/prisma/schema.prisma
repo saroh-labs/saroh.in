@@ -9642,7 +9642,8 @@ model SarohInvoice {
   // One invoice per charge: "period:<provider>:<subscription>:<end>" for a
   // plan period, "upgrade:<checkout>" for an upgrade's difference.
   chargeKey String @unique
-  // NEW | UPGRADE | SCHEDULED | RENEWAL: what was charged.
+  // NEW | UPGRADE | SCHEDULED | RENEWAL | TOPUP | ADDON | CHANGE |
+  // ADDON_CYCLE: what was charged.
   source    String
 
   provider               String
@@ -9708,6 +9709,9 @@ model SarohInvoice {
   igstPaise     Int
   taxPaise      Int
   totalPaise    Int
+  // What its credit lines take off, as a positive number: taxable is
+  // subtotal less discount less this (U17). 0 on an invoice with none.
+  creditPaise   Int @default(0)
 
   // When its email left; null until then (the `billing.email` job).
   emailedAt DateTime?
@@ -9747,6 +9751,11 @@ model SarohInvoiceLine {
   igstPaise     Int
   taxPaise      Int
   amountPaise   Int
+  // CHARGE | CREDIT | ADJUSTMENT_CREDIT | ADJUSTMENT_CHARGE (U17). A
+  // credit-kind line is stored negative: quantity 1, no discount.
+  kind              String  @default("CHARGE")
+  // The invoice a CREDIT line credits; null on every other line.
+  creditedInvoiceId String?
 
   @@unique([invoiceId, position])
   @@index([organizationId])
