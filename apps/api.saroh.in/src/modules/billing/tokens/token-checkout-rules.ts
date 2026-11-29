@@ -4,12 +4,12 @@
  * checkout says. `TokenCheckoutService` orchestrates; U16 extends the
  * chooser here.
  */
-import { ConflictException } from "@nestjs/common";
+import { ConflictException, NotFoundException } from "@nestjs/common";
 import type { SarohBill, SarohCharge, SarohMandate } from "@saroh/database";
 
 import { dayWords } from "../../../common/words-format";
 import type { IstDay } from "../bill-dates";
-import { cycleEndOf, istStartOf } from "../bill-dates";
+import { addDays, cycleEndOf, istStartOf } from "../bill-dates";
 import type { billingDetailsView } from "../checkout-party";
 import { rupees } from "../double-charge";
 import type { PeriodBill } from "../period-bill";
@@ -30,7 +30,15 @@ export type TokenChangeKind =
     "NONE" | "TO_FREE" | "NEW" | "UPGRADE" | "CHANGE" | "SCHEDULED" | "YEARLY";
 
 export type CollectReason =
-    null | "WITHIN_STEP" | "AUTOPAY_OFF" | "ABOVE_TOP_STEP" | "CHOSEN_OFF";
+    | null
+    | "WITHIN_STEP"
+    | "AUTOPAY_OFF"
+    | "ABOVE_TOP_STEP"
+    | "CHOSEN_OFF"
+    /** A yearly plan's bill: paid once, no autopay (U16). */
+    | "YEARLY"
+    /** Not in rupees (Global): paid once by card, never a token (U16). */
+    | "NOT_INR";
 
 export interface CheckoutCollection {
     collectBy: "SETUP" | "ONE_TIME";
@@ -120,6 +128,22 @@ export function chooseCheckoutCollection(input: {
     };
 }
 
+/**
+ * How any FIRST or CHANGE bill is collected (U16): a yearly plan's bill and
+ * a bill not in rupees are paid once, whatever `autopay` asked (rows Y1–Y3,
+ * G1–G3); every other bill, a yearly plan's add-on cycle included, is U7's
+ * chooser (rows A1, A2, M1).
+ */
+export function chooseOneTimeCollection(
+    input: Parameters<typeof chooseCheckoutCollection>[0],
+): CheckoutCollection {
+    const { reason } = input.bill.autopay;
+    if (reason === "YEARLY" || reason === "NOT_INR") {
+        return { collectBy: "ONE_TIME", reason, method: null, stepPaise: null };
+    }
+    return chooseCheckoutCollection(input);
+}
+
 export interface HeldAddon {
     addonId: string;
     quantity: number;
@@ -148,8 +172,10 @@ export function changeKind(
     }
     if (target.pricePaise === 0) return "TO_FREE";
     if (sub.cycle === "year") {
-        // Yearly → monthly waits for the year's end (U16 Y4).
-        return target.cycle === "month" ? "SCHEDULED" : "YEARLY";
+        // Yearly → monthly (Y4) and a cheaper yearly plan (Y5) wait for the year's end.
+        if (target.cycle === "month") return "SCHEDULED";
+        if (target.planId === sub.planId) return "NONE";
+        return target.pricePaise < sub.pricePaise ? "SCHEDULED" : "YEARLY";
     }
     if (target.cycle === "year") return "YEARLY";
     const held = new Map(sub.addons.map((a) => [a.addonId, a.quantity]));
@@ -206,6 +232,11 @@ export interface TokenQuoteView {
     pausesOnMove: string[];
     /** The one line the checkout says about this change (COPY). */
     message: string | null;
+    /**
+     * The second payment of this visit (U16 Y3): a monthly plan's packs
+     * move to their own monthly bill, quoted here, paid straight after.
+     */
+    then: TokenQuoteView | null;
     billingDetails: ReturnType<typeof billingDetailsView>["billingDetails"];
     registeredAddress: boolean;
 }
@@ -282,6 +313,7 @@ export function priced<T>(fn: () => T): T {
             error instanceof PeriodBillError &&
             CATALOGUE_ERRORS.has(error.code)
         ) {
+            if (error.code === "YEARLY_NOT_SOLD") throw yearlyNotSold();
             throw new ConflictException({
                 message: "That can't be bought on your plan.",
                 details: { reason: error.code },
@@ -291,12 +323,68 @@ export function priced<T>(fn: () => T): T {
     }
 }
 
-/** 409 until U16 builds the yearly and one-time kinds on this path. */
-export function yearlyNotHere(): ConflictException {
-    return new ConflictException({
-        message: "Paying yearly isn't available here yet. Choose monthly.",
-        details: { reason: "yearly-not-here" },
+/** A plan with no yearly price (`yearlyOff`, or yearly off in the catalogue). */
+export function yearlyNotSold(): NotFoundException {
+    return new NotFoundException({
+        message: "This plan isn't sold yearly.",
+        details: { reason: "YEARLY_NOT_SOLD" },
     });
+}
+
+/** Razorpay refused an order in dollars: international cards are off (test mode). */
+export function globalCardsOff(): ConflictException {
+    return new ConflictException({
+        message:
+            "Card payments in dollars aren't switched on yet, so this plan can't be bought right now. Nothing was charged.",
+        details: { reason: "GLOBAL_CARDS_OFF" },
+    });
+}
+
+const ordinal = (n: number) =>
+    `${n}${n % 10 === 1 && n !== 11 ? "st" : n % 10 === 2 && n !== 12 ? "nd" : n % 10 === 3 && n !== 13 ? "rd" : "th"}`;
+
+/**
+ * The one line a bill paid once says (U16 COPY): yearly, from Free (Y1), a
+ * monthly plan (Y3) or a yearly one (Y2); Global; or a yearly plan's packs
+ * (A1). Null when U7's `collectWords` says it.
+ */
+export function oneTimeWords(
+    c: CheckoutCollection,
+    pb: PeriodBill,
+    from: "NONE" | "month" | "year",
+    /** Y3: the packs' own bill after this one. */
+    packsNowPaise: number | null = null,
+): string | null {
+    const last = day(addDays(pb.period.cycleEnd, -1));
+    if (c.reason === "NOT_INR") {
+        return pb.stream === "PLAN" && pb.cycle === "year"
+            ? "Paid once for the year, by card."
+            : "Each month we email you a bill to pay by card.";
+    }
+    if (c.reason === "YEARLY") {
+        if (from === "month") {
+            const packs =
+                packsNowPaise === null
+                    ? ""
+                    : ` Your packs move to their own monthly bill, from today: ${rupees(packsNowPaise)} now.`;
+            return `You're credited for ${pb.applied.credit?.unusedDays ?? 0} unused days of this month. Your year runs ${day(pb.period.cycleStart)} to ${last}. Autopay ends: yearly plans are paid once.${packs}`;
+        }
+        if (from === "year") {
+            return `Paid once, for the rest of your year to ${last}. Your year's end doesn't move.`;
+        }
+        // Rule f: year 2 is the price that will apply, a custom price included.
+        const plan = pb.lines.find((l) => l.ref === "plan");
+        const year2 =
+            pb.applied.offer && plan
+                ? ` Year 2 is ${rupees(plan.unitPaise)} + GST.`
+                : "";
+        return `Paid once for the year, by UPI, card or netbanking. No autopay. Paid to ${last}.${year2}`;
+    }
+    if (pb.stream !== "ADDONS" || c.reason === "ABOVE_TOP_STEP") return null;
+    const head = `Packs on a yearly plan are billed monthly, from today. ${rupees(pb.totals.totalPaise)} now, then`;
+    return c.collectBy === "SETUP" || c.reason === "WITHIN_STEP"
+        ? `${head} ${rupees(pb.next.renewalTotalPaise ?? 0)} every ${ordinal(pb.period.anchorDay)} by autopay.`
+        : `${head} we'll email you a bill each month.`;
 }
 
 /** The adapter's own words for a local refusal, when it has them (U6 copy). */
@@ -333,7 +421,7 @@ export function sameCollection(
     },
 ): boolean {
     try {
-        const c = chooseCheckoutCollection({
+        const c = chooseOneTimeCollection({
             bill: periodBillSchema.parse(bill.bill),
             ...ask,
         });

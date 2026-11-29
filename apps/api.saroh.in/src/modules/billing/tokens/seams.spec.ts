@@ -17,6 +17,8 @@ const MODULES_DIR = join(__dirname, "../..");
 const PINNED = [
     // 1: checkout (quote, current, changePlan; not startOneOff, which serves messaging top-ups).
     "billing/checkout.service.ts:onTokens",
+    // 1's family: Set up autopay (U16), a route of the token path's own controller.
+    "billing/tokens/bills.controller.ts:onTokens",
     // 2: confirm.
     "billing/checkout-confirm.service.ts:tokensFor",
     // 3: add-ons, Saroh's grants and take-backs.
@@ -63,7 +65,9 @@ function callSites(): string[] {
             (f) =>
                 f.endsWith(".ts") &&
                 !f.endsWith(".spec.ts") &&
-                !f.startsWith("billing/tokens/"),
+                // The token path's own code asks freely; its routes are seams.
+                (!f.startsWith("billing/tokens/") ||
+                    f.endsWith(".controller.ts")),
         );
     const sites = new Set<string>();
     for (const file of files) {

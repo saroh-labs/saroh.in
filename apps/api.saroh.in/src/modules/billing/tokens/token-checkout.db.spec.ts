@@ -42,6 +42,7 @@ import { SarohInvoicesService } from "../saroh-invoices.service";
 import { freezeBillInTx } from "./bills";
 import { ConfirmCheckoutDto } from "./dto";
 import type { TokenChangeResult, TokenQuoteView } from "./token-checkout-rules";
+import { chooseOneTimeCollection } from "./token-checkout-rules";
 import { TokenCheckoutService } from "./token-checkout.service";
 import { afterBillCaptured } from "./token-confirm";
 import { refreezeBillsOfProfile } from "./token-moves";
@@ -68,6 +69,13 @@ beforeAll(async () => {
                 name: "Plan D",
                 pricePaise: 33_300,
                 hidden: true,
+            });
+            // Not sold yearly (as Max in India).
+            c.plans.push({
+                id: "e",
+                name: "Plan E",
+                pricePaise: 44_400,
+                yearlyOff: true,
             });
         }),
     );
@@ -1054,4 +1062,750 @@ describe("token checkout: safety and once per payer (billing map U7)", () => {
         });
         expect(held).toBe(1);
     });
+});
+
+// ── One-time kinds (billing map U16) ────────────────────────────────────
+
+const YEAR_OFFER = { offerId: "sample-launch", endsOn: "2030-09-01" };
+const at = (day: string) => new Date(`${day}T06:00:00Z`);
+
+/** A yearly business on tokens, its year 1 Apr 2030–1 Apr 2031 paid (offer stamped to 1 Sep). */
+async function paidYear(plan: "b" | "c" = "b", opts: { offer?: boolean } = {}) {
+    const row = rows.get(`${plan}:year`)!;
+    const offer = opts.offer ?? true;
+    const b = await tokenBusiness({
+        planRowId: row,
+        sub: {
+            collection: "TOKENS",
+            provider: "RAZORPAY",
+            status: "ACTIVE",
+            billingCycle: "year",
+            anchorDay: 1,
+            currentPeriodEnd: istStartOf("2031-04-01"),
+            ...(offer
+                ? {
+                      offerId: YEAR_OFFER.offerId,
+                      offerEndsAt: new Date(
+                          `${YEAR_OFFER.endsOn}T00:00:00.000Z`,
+                      ),
+                      offerStampedAt: at("2030-04-01"),
+                  }
+                : {}),
+        },
+    });
+    await flagOn(b.organizationId);
+    const year = await storeBill(
+        b,
+        row,
+        sampleBill({
+            kind: "FIRST",
+            planId: plan,
+            cycle: "year",
+            cycleStart: "2030-04-01",
+            offer: offer ? YEAR_OFFER : null,
+            catalogueVersion: VERSION,
+        }),
+    );
+    await payBillDirectly(year.id, at("2030-04-01"));
+    return { b, yearId: year.id };
+}
+
+const changeAt = (
+    b: TokenBusiness,
+    now: Date,
+    plan: string,
+    over: Record<string, unknown> = {},
+) =>
+    checkout.routeChangePlan(
+        ctxOf(b),
+        { plan, cycle: "month", ...over },
+        now,
+    ) as Promise<TokenChangeResult>;
+
+const quoteAt = (
+    b: TokenBusiness,
+    now: Date,
+    plan: string,
+    cycle: "month" | "year",
+) =>
+    checkout.routeQuote(
+        ctxOf(b),
+        { plan, cycle },
+        now,
+    ) as Promise<TokenQuoteView>;
+
+/** Pays a handoff's order at `now` and confirms it as the page would. */
+async function payAt(b: TokenBusiness, result: TokenChangeResult, now: Date) {
+    const orderId = result.handoff!.orderId!;
+    const paymentId = `pay${result.billId}`;
+    fake.tokens.pay(
+        orderId,
+        paymentId,
+        result.handoff!.amountPaise!,
+        "SUCCEEDED",
+        result.handoff!.currency,
+    );
+    return confirmer.confirm(ctxOf(b), now, {
+        razorpay_order_id: orderId,
+        razorpay_payment_id: paymentId,
+        razorpay_signature: fakeReturnSignature(orderId, paymentId),
+    });
+}
+
+const subOf = (b: TokenBusiness) =>
+    prisma.subscription.findUniqueOrThrow({
+        where: { id: b.subscriptionId },
+        include: { addons: true },
+    });
+
+describe("token checkout: one-time kinds (billing map U16)", () => {
+    it("Y1: yearly b at its offer is one ONE_TIME order of 104,784, no mandate, autopay ignored; captured, a year with the offer stamped for 5 months", async () => {
+        const b = await freeBusiness();
+        const quote = await quoteAt(b, NOW, "b", "year");
+        expect(quote).toMatchObject({
+            kind: "YEARLY",
+            cycle: "year",
+            collect: { by: "ONE_TIME", reason: "YEARLY", stepPaise: null },
+            offer: { applied: true },
+            next: { renewalTotalPaise: null },
+        });
+        expect(quote.bill?.totals.totalPaise).toBe(104_784);
+        expect(quote.message).toMatch(
+            /^Paid once for the year, by UPI, card or netbanking\. No autopay\. Paid to .*2031\. Year 2 is ₹999 \+ GST\.$/,
+        );
+
+        const result = await changeAt(b, NOW, "b", {
+            cycle: "year",
+            autopay: "CARD",
+        });
+        expect(result.handoff).toMatchObject({
+            amountPaise: 104_784,
+            currency: "INR",
+            recurring: false,
+        });
+        expect(providerCalls().map((c) => c.op)).toEqual(["createBillOrder"]);
+        expect(
+            await prisma.sarohMandate.count({
+                where: { organizationId: b.organizationId },
+            }),
+        ).toBe(0);
+
+        const done = await payAt(b, result, NOW);
+        expect(done).toMatchObject({
+            state: "completed",
+            autopay: "OFF",
+            nextBill: null,
+        });
+        const sub = await subOf(b);
+        expect(sub).toMatchObject({
+            planId: rows.get("b:year"),
+            billingCycle: "year",
+            anchorDay: 16,
+            currentPeriodEnd: istStartOf("2031-06-16"),
+            offerId: "sample-launch",
+            offerEndsAt: new Date("2030-11-16T00:00:00.000Z"),
+        });
+        const invoice = await prisma.sarohInvoice.findFirstOrThrow({
+            where: { billId: result.billId },
+        });
+        expect(invoice.totalPaise).toBe(104_784);
+    });
+
+    it("a yearlyOff plan is 404 'not sold yearly'; a hidden plan yearly is 404 too", async () => {
+        const b = await freeBusiness();
+        await expect(quoteAt(b, NOW, "e", "year")).rejects.toMatchObject({
+            status: 404,
+            response: { message: "This plan isn't sold yearly." },
+        });
+        await expect(
+            changeAt(b, NOW, "e", { cycle: "year" }),
+        ).rejects.toMatchObject({ status: 404 });
+        await expect(quoteAt(b, NOW, "d", "year")).rejects.toMatchObject({
+            status: 404,
+            response: { message: "This plan isn't available." },
+        });
+    });
+
+    it("Y2: yearly b → c with 182 of 365 days left is a prorated CHANGE paid once; the year's end doesn't move; the add-on token untouched", async () => {
+        const { b, yearId } = await paidYear("b");
+        const token = await currentToken(b, 20_000);
+        const now = at("2030-10-01");
+        const result = await changeAt(b, now, "c", { cycle: "year" });
+        expect(result.kind).toBe("YEARLY");
+        expect(result.quote.collect).toMatchObject({
+            by: "ONE_TIME",
+            reason: "YEARLY",
+        });
+        const bill = await billOf(result.billId!);
+        expect(bill).toMatchObject({
+            kind: "CHANGE",
+            stream: "PLAN",
+            cycle: "year",
+            collectBy: "ONE_TIME",
+            creditedBillId: yearId,
+            cycleEnd: new Date("2031-04-01T00:00:00.000Z"),
+        });
+        const pb = bill.bill as {
+            applied: { credit: { unusedDays: number; cycleDays: number } };
+            lines: { ref: string; unitPaise: number }[];
+        };
+        expect(pb.applied.credit).toMatchObject({
+            unusedDays: 182,
+            cycleDays: 365,
+        });
+        // 22,200 × 9 for 182 of 365 days.
+        expect(pb.lines.find((l) => l.ref === "plan")!.unitPaise).toBe(
+            Math.floor((2 * 199_800 * 182 + 365) / (2 * 365)),
+        );
+        await payAt(b, result, now);
+        const sub = await subOf(b);
+        expect(sub).toMatchObject({
+            planId: rows.get("c:year"),
+            billingCycle: "year",
+            currentPeriodEnd: istStartOf("2031-04-01"),
+        });
+        expect(
+            await prisma.sarohMandate.findUniqueOrThrow({
+                where: { id: token.id },
+            }),
+        ).toMatchObject({ isCurrent: true, cancelRequestedAt: null });
+    });
+
+    it("a coupon typed on a change is refused unless it is the one stamped on the business", async () => {
+        const { b } = await paidJune("b");
+        const coupon = await prisma.pricingCoupon.create({
+            data: {
+                code: `KEEP${b.organizationId.slice(-6).toUpperCase()}`,
+                edition: "INDIA",
+                planIds: ["b", "c"],
+                percentOff: 10,
+                discountPaise: 0,
+                months: 3,
+                maxRedemptions: 100,
+                active: true,
+            },
+        });
+        await prisma.pricingCouponRedemption.create({
+            data: {
+                couponId: coupon.id,
+                organizationId: b.organizationId,
+                subscriptionId: b.subscriptionId,
+                discountPaise: 0,
+                endsAt: new Date("2030-09-01T00:00:00.000Z"),
+            },
+        });
+        const other = await prisma.pricingCoupon.create({
+            data: {
+                code: `OTHER${b.organizationId.slice(-6).toUpperCase()}`,
+                edition: "INDIA",
+                planIds: ["b", "c"],
+                percentOff: 10,
+                discountPaise: 0,
+                months: 3,
+                maxRedemptions: 100,
+                active: true,
+            },
+        });
+        await expect(
+            change(b, "c", { coupon: other.code }),
+        ).rejects.toMatchObject({
+            status: 400,
+            response: { message: "Coupons apply to a first paid plan." },
+        });
+        const result = await change(b, "c", {
+            coupon: coupon.code.toLowerCase(),
+        });
+        expect(result.kind).toBe("UPGRADE");
+        expect(result.quote.coupon).toMatchObject({ why: null });
+    });
+});
+
+describe("token checkout: a yearly plan's packs and monthly → yearly (billing map U16)", () => {
+    const addonsAt = (
+        b: TokenBusiness,
+        now: Date,
+        quantity: number,
+        autopay?: "UPI" | "CARD" | "OFF",
+    ) => addons.set(ctxOf(b), PACK, quantity, now, autopay);
+
+    async function payPack(b: TokenBusiness, orderId: string, now: Date) {
+        const charge = await prisma.sarohCharge.findUniqueOrThrow({
+            where: { providerOrderId: orderId },
+        });
+        fake.tokens.pay(orderId, `pay_${charge.id}`, charge.amountPaise);
+        return confirmer.confirm(ctxOf(b), now, { razorpay_order_id: orderId });
+    }
+
+    it("covers AE7: yearly b from 1 Apr, a first pack on 1 Oct is an ADDONS FIRST bill of 3,894 (past the offer), set up at the plan's 20,000 floor; the year's end doesn't move", async () => {
+        const { b } = await paidYear("b");
+        const now = at("2030-10-01");
+        const view = await addonsAt(b, now, 1);
+        const charge = await prisma.sarohCharge.findUniqueOrThrow({
+            where: { providerOrderId: view.payment!.providerOrderId },
+            include: { bill: true, mandate: true },
+        });
+        expect(charge.bill).toMatchObject({
+            kind: "FIRST",
+            stream: "ADDONS",
+            collectBy: "SETUP",
+            totalPaise: 3_894,
+            cycleStart: new Date("2030-10-01T00:00:00.000Z"),
+            cycleEnd: new Date("2030-11-01T00:00:00.000Z"),
+            holdsOfferId: null,
+        });
+        expect(charge.mandate).toMatchObject({
+            maxAmountPaise: 20_000,
+            startAt: istStartOf("2030-11-01"),
+        });
+        const done = await payPack(b, view.payment!.providerOrderId, now);
+        expect(done).toMatchObject({
+            state: "completed",
+            autopay: "SETTING_UP",
+        });
+        const sub = await subOf(b);
+        expect(sub).toMatchObject({
+            billingCycle: "year",
+            currentPeriodEnd: istStartOf("2031-04-01"),
+            addonPeriodEnd: istStartOf("2030-11-01"),
+            addonAnchorDay: 1,
+        });
+        expect(sub.addons[0]).toMatchObject({ addonId: PACK, quantity: 1 });
+        const invoice = await prisma.sarohInvoice.findFirstOrThrow({
+            where: { billId: charge.billId },
+        });
+        expect(invoice).toMatchObject({
+            totalPaise: 3_894,
+            source: "ADDON_CYCLE",
+        });
+    });
+
+    it("AE7 with autopay off: the first pack is paid once; no mandate", async () => {
+        const { b } = await paidYear("b");
+        const view = await addonsAt(b, at("2030-10-01"), 1, "OFF");
+        expect(view.payment!.handoff).toMatchObject({
+            amountPaise: 3_894,
+            recurring: false,
+        });
+        expect(
+            await prisma.sarohMandate.count({
+                where: { organizationId: b.organizationId },
+            }),
+        ).toBe(0);
+    });
+
+    it("AE7 early: a pack on 1 Jun, inside the plan's offer months, is 2,921 (25% off), set up at 20,000", async () => {
+        const { b } = await paidYear("b");
+        const view = await addonsAt(b, at("2030-06-01"), 1);
+        const quote = await quoteAt(b, at("2030-06-01"), "b", "year");
+        expect(quote.kind).toBe("NONE");
+        expect(view.payment!.handoff).toMatchObject({
+            amountPaise: 2_921,
+            recurring: true,
+        });
+    });
+
+    it("A2 and A3: a second pack mid add-on cycle is a CHANGE on the add-on stream with credit (only the add-on cycle restarts); a removal waits for its end", async () => {
+        const { b } = await paidYear("b");
+        await currentToken(b, 20_000);
+        const first = await addonsAt(b, at("2030-10-01"), 1, "OFF");
+        await payPack(b, first.payment!.providerOrderId, at("2030-10-01"));
+
+        const now = at("2030-10-16");
+        const more = await addonsAt(b, now, 2);
+        const charge = await prisma.sarohCharge.findUniqueOrThrow({
+            where: { providerOrderId: more.payment!.providerOrderId },
+            include: { bill: true },
+        });
+        expect(charge.bill).toMatchObject({
+            kind: "CHANGE",
+            stream: "ADDONS",
+            collectBy: "ONE_TIME",
+        });
+        expect(charge.bill.creditPaise).toBeGreaterThan(0);
+        expect(more.payment!.handoff.recurring).toBe(false);
+        await payPack(b, more.payment!.providerOrderId, now);
+        const sub = await subOf(b);
+        expect(sub).toMatchObject({
+            currentPeriodEnd: istStartOf("2031-04-01"),
+            addonPeriodEnd: istStartOf("2030-11-16"),
+            addonAnchorDay: 16,
+        });
+        expect(sub.addons[0]).toMatchObject({ quantity: 2 });
+
+        const before = await prisma.sarohBill.count({
+            where: { organizationId: b.organizationId },
+        });
+        const fewer = await addonsAt(b, at("2030-10-20"), 1);
+        expect(fewer.payment).toBeNull();
+        expect((await subOf(b)).addons[0]).toMatchObject({
+            quantity: 2,
+            pendingQuantity: 1,
+        });
+        expect(
+            await prisma.sarohBill.count({
+                where: { organizationId: b.organizationId },
+            }),
+        ).toBe(before);
+    });
+
+    it("Y3: monthly b with a pack → yearly is one CHANGE paid once (credit on the whole basis); after capture the token is PLAN_ENDED, the pack still held and offered next; then A1 from today", async () => {
+        const row = rows.get("b:month")!;
+        const b = await tokenBusiness({
+            planRowId: row,
+            sub: {
+                collection: "TOKENS",
+                provider: "RAZORPAY",
+                status: "ACTIVE",
+                anchorDay: 1,
+                currentPeriodEnd: istStartOf("2030-07-01"),
+                offerId: OFFER.offerId,
+                offerEndsAt: new Date(`${OFFER.endsOn}T00:00:00.000Z`),
+                offerStampedAt: at("2030-06-01"),
+            },
+        });
+        await flagOn(b.organizationId);
+        await prisma.subscriptionAddon.create({
+            data: {
+                organizationId: b.organizationId,
+                subscriptionId: b.subscriptionId,
+                addonId: PACK,
+                quantity: 1,
+            },
+        });
+        const june = await storeBill(
+            b,
+            row,
+            sampleBill({
+                kind: "FIRST",
+                offer: OFFER,
+                addons: [{ addonId: PACK, quantity: 1 }],
+                catalogueVersion: VERSION,
+            }),
+        );
+        await payBillDirectly(june.id, at("2030-06-01"));
+        const token = await currentToken(b, 20_000);
+
+        const quote = await quoteAt(b, NOW, "b", "year");
+        expect(quote).toMatchObject({
+            kind: "YEARLY",
+            collect: { by: "ONE_TIME", reason: "YEARLY" },
+        });
+        expect(quote.then?.bill?.totals.totalPaise).toBe(2_921);
+        expect(quote.then?.collect).toMatchObject({
+            by: "SETUP",
+            stepPaise: 20_000,
+        });
+        expect(quote.message).toMatch(
+            /^You're credited for 15 unused days of this month\. Your year runs .* Autopay ends: yearly plans are paid once\. Your packs move to their own monthly bill, from today: ₹29\.21 now\.$/,
+        );
+
+        const result = await changeAt(b, NOW, "b", { cycle: "year" });
+        const bill = await billOf(result.billId!);
+        expect(bill).toMatchObject({
+            kind: "CHANGE",
+            cycle: "year",
+            collectBy: "ONE_TIME",
+            creditedBillId: june.id,
+            creditPaise: 5_400,
+            cycleEnd: new Date("2031-06-16T00:00:00.000Z"),
+        });
+        expect(
+            (bill.bill as { lines: { ref: string }[] }).lines.map((l) => l.ref),
+        ).toEqual(["plan", "credit"]);
+
+        const done = await payAt(b, result, NOW);
+        expect(done).toMatchObject({ state: "completed", autopay: "OFF" });
+        expect((done as { next: unknown }).next).toMatchObject({
+            kind: "ADDONS",
+            quote: { bill: { totals: { totalPaise: 2_921 } } },
+        });
+        expect(
+            await prisma.sarohMandate.findUniqueOrThrow({
+                where: { id: token.id },
+            }),
+        ).toMatchObject({ isCurrent: false, cancelReason: "PLAN_ENDED" });
+        const sub = await subOf(b);
+        expect(sub).toMatchObject({
+            billingCycle: "year",
+            anchorDay: 16,
+            currentPeriodEnd: istStartOf("2031-06-16"),
+            addonPeriodEnd: null,
+        });
+        expect(sub.addons[0]).toMatchObject({ quantity: 1 });
+
+        // The second payment of the visit: A1 from today.
+        const packs = await addonsAt(b, NOW, 1);
+        const charge = await prisma.sarohCharge.findUniqueOrThrow({
+            where: { providerOrderId: packs.payment!.providerOrderId },
+            include: { bill: true },
+        });
+        expect(charge.bill).toMatchObject({
+            kind: "FIRST",
+            stream: "ADDONS",
+            collectBy: "SETUP",
+            totalPaise: 2_921,
+            cycleEnd: new Date("2030-07-16T00:00:00.000Z"),
+        });
+    });
+
+    it("Y3 with no packs: one bill; the token is still marked PLAN_ENDED and nothing comes next", async () => {
+        const { b, token } = await paidJune("b");
+        const result = await changeAt(b, NOW, "b", { cycle: "year" });
+        expect(result.quote.then).toBeNull();
+        const done = await payAt(b, result, NOW);
+        expect((done as { next: unknown }).next).toBeNull();
+        expect(
+            await prisma.sarohMandate.findUniqueOrThrow({
+                where: { id: token!.id },
+            }),
+        ).toMatchObject({ cancelReason: "PLAN_ENDED" });
+    });
+
+    it.todo(
+        "Y3 then no A1 by its expiry: the held quantities go to 0 (U8's expiry step, Rules for U8)",
+    );
+
+    it("above the top step: a FIRST bill of c + 9 packs after the offer (61,242) is paid once, ABOVE_TOP_STEP, no mandate", async () => {
+        const b = await freeBusiness();
+        const frozen = await prisma.$transaction((tx) =>
+            freezeBillInTx(
+                tx,
+                {
+                    organizationId: b.organizationId,
+                    kind: "FIRST",
+                    stream: "PLAN",
+                    target: {
+                        planId: "c",
+                        cycle: "month",
+                        addons: [{ addonId: PACK, quantity: 9 }],
+                    },
+                    changeOn: "2031-02-01",
+                    now: at("2031-02-01"),
+                },
+                (pb) => {
+                    const c = chooseOneTimeCollection({
+                        bill: pb,
+                        kind: "FIRST",
+                        autopay: "UPI",
+                        current: null,
+                        hasPhone: true,
+                        steps: [20_000, 40_000, 60_000],
+                    });
+                    expect(c).toMatchObject({
+                        collectBy: "ONE_TIME",
+                        reason: "ABOVE_TOP_STEP",
+                    });
+                    return { collectBy: c.collectBy };
+                },
+            ),
+        );
+        expect(frozen.bill.totalPaise).toBe(61_242);
+        expect(frozen.charge?.kind).toBe("ONE_TIME");
+        expect(
+            await prisma.sarohMandate.count({
+                where: { organizationId: b.organizationId },
+            }),
+        ).toBe(0);
+    });
+});
+
+describe("token checkout: a yearly plan's moves at the year's end (billing map U16 Y4, Y5)", () => {
+    const NEAR_END = at("2031-03-20");
+
+    /** Yearly b to 1 Apr 2031 with one pack on its add-on cycle 15 Mar–15 Apr 2031, paid; the add-on token current. */
+    async function yearWithPack() {
+        const { b } = await paidYear("b");
+        const yearRow = rows.get("b:year")!;
+        const addonBill = await storeBill(
+            b,
+            yearRow,
+            sampleBill({
+                kind: "FIRST",
+                stream: "ADDONS",
+                cycle: "year",
+                cycleStart: "2031-03-15",
+                addons: [{ addonId: PACK, quantity: 1 }],
+                offer: YEAR_OFFER,
+                catalogueVersion: VERSION,
+            }),
+        );
+        await payBillDirectly(addonBill.id, at("2031-03-15"));
+        await prisma.subscription.update({
+            where: { id: b.subscriptionId },
+            data: {
+                addonAnchorDay: 15,
+                addonPeriodEnd: istStartOf("2031-04-15"),
+            },
+        });
+        await prisma.subscriptionAddon.create({
+            data: {
+                organizationId: b.organizationId,
+                subscriptionId: b.subscriptionId,
+                addonId: PACK,
+                quantity: 1,
+            },
+        });
+        const token = await currentToken(b, 20_000);
+        return { b, addonBillId: addonBill.id, token };
+    }
+
+    /** The yearly renewal bill to pay, frozen at T-30 with no charge. */
+    const yearlyBillToPay = (b: TokenBusiness) =>
+        storeBill(
+            b,
+            rows.get("b:year")!,
+            sampleBill({
+                kind: "RENEWAL",
+                cycle: "year",
+                cycleStart: "2031-04-01",
+                catalogueVersion: VERSION,
+            }),
+            {
+                collectBy: "PAY_LINK",
+                payLinkReason: "YEARLY",
+                payBy: istStartOf("2031-04-01"),
+                dueAt: istStartOf("2031-04-08"),
+                expiresAt: null,
+            },
+        );
+
+    it("Y4: yearly → monthly is a pending move to the monthly row at the year's end; nothing charged", async () => {
+        const { b } = await paidYear("b");
+        const result = await changeAt(b, NEAR_END, "b");
+        expect(result).toMatchObject({
+            kind: "SCHEDULED",
+            billId: null,
+            handoff: null,
+            effectiveOn: "2031-04-01",
+        });
+        expect(result.quote.message).toMatch(
+            /^From .* you're on Plan B monthly\. Nothing is charged now\.$/,
+        );
+        expect(await subOf(b)).toMatchObject({
+            pendingPlanId: rows.get("b:month"),
+            pendingFrom: istStartOf("2031-04-01"),
+            billingCycle: "year",
+        });
+        expect(providerCalls()).toEqual([]);
+    });
+
+    it("Y4 with a pack held: accepted; the quote is the merged bill from the year's end (11,100 + 3,300 − 1,490 before tax); the add-on token kept", async () => {
+        const { b, token } = await yearWithPack();
+        const quote = await quoteAt(b, NEAR_END, "b", "month");
+        expect(quote).toMatchObject({
+            kind: "SCHEDULED",
+            effectiveOn: "2031-04-01",
+            bill: { cycleStart: "2031-04-01", cycleLast: "2031-04-30" },
+        });
+        expect(quote.message).toMatch(
+            /Your packs join that bill, with credit for their unused days\. Nothing is charged now\.$/,
+        );
+        expect(quote.bill!.lines.map((l) => l.kind)).toEqual([
+            "CHARGE",
+            "CHARGE",
+            "CREDIT",
+        ]);
+        expect(quote.bill!.totals).toMatchObject({
+            subtotalPaise: 14_400,
+            creditPaise: 1_490,
+            taxablePaise: 12_910,
+        });
+
+        await changeAt(b, NEAR_END, "b");
+        const sub = await subOf(b);
+        expect(sub.pendingPlanId).toBe(rows.get("b:month"));
+        expect(sub.addons[0]).toMatchObject({
+            quantity: 1,
+            pendingQuantity: null,
+        });
+        expect(
+            await prisma.sarohMandate.findUniqueOrThrow({
+                where: { id: token.id },
+            }),
+        ).toMatchObject({ isCurrent: true, cancelRequestedAt: null });
+    });
+
+    it("Y4 after the yearly bill to pay was frozen: it is VOID REFROZEN and the merged bill is OPEN for the same cycle start", async () => {
+        const { b, addonBillId } = await yearWithPack();
+        const yearly = await yearlyBillToPay(b);
+        await changeAt(b, NEAR_END, "b");
+        expect(await billOf(yearly.id)).toMatchObject({
+            status: "VOID",
+            voidReason: "REFROZEN",
+        });
+        const merged = await prisma.sarohBill.findFirstOrThrow({
+            where: {
+                organizationId: b.organizationId,
+                status: "OPEN",
+                kind: "RENEWAL",
+            },
+        });
+        expect(merged).toMatchObject({
+            stream: "PLAN",
+            cycle: "month",
+            cycleStart: new Date("2031-04-01T00:00:00.000Z"),
+            creditedBillId: addonBillId,
+            creditPaise: 1_490,
+        });
+    });
+
+    it("Y4 called off by choosing yearly again: the move is cleared and the merged bill frozen back to the yearly bill; with its charge in flight, 409", async () => {
+        const { b } = await yearWithPack();
+        await yearlyBillToPay(b);
+        await changeAt(b, NEAR_END, "b");
+        const back = await changeAt(b, NEAR_END, "b", { cycle: "year" });
+        expect(back).toMatchObject({ kind: "NONE", billId: null });
+        expect((await subOf(b)).pendingPlanId).toBeNull();
+        const open = await prisma.sarohBill.findFirstOrThrow({
+            where: {
+                organizationId: b.organizationId,
+                status: "OPEN",
+                kind: "RENEWAL",
+            },
+        });
+        expect(open).toMatchObject({ cycle: "year", creditedBillId: null });
+
+        await changeAt(b, NEAR_END, "b");
+        const merged = await prisma.sarohBill.findFirstOrThrow({
+            where: {
+                organizationId: b.organizationId,
+                status: "OPEN",
+                kind: "RENEWAL",
+            },
+        });
+        await prisma.sarohCharge.create({
+            data: {
+                organizationId: b.organizationId,
+                billId: merged.id,
+                kind: "PAY_LINK",
+                status: "DEBITING",
+                key: `sb_${merged.id}_1`,
+                attempt: 1,
+                amountPaise: merged.totalPaise,
+                currency: "INR",
+            },
+        });
+        await expect(
+            changeAt(b, NEAR_END, "b", { cycle: "year" }),
+        ).rejects.toMatchObject({
+            status: 409,
+            response: { details: { reason: "renewal-in-flight" } },
+        });
+        expect((await subOf(b)).pendingPlanId).toBe(rows.get("b:month"));
+    });
+
+    it("Y5: yearly c → a cheaper yearly plan waits for the year's end; nothing charged", async () => {
+        const { b } = await paidYear("c");
+        const result = await changeAt(b, NEAR_END, "b", { cycle: "year" });
+        expect(result).toMatchObject({
+            kind: "SCHEDULED",
+            effectiveOn: "2031-04-01",
+            handoff: null,
+        });
+        expect((await subOf(b)).pendingPlanId).toBe(rows.get("b:year"));
+    });
+
+    it.todo(
+        "year-end merge end to end: the merged bill paid by the add-on token; at the year's end monthly, the ADDONS fields null, the credit line against the add-on invoice (U8)",
+    );
 });

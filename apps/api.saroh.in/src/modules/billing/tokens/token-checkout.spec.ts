@@ -10,6 +10,7 @@ import {
     changeKind,
     CheckoutRefused,
     chooseCheckoutCollection,
+    chooseOneTimeCollection,
     HandToOneTime,
 } from "./token-checkout-rules";
 
@@ -216,5 +217,89 @@ describe("changeKind (billing map U7)", () => {
         );
         const yearly = { ...monthlyB, cycle: "year" as const, addons: [] };
         expect(changeKind(yearly, to("b", 11_100, []))).toBe("SCHEDULED");
+    });
+
+    it("yearly → a dearer yearly plan is YEARLY (Y2); a cheaper one waits (Y5); the same is NONE", () => {
+        const yearlyB = { ...monthlyB, cycle: "year" as const, addons: [] };
+        expect(changeKind(yearlyB, to("c", 22_200, [], "year"))).toBe("YEARLY");
+        const yearlyC = { ...yearlyB, planId: "c", pricePaise: 22_200 };
+        expect(changeKind(yearlyC, to("b", 11_100, [], "year"))).toBe(
+            "SCHEDULED",
+        );
+        expect(changeKind(yearlyB, to("b", 11_100, [], "year"))).toBe("NONE");
+    });
+});
+
+describe("chooseOneTimeCollection (billing map U16)", () => {
+    const one = (
+        over: Partial<Parameters<typeof chooseOneTimeCollection>[0]> = {},
+    ) =>
+        chooseOneTimeCollection({
+            bill: firstB(),
+            kind: "FIRST",
+            autopay: "UPI",
+            current: null,
+            hasPhone: false,
+            steps: STEPS,
+            ...over,
+        });
+
+    it.each(["YEARLY", "NOT_INR"] as const)(
+        "a %s bill is paid once, whatever autopay was asked, and never needs a phone",
+        (reason) => {
+            const bill = withAutopay({
+                eligible: false,
+                limitStepPaise: null,
+                reason,
+            });
+            for (const autopay of ["UPI", "CARD", "OFF"] as const) {
+                expect(one({ bill, autopay, current: active(60_000) })).toEqual(
+                    {
+                        collectBy: "ONE_TIME",
+                        reason,
+                        method: null,
+                        stepPaise: null,
+                    },
+                );
+            }
+        },
+    );
+
+    it("any other bill is U7's chooser: a setup, chosen off, within the step, above the top step", () => {
+        expect(one()).toEqual(choose());
+        expect(one({ autopay: "OFF" })).toEqual(choose({ autopay: "OFF" }));
+        expect(one({ kind: "CHANGE", current: active(20_000) })).toEqual(
+            choose({ kind: "CHANGE", current: active(20_000) }),
+        );
+        const top = withAutopay({
+            eligible: false,
+            limitStepPaise: null,
+            reason: "ABOVE_TOP_STEP",
+        });
+        expect(one({ bill: top })).toMatchObject({
+            collectBy: "ONE_TIME",
+            reason: "ABOVE_TOP_STEP",
+        });
+        expect(() => one({ autopay: "CARD" })).toThrow(CheckoutRefused);
+    });
+
+    it("A1: a yearly plan's first pack bill (ADDONS, at the plan's floor) is a setup, or once when chosen off", () => {
+        const pack = sampleBill({
+            kind: "FIRST",
+            stream: "ADDONS",
+            cycle: "year",
+            cycleStart: "2030-10-01",
+            addons: [{ addonId: PACK, quantity: 1 }],
+            offer: { offerId: "sample-launch", endsOn: "2030-09-01" },
+        });
+        expect(pack.totals.totalPaise).toBe(3_894);
+        expect(one({ bill: pack })).toMatchObject({
+            collectBy: "SETUP",
+            stepPaise: 20_000,
+        });
+        expect(one({ bill: pack, autopay: "OFF" })).toMatchObject({
+            collectBy: "ONE_TIME",
+            reason: "CHOSEN_OFF",
+        });
     });
 });

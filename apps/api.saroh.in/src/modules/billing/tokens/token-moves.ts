@@ -117,6 +117,48 @@ export async function scheduleChangeInTx(
 }
 
 /**
+ * A move waiting for the cycle end called off by choosing the plan held
+ * again (U16 Y4: back to the yearly plan): the OPEN renewal bill with no
+ * charge is frozen again without it. Once that bill's charge is with
+ * Razorpay the move stands (`RenewalInFlight`).
+ */
+export async function cancelPendingInTx(
+    tx: Tx,
+    organizationId: string,
+    now: Date,
+): Promise<void> {
+    const sub = await lockSubInTx(tx, organizationId);
+    const collecting = (await openBillsInTx(tx, organizationId)).find(
+        (b) =>
+            b.kind === "RENEWAL" &&
+            b.stream === "PLAN" &&
+            b.charges.some(chargeInFlight),
+    );
+    if (collecting) {
+        throw new RenewalInFlight(istDayOf(collecting.cycleStart));
+    }
+    await tx.subscription.update({
+        where: { id: sub.id },
+        data: { pendingPlanId: null, pendingFrom: null },
+    });
+    await refreezeOpenBillsInTx(tx, organizationId, now);
+}
+
+/**
+ * A yearly plan's packs that no add-on bill paid for (U16 Y3b) dropped at
+ * once: nothing was charged for them, so nothing waits for a cycle end.
+ */
+export async function dropUnbilledAddonsInTx(
+    tx: Tx,
+    organizationId: string,
+): Promise<void> {
+    const sub = await lockSubInTx(tx, organizationId);
+    await tx.subscriptionAddon.deleteMany({
+        where: { subscriptionId: sub.id },
+    });
+}
+
+/**
  * To Free (R30): the plan runs to its cycle end, then Free; nothing more
  * is charged, so the OPEN renewal bill is voided and autopay ends at once.
  * In payment due, Free now and the open bill cancelled. A renewal being

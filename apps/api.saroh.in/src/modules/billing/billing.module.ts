@@ -66,6 +66,7 @@ import {
 import { billingProviderFactoryProvider } from "./providers/provider.factory";
 import { SarohInvoicesService } from "./saroh-invoices.service";
 import { SubscriptionsService } from "./subscriptions.service";
+import { BillsController } from "./tokens/bills.controller";
 import { TokenCheckoutService } from "./tokens/token-checkout.service";
 import { UpgradePromptsService } from "./upgrade-prompts";
 import { UpgradePromptsController } from "./upgrade-prompts.controller";
@@ -137,6 +138,8 @@ const CHAIN_CHECK_MS = 6 * 60 * 60 * 1000;
         BusinessBillingProfileController,
         // An upgrade prompt shown or pressed (#1197, DEC-187).
         UpgradePromptsController,
+        // Saroh's own bills: Set up autopay (billing map U16; U8 adds its routes).
+        BillsController,
     ],
     providers: [
         PlansService,

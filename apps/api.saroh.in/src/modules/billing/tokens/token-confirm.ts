@@ -15,6 +15,7 @@ import { catalogPlanIdForKey } from "@saroh/pricing-catalog";
 import type { OrganizationContext } from "../../../common/types/organization-context";
 import type { CommissionQueue } from "../../commission/commission-queue";
 import type { IstDay } from "../bill-dates";
+import { addDays } from "../bill-dates";
 import { rupees } from "../double-charge";
 import { periodBillSchema } from "../period-bill";
 import type {
@@ -26,8 +27,13 @@ import { holdXactLock } from "../xact-lock";
 import type { CaptureOutcome } from "./bill-capture";
 import { applyBillCaptureInTx } from "./bill-capture";
 import { billingCycleLock } from "./bills";
+import { applyMandateCheckCaptureInTx } from "./token-check";
+import type { TokenQuoteView } from "./token-checkout-rules";
 import { day } from "./token-checkout-rules";
+import { packsNext } from "./token-quote";
 import { currentTokenInTx, markTokenForCancelInTx } from "./tokens";
+
+export { applyMandateCheckCaptureInTx } from "./token-check";
 
 const logger = new Logger("TokenConfirm");
 
@@ -64,6 +70,12 @@ export interface TokenConfirmView extends ConfirmView {
     refunding: boolean;
     /** The one line the page says (COPY). */
     message: string | null;
+    /**
+     * The payment this visit takes next (U16 Y3, Y1): a yearly plan paid
+     * with packs held and no add-on cycle running; the page offers it at
+     * once (the add-ons PUT with the quantity held starts it).
+     */
+    next: { kind: "ADDONS"; quote: TokenQuoteView } | null;
 }
 
 export interface ConfirmDeps {
@@ -86,6 +98,7 @@ const nothing = (
     nextBill: null,
     refunding: false,
     message: null,
+    next: null,
     ...over,
 });
 
@@ -114,7 +127,22 @@ export async function confirmTokenCheckout(
               include: { bill: { include: { plan: true } } },
               orderBy: { createdAt: "desc" },
           });
-    if (!charge?.providerOrderId) return nothing("none");
+    if (!charge?.providerOrderId) {
+        // Set up autopay's ₹1 check (U16): a setup order with no bill.
+        const check = await prisma.sarohMandate.findFirst({
+            where: {
+                organizationId: ctx.organizationId,
+                setupBillId: null,
+                ...(returned.razorpay_order_id
+                    ? { setupOrderId: returned.razorpay_order_id }
+                    : { status: "PENDING", setupOrderId: { not: null } }),
+            },
+            orderBy: { createdAt: "desc" },
+        });
+        return check?.setupOrderId
+            ? confirmMandateCheck(ctx, check.setupOrderId, returned, deps)
+            : nothing("none");
+    }
     const { bill } = charge;
     const plan = {
         id: catalogPlanIdForKey(bill.plan.key) ?? bill.plan.key,
@@ -197,7 +225,7 @@ export async function confirmTokenCheckout(
     switch (outcome.outcome) {
         case "APPLIED":
         case "ALREADY_APPLIED":
-            return completed(ctx.organizationId, bill.id, base);
+            return completed(ctx, bill.id, base, now);
         case "MISMATCH":
             return nothing("waiting", base);
         case "REFUND_CLAIMED":
@@ -212,12 +240,77 @@ export async function confirmTokenCheckout(
     }
 }
 
+/**
+ * The ₹1 check's confirm (U16): checked as a bill's return is, then the
+ * payment claimed for its refund. Autopay is never "on" here: the token
+ * flips on `token.confirmed` (U9).
+ */
+async function confirmMandateCheck(
+    ctx: OrganizationContext,
+    setupOrderId: string,
+    returned: CheckoutReturn,
+    deps: ConfirmDeps,
+): Promise<TokenConfirmView> {
+    if (returned.razorpay_payment_id || returned.razorpay_signature) {
+        const ok = await deps.tokens.verifyReturn({
+            providerOrderId: setupOrderId,
+            providerPaymentId: returned.razorpay_payment_id ?? "",
+            signature: returned.razorpay_signature ?? "",
+        });
+        if (!ok)
+            throw new BadRequestException("We couldn't check that payment.");
+    }
+    if (!deps.allowed) return nothing("waiting");
+    let found: FoundTokenCharge;
+    try {
+        found = await deps.tokens.findCharge({
+            organizationId: ctx.organizationId,
+            providerOrderId: setupOrderId,
+        });
+    } catch {
+        return nothing("waiting");
+    }
+    if (found.status === "FAILED") return nothing("failed");
+    if (
+        found.status !== "SUCCEEDED" ||
+        !found.providerPaymentId ||
+        typeof found.amountPaise !== "number"
+    ) {
+        return nothing("waiting");
+    }
+    if (
+        returned.razorpay_payment_id &&
+        returned.razorpay_payment_id !== found.providerPaymentId
+    ) {
+        throw new ConflictException(
+            "That payment doesn't belong to this checkout.",
+        );
+    }
+    const payment = {
+        providerOrderId: setupOrderId,
+        providerPaymentId: found.providerPaymentId,
+        amountPaise: found.amountPaise,
+        currency: found.currency ?? "INR",
+    };
+    await prisma.$transaction((tx) =>
+        applyMandateCheckCaptureInTx(tx, payment),
+    );
+    return nothing("completed", {
+        autopay: "SETTING_UP",
+        refunding: true,
+        message:
+            "Autopay is being set up. It's on once your bank or UPI app confirms it.",
+    });
+}
+
 /** A paid checkout's answer: how autopay stands and the next bill. */
 async function completed(
-    organizationId: string,
+    ctx: OrganizationContext,
     billId: string,
     base: { plan: { id: string; name: string }; billId: string },
+    now: Date,
 ): Promise<TokenConfirmView> {
+    const { organizationId } = ctx;
     const bill = await prisma.sarohBill.findUniqueOrThrow({
         where: { id: billId },
     });
@@ -233,6 +326,7 @@ async function completed(
         pb.next.renewalTotalPaise !== null
             ? { on: pb.period.cycleEnd, totalPaise: pb.next.renewalTotalPaise }
             : null;
+    const yearly = pb.stream === "PLAN" && pb.cycle === "year";
     return nothing("completed", {
         ...base,
         autopay,
@@ -240,7 +334,10 @@ async function completed(
         message:
             autopay === "SETTING_UP"
                 ? `You're on ${base.plan.name}. Autopay is being set up; we'll show it here once your bank or UPI app confirms it.`
-                : `Done. Next bill ${rupees(nextBill?.totalPaise ?? 0)} on ${day(pb.period.cycleEnd)}${autopay === "UNCHANGED" ? " by autopay" : ""}.`,
+                : yearly
+                  ? `Done. Paid to ${day(addDays(pb.period.cycleEnd, -1))}.`
+                  : `Done. Next bill ${rupees(nextBill?.totalPaise ?? 0)} on ${day(pb.period.cycleEnd)}${autopay === "UNCHANGED" ? " by autopay" : ""}.`,
+        next: yearly ? await packsNext(ctx, now) : null,
     });
 }
 
@@ -270,7 +367,9 @@ async function queueCommission(
  *
  * 1. A FIRST or CHANGE bill above the top step (R37, owner rule a): the
  *    current token is marked `ABOVE_TOP_STEP`.
- * 2. (U16: monthly → yearly.) 3. (U8: the year-end merge.)
+ * 2. Monthly → yearly (U16 Y3, owner rule d): the monthly plan's token
+ *    is marked `PLAN_ENDED`; a yearly plan has no autopay.
+ * 3. (U8: the year-end merge.)
  * 4. Otherwise nothing: a setup's token flips on `token.confirmed` (U9);
  *    a one-time bill within the step leaves the current token renewing.
  */
@@ -300,6 +399,21 @@ export async function afterBillCaptured(
             current
         ) {
             await markTokenForCancelInTx(tx, current.id, "ABOVE_TOP_STEP", now);
+        }
+        if (
+            bill.kind === "CHANGE" &&
+            bill.stream === "PLAN" &&
+            bill.cycle === "year" &&
+            bill.creditedBillId &&
+            current
+        ) {
+            const credited = await tx.sarohBill.findUnique({
+                where: { id: bill.creditedBillId },
+                select: { cycle: true },
+            });
+            if (credited?.cycle === "month") {
+                await markTokenForCancelInTx(tx, current.id, "PLAN_ENDED", now);
+            }
         }
     });
 }

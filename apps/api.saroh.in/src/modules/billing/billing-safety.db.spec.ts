@@ -45,6 +45,7 @@ import { BillingWebhookService } from "./billing-webhook.service";
 import { CheckoutService } from "./checkout.service";
 import {
     BILLING_REFUND_TYPE,
+    recordDoubleChargeInTx,
     REFUND_AUDIT_ACTION,
     REFUNDED_AUDIT_ACTION,
 } from "./double-charge";
@@ -530,6 +531,82 @@ describe("a payment on a checkout Saroh dropped (owner, 17 Oct 2026)", () => {
             made.expiresAt.getTime() - made.createdAt.getTime(),
         ).toBeGreaterThan(23 * HOUR);
         expect(fake.createCalls.at(-1)?.expireBy).toEqual(made.expiresAt);
+    });
+});
+
+describe("Set up autopay's ₹1 check refund (billing map U16, DEC-064)", () => {
+    const quietLog = { error: () => undefined, warn: () => undefined };
+    const emailsOf = async (organizationId: string) =>
+        (
+            await prisma.job.findMany({
+                where: { type: BILLING_EMAIL_TYPE, organizationId },
+            })
+        ).filter(
+            (j) =>
+                (j.payload as { kind?: string }).kind ===
+                "DOUBLE_CHARGE_REFUNDED",
+        );
+
+    async function refunded(customerReason?: "AUTOPAY_CHECK", refuse = false) {
+        const ctx = await business();
+        seq += 1;
+        const paymentId = `pay_chk_${seq}`;
+        await prisma.$transaction((tx) =>
+            recordDoubleChargeInTx(tx, quietLog, {
+                organizationId: ctx.organizationId,
+                provider: "RAZORPAY",
+                providerSubscriptionId: `order_chk_${seq}`,
+                providerPaymentId: paymentId,
+                amountPaise: 100,
+                reason: customerReason
+                    ? "Autopay check (DEC-064)"
+                    : "charged twice",
+                ...(customerReason ? { customerReason } : {}),
+            }),
+        );
+        const job = await prisma.job.findFirstOrThrow({
+            where: {
+                type: BILLING_REFUND_TYPE,
+                organizationId: ctx.organizationId,
+            },
+        });
+        if (refuse) fake.refunds.failNext("REFUSED");
+        await new DoubleChargeRefundHandler(factory).handle(job);
+        return { ctx, paymentId };
+    }
+
+    it("an AUTOPAY_CHECK refund never sends DOUBLE_CHARGE_REFUNDED; its audit row says so", async () => {
+        const { ctx, paymentId } = await refunded("AUTOPAY_CHECK");
+        expect(fake.refunds.refunded.map((r) => r.providerPaymentId)).toEqual([
+            paymentId,
+        ]);
+        expect(await emailsOf(ctx.organizationId)).toHaveLength(0);
+        expect(
+            await prisma.adminAuditEvent.findFirstOrThrow({
+                where: {
+                    action: REFUNDED_AUDIT_ACTION,
+                    targetId: paymentId,
+                },
+            }),
+        ).toMatchObject({ reason: "Autopay check refunded (DEC-064)" });
+        const told = await notes(ctx.organizationId);
+        expect(told.map((n) => n.body).join(" ")).not.toContain(
+            "charged the business twice",
+        );
+    });
+
+    it("an old double charge still sends it", async () => {
+        const { ctx } = await refunded();
+        expect(await emailsOf(ctx.organizationId)).toHaveLength(1);
+    });
+
+    it("an AUTOPAY_CHECK refund refused: the by-hand note's own words", async () => {
+        const { ctx, paymentId } = await refunded("AUTOPAY_CHECK", true);
+        const told = await notes(ctx.organizationId);
+        expect(told).toHaveLength(1);
+        expect(told[0]!.body).toContain(
+            `Refund payment ${paymentId} (the ₹1 autopay check) in Razorpay by hand. Its autopay setup is unaffected.`,
+        );
     });
 });
 

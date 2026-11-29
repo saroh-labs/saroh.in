@@ -5,12 +5,12 @@
 import { getMetadataStorage } from "class-validator";
 
 import { ChangePlanDto, SetAddonDto } from "../dto";
-import { ConfirmCheckoutDto } from "./dto";
+import { ConfirmCheckoutDto, SetUpAutopayDto } from "./dto";
 
 const AMOUNT_LIKE = /paise|cents|amount|price|total/i;
 
 describe("token checkout DTOs (billing map U7)", () => {
-    it.each([ChangePlanDto, SetAddonDto, ConfirmCheckoutDto])(
+    it.each([ChangePlanDto, SetAddonDto, ConfirmCheckoutDto, SetUpAutopayDto])(
         "%p has no amount-like property",
         (dto) => {
             const names = getMetadataStorage()

@@ -85,11 +85,12 @@ export class FakeBillingTokens implements BillingTokenCapability {
         providerPaymentId: string,
         amountPaise: number,
         status: "SUCCEEDED" | "FAILED" | "PENDING" = "SUCCEEDED",
+        currency = "INR",
     ): void {
         this.paid.set(providerOrderId, {
             status,
             providerPaymentId,
-            ...(status === "SUCCEEDED" ? { amountPaise, currency: "INR" } : {}),
+            ...(status === "SUCCEEDED" ? { amountPaise, currency } : {}),
         });
     }
 

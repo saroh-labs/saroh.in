@@ -1,4 +1,10 @@
-import { IsOptional, IsString, Matches, MaxLength } from "class-validator";
+import {
+    IsIn,
+    IsOptional,
+    IsString,
+    Matches,
+    MaxLength,
+} from "class-validator";
 
 /**
  * `POST …/billing/checkout/confirm` (billing map U7): what Razorpay's
@@ -23,4 +29,14 @@ export class ConfirmCheckoutDto {
     @MaxLength(64)
     @Matches(/^[a-f0-9]{64}$/i)
     razorpay_signature?: string;
+}
+
+/**
+ * `POST …/billing/autopay/set-up` (billing map U16): how the business
+ * approves its next bills. Nothing else, never an amount: the limit is the
+ * next bill's autopay step, worked out by Saroh.
+ */
+export class SetUpAutopayDto {
+    @IsIn(["UPI", "CARD"], { message: "method must be UPI or CARD" })
+    method!: "UPI" | "CARD";
 }

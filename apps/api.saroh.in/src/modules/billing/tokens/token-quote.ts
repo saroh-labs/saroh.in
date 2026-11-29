@@ -11,6 +11,7 @@ import {
     addonOfferedOn,
     autopayStepsOf,
     catalogPlanIdForKey,
+    planYearlySold,
 } from "@saroh/pricing-catalog";
 
 import type { OrganizationContext } from "../../../common/types/organization-context";
@@ -36,17 +37,21 @@ import type {
 import {
     changeKind,
     CheckoutRefused,
-    chooseCheckoutCollection,
+    chooseOneTimeCollection,
     collectWords,
     COUPON_FIRST_ONLY,
     day,
-    HandToOneTime,
     OFFER_REFUSED,
+    oneTimeWords,
     postOfferFrom,
     priced,
-    yearlyNotHere,
+    yearlyNotSold,
 } from "./token-checkout-rules";
+import { billView, typedCoupon, yearEndBill } from "./token-one-time";
 import { currentTokenInTx } from "./tokens";
+import type { BillStream } from "./values";
+
+export { typedCoupon } from "./token-one-time";
 
 // ── Service ────────────────────────────────────────────────────────────
 
@@ -60,6 +65,47 @@ export interface Resolved {
     sub: CheckoutSub | null;
     addons: HeldAddon[];
     kind: TokenChangeKind;
+    /** A yearly plan's packs are their own stream (U16); absent, the plan's. */
+    stream?: BillStream;
+    /** The bill a paid kind freezes; absent, FIRST without a paid plan, else CHANGE. */
+    billKind?: "FIRST" | "CHANGE";
+}
+
+/** The bill a paid kind freezes: its kind, stream and cycle, and the holdings on it. */
+export function billOf(r: Resolved): {
+    kind: "FIRST" | "CHANGE";
+    stream: BillStream;
+    cycle: "month" | "year";
+    addons: HeldAddon[];
+} {
+    const stream = r.stream ?? "PLAN";
+    const cycle =
+        stream === "PLAN" && r.target.interval === "year" ? "year" : "month";
+    return {
+        kind: r.billKind ?? (paidSub(r.sub) ? "CHANGE" : "FIRST"),
+        stream,
+        cycle,
+        // A yearly plan's bill never carries packs: they are the ADDONS stream's (U4).
+        addons: cycle === "year" ? [] : r.addons,
+    };
+}
+
+/** A yearly plan's packs as a checkout of the ADDONS stream: FIRST unless an add-on cycle is running. */
+export function addonsResolved(
+    r: Pick<Resolved, "target" | "planId" | "row" | "catalog" | "sub">,
+    addons: HeldAddon[],
+    now: Date,
+): Resolved {
+    const running =
+        (r.sub?.addonPeriodEnd?.getTime() ?? 0) > now.getTime() &&
+        r.sub?.billingCycle === "year";
+    return {
+        ...r,
+        addons,
+        kind: "CHANGE",
+        stream: "ADDONS",
+        billKind: running ? "CHANGE" : "FIRST",
+    };
 }
 
 export type CheckoutSub = Prisma.SubscriptionGetPayload<{
@@ -130,6 +176,13 @@ export async function resolveChange(
     }
     const planId = catalogPlanIdForKey(target.key) ?? input.plan;
     const catalog = await catalogueOfVersion(prisma, target.version);
+    if (
+        target.interval === "year" &&
+        catalog &&
+        !planYearlySold(catalog, planId)
+    ) {
+        throw yearlyNotSold();
+    }
     const paid = paidSub(sub);
     // Held packs go with the plan, where the plan offers them.
     const addons = paid
@@ -171,12 +224,17 @@ export function preview(
     couponCode: string | undefined,
     now: Date,
 ): Promise<Preview> {
+    const shape = billOf(r);
     return prisma.$transaction(async (tx) => {
         const request: BillInputsRequest = {
             organizationId,
-            kind: r.kind === "NEW" ? "FIRST" : "CHANGE",
-            stream: "PLAN",
-            target: { planId: r.planId, cycle: "month", addons: r.addons },
+            kind: shape.kind,
+            stream: shape.stream,
+            target: {
+                planId: r.planId,
+                cycle: shape.cycle,
+                addons: shape.addons,
+            },
             changeOn: istDayOf(now),
             couponCode,
             now,
@@ -187,7 +245,16 @@ export function preview(
                 ? await launchOfferTakenInTx(tx, organizationId, now)
                 : null;
         const offer = input.offer ?? (taken ? null : context.offerCandidate);
-        const pb = priced(() => periodBill({ ...input, offer }));
+        // Y3's packs are quoted before the move: on the plan they move to.
+        const plan =
+            shape.stream === "ADDONS" && r.catalog
+                ? {
+                      planId: r.planId,
+                      catalog: r.catalog,
+                      catalogueVersion: r.row.version,
+                  }
+                : {};
+        const pb = priced(() => periodBill({ ...input, ...plan, offer }));
         const { current } = await currentTokenInTx(tx, organizationId);
         const party = await readBillingParty(tx, organizationId);
         const catalog = await catalogueOfVersion(tx, pb.catalogueVersion);
@@ -228,6 +295,7 @@ export async function quoteOf(
         // shortcut: the DEC-114 list (R33) is U11's to show; empty until it reads the over-limit measure.
         pausesOnMove: [],
         message: null,
+        then: null,
         registeredAddress: details.registeredAddress,
         // A profile is its owner's (R2): only those who change what the business pays see which.
         billingDetails: allows(ctx, "billing:manage")
@@ -240,6 +308,20 @@ export async function quoteOf(
         view.message = view.effectiveOn
             ? `From ${day(view.effectiveOn)} you're on ${r.target.name}. Nothing is charged now.`
             : null;
+        if (
+            view.effectiveOn &&
+            r.sub?.billingCycle === "year" &&
+            r.target.interval === "month"
+        ) {
+            // Y4: the merged monthly bill from the year's end, as U8 freezes it (U4 rule 1c).
+            const merged = await yearEndBill(
+                ctx.organizationId,
+                r.target.id,
+                now,
+            );
+            view.bill = billView(merged);
+            view.message = `From ${day(view.effectiveOn)} you're on ${r.target.name} monthly.${heldOf(r.sub).length > 0 ? " Your packs join that bill, with credit for their unused days." : ""} Nothing is charged now.`;
+        }
     }
     if (r.kind === "TO_FREE") {
         const end = r.sub?.currentPeriodEnd;
@@ -250,28 +332,21 @@ export async function quoteOf(
                 ? "You're on Free now. The open bill is cancelled."
                 : `${r.sub?.plan.name ?? "Your plan"} stays until ${day(addDays(view.effectiveOn, -1))}, then Free. Nothing more is charged.`;
     }
-    if (r.kind !== "NEW" && r.kind !== "UPGRADE" && r.kind !== "CHANGE") {
+    if (
+        r.kind !== "NEW" &&
+        r.kind !== "UPGRADE" &&
+        r.kind !== "CHANGE" &&
+        r.kind !== "YEARLY"
+    ) {
         return view;
     }
+    const shape = billOf(r);
     const typed = input.coupon?.trim() ? input.coupon.trim() : undefined;
-    const couponFirstOnly = typed !== undefined && r.kind !== "NEW";
-    const p = await preview(
-        ctx.organizationId,
-        r,
-        couponFirstOnly ? undefined : typed,
-        now,
-    );
+    const coupon = await typedCoupon(ctx.organizationId, typed, shape.kind);
+    const couponFirstOnly = coupon.refused;
+    const p = await preview(ctx.organizationId, r, coupon.code, now);
     const { pb } = p;
-    view.bill = {
-        lines: pb.lines.map((l) => ({
-            kind: l.kind,
-            description: l.description,
-            amountPaise: l.amountPaise,
-        })),
-        totals: pb.totals,
-        cycleStart: pb.period.cycleStart,
-        cycleLast: addDays(pb.period.cycleEnd, -1),
-    };
+    view.bill = billView(pb);
     const from = postOfferFrom(pb, p.offerEndsOn);
     view.next = {
         renewalOn: pb.period.cycleEnd,
@@ -291,10 +366,25 @@ export async function quoteOf(
             why: couponFirstOnly ? COUPON_FIRST_ONLY : null,
         };
     }
+    // Y3: a monthly plan's packs move to their own monthly bill, paid next in this visit.
+    const was =
+        r.sub && paidSub(r.sub)
+            ? r.sub.billingCycle === "year"
+                ? "year"
+                : "month"
+            : "NONE";
+    if (shape.cycle === "year" && was === "month" && r.addons.length > 0) {
+        view.then = await quoteOf(
+            ctx,
+            addonsResolved(r, r.addons, now),
+            { autopay: input.autopay },
+            now,
+        );
+    }
     try {
-        const c = chooseCheckoutCollection({
+        const c = chooseOneTimeCollection({
             bill: pb,
-            kind: r.kind === "NEW" ? "FIRST" : "CHANGE",
+            kind: shape.kind,
             autopay: input.autopay ?? "UPI",
             current: p.current,
             hasPhone: p.hasPhone,
@@ -306,9 +396,14 @@ export async function quoteOf(
             reason: c.reason,
             problem: null,
         };
-        view.message = collectWords(c, pb, p.steps[p.steps.length - 1] ?? null);
+        view.message =
+            oneTimeWords(
+                c,
+                pb,
+                was,
+                view.then?.bill?.totals.totalPaise ?? null,
+            ) ?? collectWords(c, pb, p.steps[p.steps.length - 1] ?? null);
     } catch (error) {
-        if (error instanceof HandToOneTime) throw yearlyNotHere();
         if (!(error instanceof CheckoutRefused)) throw error;
         view.collect = {
             by: "SETUP",
@@ -320,8 +415,32 @@ export async function quoteOf(
     return view;
 }
 
-/**
- * Before any paid bill (DEC-068): the business may start a charge, and
- * who it bills is whole, with what was missing saved to its profile.
- * Returns the profile's id.
- */
+/** After a yearly plan's bill: its held packs with no add-on cycle running, quoted as their FIRST bill. */
+export async function packsNext(
+    ctx: OrganizationContext,
+    now: Date,
+): Promise<{ kind: "ADDONS"; quote: TokenQuoteView } | null> {
+    const sub = await readSub(ctx.organizationId);
+    const held = heldOf(sub);
+    const planId = sub ? catalogPlanIdForKey(sub.plan.key) : null;
+    if (
+        !sub ||
+        !planId ||
+        held.length === 0 ||
+        (sub.addonPeriodEnd?.getTime() ?? 0) > now.getTime()
+    ) {
+        return null;
+    }
+    const r = addonsResolved(
+        {
+            target: { ...sub.plan, hidden: false },
+            planId,
+            row: sub.plan,
+            catalog: await catalogueOfVersion(prisma, sub.plan.version),
+            sub,
+        },
+        held,
+        now,
+    );
+    return { kind: "ADDONS", quote: await quoteOf(ctx, r, {}, now) };
+}

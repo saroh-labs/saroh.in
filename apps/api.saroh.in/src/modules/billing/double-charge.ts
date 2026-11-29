@@ -50,6 +50,12 @@ export interface DoubleChargeRefundPayload {
     amountPaise: number | null;
     /** Why it is a double charge, in an operator's words. */
     reason: string;
+    /**
+     * What the business is told, when it isn't a double charge's words
+     * (billing map U16): `AUTOPAY_CHECK` is the ₹1 check of a Set up
+     * autopay, refunded with no email. U9 adds its values beside it.
+     */
+    customerReason?: "AUTOPAY_CHECK";
 }
 
 export const refundClaimKey = (provider: string, paymentId: string) =>
@@ -82,6 +88,7 @@ export async function recordDoubleChargeInTx(
         reason: string;
         /** What the event said happened; see below. */
         phase?: BillingEventPhase;
+        customerReason?: DoubleChargeRefundPayload["customerReason"];
     },
 ): Promise<void> {
     const where = providerName(input.provider);
@@ -144,6 +151,9 @@ export async function recordDoubleChargeInTx(
         providerSubscriptionId: input.providerSubscriptionId,
         amountPaise,
         reason: input.reason,
+        ...(input.customerReason
+            ? { customerReason: input.customerReason }
+            : {}),
     };
     await tx.job.create({
         data: {

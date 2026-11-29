@@ -49,6 +49,11 @@ export interface BillInputsRequest {
     /** FIRST and CHANGE: the day it starts; today when absent. */
     changeOn?: IstDay;
     couponCode?: string;
+    /**
+     * A RENEWAL quoted as if this Plan row were pending (U16 Y4's quote of
+     * the year-end merge before the move is written). Never on a freeze.
+     */
+    pendingPlanId?: string;
     /** REBILL: the bill it bills again. */
     rebillOf?: string;
     now: Date;
@@ -256,12 +261,17 @@ export async function billInputsInTx(
         if (!sub.currentPeriodEnd || !sub.anchorDay) {
             throw new Error("No plan cycle to renew");
         }
-        row = sub.pendingPlan ?? sub.plan;
+        const pending = request.pendingPlanId
+            ? await tx.plan.findUniqueOrThrow({
+                  where: { id: request.pendingPlanId },
+              })
+            : sub.pendingPlan;
+        row = pending ?? sub.plan;
         // Rule 1c: a monthly row waiting on a yearly plan ends the year in one merged bill.
         merge =
             sub.billingCycle === "year" &&
-            sub.pendingPlan !== null &&
-            sub.pendingPlan.interval === "month";
+            pending !== null &&
+            pending.interval === "month";
         cycleStart = istDayOf(sub.currentPeriodEnd);
         anchorDay = sub.anchorDay;
         if (row.interval === "year") addons = [];
@@ -346,8 +356,10 @@ export async function billInputsInTx(
         sub.offerId && sub.offerEndsAt
             ? { offerId: sub.offerId, endsOn: dayColumn(sub.offerEndsAt) }
             : null;
+    // A yearly plan's packs never take an offer of their own: only the plan's stamp (rule 3).
     const offerCandidate =
         kind === "FIRST" &&
+        stream === "PLAN" &&
         !offer &&
         catalog.offer &&
         offerEligible(catalog.offer, cycleStart)

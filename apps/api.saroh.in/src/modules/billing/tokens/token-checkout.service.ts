@@ -67,6 +67,8 @@ import { assertSarohSells } from "../saroh-bills";
 import { SarohInvoicesService } from "../saroh-invoices.service";
 import { applyFreeBillInTx } from "./bill-capture";
 import { freezeBillInTx } from "./bills";
+import type { AutopaySetUpView } from "./token-autopay";
+import { setUpAutopay } from "./token-autopay";
 import type {
     AutopayChoice,
     CheckoutCollection,
@@ -75,30 +77,41 @@ import type {
     TokenQuoteView,
 } from "./token-checkout-rules";
 import {
-    chooseCheckoutCollection,
+    chooseOneTimeCollection,
     COUPON_FIRST_ONLY,
+    globalCardsOff,
     plainRefusal,
     priced,
     sameCollection,
     sameHoldings,
     START_FAILED,
-    yearlyNotHere,
 } from "./token-checkout-rules";
 import { afterBillCaptured, confirmTokenCheckout } from "./token-confirm";
-import { scheduleChangeInTx, toFreeInTx } from "./token-moves";
+import {
+    cancelPendingInTx,
+    dropUnbilledAddonsInTx,
+    scheduleChangeInTx,
+    toFreeInTx,
+} from "./token-moves";
 import type { Resolved } from "./token-quote";
 import {
+    addonsResolved,
+    billOf,
     heldOf,
     paidSub,
     quoteOf,
     readSub,
     resolveChange,
+    typedCoupon,
 } from "./token-quote";
 import {
     currentTokenInTx,
     failPendingSetupInTx,
     TOKEN_PROVIDER,
 } from "./tokens";
+
+/** U16's chooser, beside U7's (the contract names this file). */
+export { chooseOneTimeCollection } from "./token-checkout-rules";
 
 // ── Service ────────────────────────────────────────────────────────────
 
@@ -205,12 +218,24 @@ export class TokenCheckoutService {
         const r = await resolveChange(this.plans, ctx, input, now);
         const quote = await quoteOf(ctx, r, input, now);
         switch (r.kind) {
-            case "NONE":
+            case "NONE": {
+                // The plan held, chosen again: a move waiting for the cycle end is called off (Y4).
+                if (r.sub?.pendingPlanId && !r.sub.cancelAtPeriodEnd) {
+                    await prisma.$transaction((tx) =>
+                        cancelPendingInTx(tx, ctx.organizationId, now),
+                    );
+                    return {
+                        kind: r.kind,
+                        quote,
+                        billId: null,
+                        effectiveOn: null,
+                        handoff: null,
+                    };
+                }
                 throw new ConflictException(
                     `You're already on ${r.target.name}.`,
                 );
-            case "YEARLY":
-                throw yearlyNotHere();
+            }
             case "TO_FREE": {
                 const effectiveOn = await prisma.$transaction((tx) =>
                     toFreeInTx(tx, ctx.organizationId, r.target.id, now),
@@ -255,8 +280,12 @@ export class TokenCheckoutService {
                 };
             }
         }
-        const typed = input.coupon?.trim() ? input.coupon.trim() : undefined;
-        if (typed && r.kind !== "NEW") {
+        const coupon = await typedCoupon(
+            ctx.organizationId,
+            input.coupon,
+            billOf(r).kind,
+        );
+        if (coupon.refused) {
             throw new BadRequestException({
                 message: COUPON_FIRST_ONLY,
                 details: { field: "coupon" },
@@ -264,7 +293,7 @@ export class TokenCheckoutService {
         }
         const profileId = await this.readyToCharge(ctx, input, billTo, now);
         return this.start(ctx, r, quote, {
-            couponCode: typed,
+            couponCode: coupon.code,
             autopay: input.autopay ?? "UPI",
             billingProfileId: profileId,
             now,
@@ -287,11 +316,25 @@ export class TokenCheckoutService {
         if (!paidSub(sub) || !sub) {
             throw new ConflictException("Add-ons come with a paid plan.");
         }
-        if (sub.billingCycle === "year") throw yearlyNotHere();
         const held = sub.addons.find((a) => a.addonId === addonId);
         const holding = held?.quantity ?? 0;
+        // A yearly plan's packs with no add-on cycle running are unpaid (U16 Y3b): any
+        // quantity is a FIRST add-on bill for what is then held, and none drops them now.
+        const unbilled =
+            sub.billingCycle === "year" &&
+            (sub.addonPeriodEnd?.getTime() ?? 0) <= now.getTime();
+        const addons = [
+            ...heldOf(sub).filter((a) => a.addonId !== addonId),
+            { addonId, quantity },
+        ].filter((a) => a.quantity > 0);
+        if (unbilled && addons.length === 0) {
+            await prisma.$transaction((tx) =>
+                dropUnbilledAddonsInTx(tx, ctx.organizationId),
+            );
+            return null;
+        }
         // Fewer waits for the cycle start; the same again undoes a removal asked earlier.
-        if (quantity <= holding) {
+        if (!unbilled && quantity <= holding) {
             if (
                 quantity === holding &&
                 (held?.pendingQuantity ?? null) === null
@@ -323,19 +366,18 @@ export class TokenCheckoutService {
                 details: { field: "quantity" },
             });
         }
-        const addons = [
-            ...heldOf(sub).filter((a) => a.addonId !== addonId),
-            { addonId, quantity },
-        ];
-        const r: Resolved = {
+        const base = {
             target: { ...sub.plan, hidden: false },
             planId,
             row: sub.plan,
             catalog,
             sub,
-            addons,
-            kind: "CHANGE",
         };
+        // A yearly plan's packs are their own monthly stream (U16 A1, A2).
+        const r: Resolved =
+            sub.billingCycle === "year"
+                ? addonsResolved(base, addons, now)
+                : { ...base, addons, kind: "CHANGE" };
         const quote = await quoteOf(ctx, r, { autopay }, now);
         const profileId = await this.readyToCharge(
             ctx,
@@ -347,6 +389,19 @@ export class TokenCheckoutService {
             autopay: autopay ?? "UPI",
             billingProfileId: profileId,
             now,
+        });
+    }
+
+    /** Set up or replace autopay with nothing owed: the ₹1 check (U16, R27). */
+    setUpAutopay(
+        ctx: OrganizationContext,
+        input: { method: "UPI" | "CARD" },
+        now: Date = new Date(),
+    ): Promise<AutopaySetUpView> {
+        return setUpAutopay(ctx, input, now, {
+            tokens: () => this.tokens(),
+            customerId: (id) => this.customerId(id),
+            keyId: this.providers.get(TOKEN_PROVIDER).publicKey?.() ?? null,
         });
     }
 
@@ -397,7 +452,7 @@ export class TokenCheckoutService {
     ): Promise<TokenChangeResult> {
         const { organizationId } = ctx;
         const { now } = s;
-        const kind = r.kind === "NEW" ? "FIRST" : "CHANGE";
+        const { kind, stream, cycle, addons } = billOf(r);
         const catalog = await catalogueOfVersion(prisma, r.row.version);
         const steps = catalog ? autopayStepsOf(catalog) : [];
         const party = await readBillingParty(prisma, organizationId);
@@ -428,10 +483,11 @@ export class TokenCheckoutService {
             const { current } = await currentTokenInTx(prisma, organizationId);
             const same =
                 open.kind === kind &&
+                open.stream === stream &&
                 open.planId === r.row.id &&
                 (open.expiresAt?.getTime() ?? 0) > now.getTime() &&
                 open.couponId === couponId &&
-                sameHoldings(periodBillSchema.parse(open.bill), r.addons) &&
+                sameHoldings(periodBillSchema.parse(open.bill), addons) &&
                 sameCollection(open, live, {
                     kind,
                     autopay: s.autopay,
@@ -460,19 +516,15 @@ export class TokenCheckoutService {
                 {
                     organizationId,
                     kind,
-                    stream: "PLAN",
-                    target: {
-                        planId: r.planId,
-                        cycle: "month",
-                        addons: r.addons,
-                    },
+                    stream,
+                    target: { planId: r.planId, cycle, addons },
                     changeOn: istDayOf(now),
                     couponCode: s.couponCode,
                     now,
                 },
                 (pb) => {
                     chosen = priced(() =>
-                        chooseCheckoutCollection({
+                        chooseOneTimeCollection({
                             bill: pb,
                             kind,
                             autopay: s.autopay,
@@ -702,6 +754,8 @@ export class TokenCheckoutService {
                         now,
                     );
             });
+            // Dollars are taken by international cards only: off in Razorpay's test mode.
+            if (bill.currency !== "INR") throw globalCardsOff();
             throw new ConflictException({
                 message: plainRefusal(error.message) ?? START_FAILED,
                 details: { reason: "provider-refused" },
