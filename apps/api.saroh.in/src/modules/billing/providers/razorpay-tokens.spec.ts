@@ -247,11 +247,22 @@ describe("createSetup", () => {
 });
 
 describe("the flag comes first", () => {
-    it("off: setup, bill order, prepare and charge refused before the keys are read", async () => {
+    it("off: a new setup is refused before the keys are read", async () => {
         flags.isEnabled.mockResolvedValue(false);
         const read = jest.spyOn(secrets, "platformRazorpayCredentials");
-        for (const p of [
-            tokens.createSetup(SETUP),
+        const err = await failure(tokens.createSetup(SETUP));
+        expect(err.kind).toBe("REFUSED");
+        expect(err.message).toBe("Saroh billing by token is off");
+        expect(read).not.toHaveBeenCalled();
+        expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("off: a bill order for a business already on tokens is still made, without asking", async () => {
+        flags.isEnabled.mockResolvedValue(false);
+        fetchMock
+            .mockReturnValueOnce(answer(200, { items: [] }))
+            .mockReturnValueOnce(answer(200, { id: ORDER }));
+        await expect(
             tokens.createBillOrder({
                 organizationId: ORG,
                 billId: BILL,
@@ -259,15 +270,8 @@ describe("the flag comes first", () => {
                 amountPaise: 9_824,
                 currency: "INR",
             }),
-            tokens.prepareCharge(PREP),
-            tokens.charge(CHARGE),
-        ]) {
-            const err = await failure(p);
-            expect(err.kind).toBe("REFUSED");
-            expect(err.message).toBe("Saroh billing by token is off");
-        }
-        expect(read).not.toHaveBeenCalled();
-        expect(fetchMock).not.toHaveBeenCalled();
+        ).resolves.toEqual({ providerOrderId: ORDER });
+        expect(flags.isEnabled).not.toHaveBeenCalled();
     });
 
     it("off: get, find and cancel still work, and never ask", async () => {

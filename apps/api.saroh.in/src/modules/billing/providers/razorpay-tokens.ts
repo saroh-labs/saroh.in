@@ -30,11 +30,11 @@ import { platformRazorpayCredentials } from "./platform-secrets";
 /**
  * Saroh billing on Razorpay tokens (billing map U6): the merchant mandate
  * adapter's HTTP code ({@link RazorpayMandates}) on Saroh's own platform
- * keys, with Saroh's receipts and notes. Set-up, bill orders, prepare and
- * charge wait on `SAROH_BILLING_TOKENS`, asked before the keys are read;
- * reading, finding, cancelling and verifying a return never do, so turning
- * the flag off strands no token. `RAZORPAY_AUTOPAY` is the merchants' flag
- * and is never asked here.
+ * keys, with Saroh's receipts and notes. Only a new set-up waits on
+ * `SAROH_BILLING_TOKENS`, asked before the keys are read. Bill orders,
+ * prepare and charge serve businesses already on tokens (debits are gated
+ * by U8's `SAROH_BILLING_TOKEN_CHARGES`), so turning sign-ups off strands no
+ * renewal. `RAZORPAY_AUTOPAY` is the merchants' flag and is never asked here.
  */
 
 /**
@@ -154,7 +154,6 @@ export class SarohRazorpayTokens implements BillingTokenCapability {
     async createBillOrder(
         input: BillOrderInput,
     ): Promise<{ providerOrderId: string }> {
-        await this.flagOn(input.organizationId);
         if (input.currency !== "INR" && input.currency !== "USD") {
             throw new BillingTokenError(
                 "REFUSED",
@@ -208,7 +207,6 @@ export class SarohRazorpayTokens implements BillingTokenCapability {
     async prepareCharge(
         input: PrepareTokenChargeInput,
     ): Promise<PreparedTokenCharge> {
-        await this.flagOn(input.organizationId);
         withinLimit(input.amountPaise, input.maxAmountPaise);
         const credentials = keys();
         const notice = TOKEN_NOTICE_MODE[input.method];
@@ -238,7 +236,6 @@ export class SarohRazorpayTokens implements BillingTokenCapability {
     }
 
     async charge(input: TokenChargeInput): Promise<TokenChargeResult> {
-        await this.flagOn(input.organizationId);
         withinLimit(input.amountPaise, input.maxAmountPaise);
         const credentials = keys();
         return mapped("charge", async () => {
