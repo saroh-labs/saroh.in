@@ -4,7 +4,11 @@ import { stateName } from "../invoices/gst-states";
 import type { PaperView } from "../invoices/invoice-paper-view";
 import { paperDay } from "../invoices/invoice-paper-view";
 import { pdfFileName, renderInvoicePdf } from "../invoices/invoice-pdf";
-import { paiseToRupees, SAROH_TIMEZONE } from "./saroh-invoice-terms";
+import {
+    isCreditKind,
+    paiseToRupees,
+    SAROH_TIMEZONE,
+} from "./saroh-invoice-terms";
 
 /**
  * A Saroh invoice as the paper the D16 renderer draws (`invoice-pdf.ts`),
@@ -189,13 +193,16 @@ export function sarohInvoicePaper(
                     ? `less ${money(l.discountPaise)} discount`
                     : null,
             ].filter(Boolean);
+            // A credit is stored negative (U17); the paper prints its minus.
+            const signed = (paise: number) =>
+                isCreditKind(l.kind) ? `−${money(-paise)}` : money(paise);
             return {
                 description: l.description,
                 sub: sub.join(" · "),
                 hsn: l.sac ?? "",
                 quantity: String(l.quantity),
-                rate: money(l.unitPaise),
-                amount: money(l.taxablePaise),
+                rate: signed(l.unitPaise),
+                amount: signed(l.taxablePaise),
             };
         }),
         sums: [
@@ -204,6 +211,12 @@ export function sarohInvoicePaper(
                       ["Before discount", money(invoice.subtotalPaise)],
                       ["Discount", `−${money(invoice.discountPaise)}`],
                   ] as [string, string][])
+                : []),
+            ...(invoice.creditPaise > 0
+                ? ([["Credit", `−${money(invoice.creditPaise)}`]] as [
+                      string,
+                      string,
+                  ][])
                 : []),
             ["Taxable value", money(invoice.taxablePaise)],
             ...(exported
