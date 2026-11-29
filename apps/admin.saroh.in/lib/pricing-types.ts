@@ -106,6 +106,11 @@ export interface AdminPricing {
      * (DEC-177), as the API's build has them. Absent from an older API.
      */
     styles?: FreeStyleChoices;
+    /**
+     * New checkouts are Saroh's own bills (`SAROH_BILLING_TOKENS`, U10):
+     * coupons need no Razorpay Offer id. Absent from an older API.
+     */
+    tokensOn?: boolean;
 }
 
 /** `GET /admin/pricing`'s `styles`: what the free lists can name. */

@@ -86,6 +86,8 @@ export interface OverrideRow {
     value: number | null;
     planKey: string | null;
     createdAt: Date;
+    /** Absent on a dry run's hypothetical row: from now. */
+    startsAt?: Date | null;
     expiresAt: Date | null;
     revokedAt: Date | null;
 }
@@ -104,6 +106,7 @@ export function toOverrides(rows: readonly OverrideRow[]): Override[] {
                       value: r.value,
                       planKey: r.planKey,
                       createdAt: r.createdAt,
+                      startsAt: r.startsAt ?? null,
                       expiresAt: r.expiresAt,
                       revokedAt: r.revokedAt,
                   },

@@ -1,8 +1,9 @@
-// @covers admin:/plans api:pricing
+// @covers admin:/plans api:pricing api:feature-flags
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 
 import { hiddenSideways } from "../fixtures/hidden-sideways";
+import { stamp } from "../fixtures/own-data";
 import { useSession } from "../fixtures/sessions";
 import { urls } from "../playwright.config";
 
@@ -230,6 +231,49 @@ test.describe("the launch offer", () => {
                     .getByRole("region", { name: "Launch offer" })
                     .getByLabel("Grow monthly offer price, before GST"),
             ).toHaveValue("150");
+        },
+    );
+});
+
+/**
+ * Coupons on Saroh's own bills (billing map U10, board 9): while
+ * `SAROH_BILLING_TOKENS` is on, a coupon needs no Razorpay Offer, so the
+ * field is gone. The switch is global, so this runs alone (`@serial`), turns
+ * it on through the console's own flag write and always turns it back off.
+ */
+test.describe("coupons without a Razorpay Offer", () => {
+    test(
+        "the new-coupon form has no Razorpay offer ID while the token switch is on",
+        { tag: "@serial" },
+        async ({ page }, testInfo) => {
+            await useSession(page, "staff");
+            const flip = (enabled: boolean) =>
+                page.request.put(
+                    `${urls.API_URL}/admin/flags/SAROH_BILLING_TOKENS`,
+                    {
+                        headers: { origin: urls.ADMIN_URL },
+                        data: {
+                            enabled,
+                            reason: "Browser test of coupons on tokens (U10)",
+                            idempotencyKey: `u10-coupons-${enabled}-${stamp(testInfo)}`,
+                        },
+                    },
+                );
+            const on = await flip(true);
+            expect(on.ok(), `switch on: ${await on.text()}`).toBe(true);
+            try {
+                await page.goto(`${urls.ADMIN_URL}/plans?tab=offers`);
+                await page.getByRole("button", { name: "New coupon" }).click();
+                await expect(
+                    page.getByLabel("Applies automatically"),
+                ).toBeVisible();
+                await expect(page.getByLabel("Razorpay offer ID")).toHaveCount(
+                    0,
+                );
+            } finally {
+                const off = await flip(false);
+                expect(off.ok(), `switch off: ${await off.text()}`).toBe(true);
+            }
         },
     );
 });

@@ -190,6 +190,23 @@ export type BillingEmailPayload =
           pendingFrom: string;
       }
     | {
+          /**
+           * A custom price Saroh agreed with a business on tokens rises
+           * (billing map U10, DEC-161): told today, at least 30 days ahead.
+           * Re-read when sent: an override revoked or replaced since says
+           * nothing.
+           */
+          kind: "PRICE_CHANGE";
+          variant: "custom";
+          organizationId: string;
+          subscriptionId: string;
+          overrideId: string;
+          /** When it starts, ISO: one email per override. */
+          startsAt: string;
+          /** The bill from then is above the current autopay limit. */
+          aboveToken: boolean;
+      }
+    | {
           kind: "MOVE_DOWN";
           organizationId: string;
           /** The inbox notice's once-only key: one email per notice. */
@@ -345,6 +362,15 @@ export function parseBillingEmailPayload(
             pauses: pausesOf(p),
             domain: domainOf(p),
         } as never;
+    }
+    if (
+        p.kind === "PRICE_CHANGE" &&
+        p.variant === "custom" &&
+        typeof p.subscriptionId === "string" &&
+        typeof p.overrideId === "string" &&
+        typeof p.startsAt === "string"
+    ) {
+        return { ...(p as object), aboveToken: p.aboveToken === true } as never;
     }
     if (
         p.kind === "PRICE_CHANGE" &&

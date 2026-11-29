@@ -79,6 +79,14 @@ export interface OfferPreview {
     then: string | null;
     subject: string | null;
     days: number | null;
+    /**
+     * A custom price on Saroh's own bills (U10, board 10): when it starts,
+     * whether after 30 days' notice, and whether the bill from then is above
+     * the business's autopay limit. Absent on the old path (applies now).
+     */
+    startsAt?: string;
+    notice?: boolean;
+    aboveAutopayLimit?: boolean;
 }
 
 /** What the dry run takes: the offer as filled in so far. */
@@ -231,6 +239,18 @@ export function previewLines(preview: OfferPreview): string[] {
     const lines = preview.changes.map(changeLine);
     if (preview.kind === "plan") {
         lines.push("Their price doesn't change.");
+    }
+    if (preview.kind === "price" && preview.startsAt) {
+        lines.push(
+            preview.notice
+                ? `Applies from ${formatDate(preview.startsAt)} (30 days' notice). The business is emailed today.`
+                : `Applies from the next cycle, ${formatDate(preview.startsAt)}.`,
+        );
+        if (preview.aboveAutopayLimit) {
+            lines.push(
+                "Above their autopay limit: they'll be asked to approve a higher limit, or pay by link.",
+            );
+        }
     }
     if (preview.kind !== "trial") {
         lines.push(endLine(preview));

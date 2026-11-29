@@ -128,6 +128,8 @@ export interface SarohSubscriptionRow {
     cancelAtPeriodEnd: boolean;
     freeChosenAt: string | null;
     pending: { plan: PlanBrief; from: string | null } | null;
+    /** `TOKENS`: Saroh's own bills (U10), no `sub_`. Absent from an older API. */
+    collection?: "TOKENS" | "SUBSCRIPTIONS" | null;
     provider: string | null;
     providerSubscriptionId: string | null;
     providerCustomerId: string | null;

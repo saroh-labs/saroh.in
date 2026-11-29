@@ -107,6 +107,15 @@ export interface OfferPreview {
      * (`POST …/limits`, `POST …/trial`), so it ends when this says.
      */
     days: number | null;
+    /**
+     * A custom price on Saroh's own bills (U10): when it starts, whether
+     * that is after 30 days' notice (higher; emailed today), and whether
+     * the bill from then is above the business's autopay limit. Absent
+     * on the old path, where a price applies at once.
+     */
+    startsAt?: string;
+    notice?: boolean;
+    aboveAutopayLimit?: boolean;
 }
 
 const NEEDS_OVERRIDE = "Your access doesn't cover giving offers.";

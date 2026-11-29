@@ -11,6 +11,7 @@ import type {
     CatalogueAccessService,
     WhatIf,
 } from "../billing/catalogue-access.service";
+import { collectionOf } from "../billing/tokens/collection";
 import { assertNotProviderManaged } from "./admin-lifecycle.service";
 import type { OfferChange, OfferDraft, OfferPreview } from "./admin-offers";
 import {
@@ -29,6 +30,10 @@ import {
     requiredEndDate,
     TRIAL_MAX_DAYS,
 } from "./admin-offers";
+import {
+    ENDS_BEFORE_IT_STARTS,
+    tokenPriceStartInTx,
+} from "./admin-token-price";
 
 /**
  * The dry run of a custom offer, or of Take away a module… (admin console
@@ -203,10 +208,41 @@ export async function previewOffer(
                 const before = await onCatalogue(access, organizationId, now);
                 const subscription = await prisma.subscription.findUnique({
                     where: { organizationId },
-                    select: { provider: true },
+                    select: {
+                        status: true,
+                        provider: true,
+                        providerSubscriptionId: true,
+                        collection: true,
+                        currentPeriodEnd: true,
+                        billingCycle: true,
+                        anchorDay: true,
+                    },
                 });
-                assertNotProviderManaged(subscription);
-                const after = await access.resolve(organizationId, now, {
+                // Saroh's own bills (U10): allowed, from its next cycle or after notice.
+                const start =
+                    subscription &&
+                    subscription.status !== "CANCELLED" &&
+                    collectionOf(subscription) === "TOKENS"
+                        ? await prisma.$transaction((tx) =>
+                              tokenPriceStartInTx(tx, {
+                                  organizationId,
+                                  sub: subscription,
+                                  nowPaise: before.pricePaise,
+                                  pricePaise: paise,
+                                  now,
+                              }),
+                          )
+                        : null;
+                if (!start) assertNotProviderManaged(subscription);
+                if (
+                    start &&
+                    expiresAt &&
+                    expiresAt.getTime() <= start.startsAt.getTime()
+                ) {
+                    throw new BadRequestException(ENDS_BEFORE_IT_STARTS);
+                }
+                const at = start ? start.startsAt : now;
+                const after = await access.resolve(organizationId, at, {
                     add: [
                         hypothetical(
                             organizationId,
@@ -228,6 +264,13 @@ export async function previewOffer(
                     then: null,
                     subject: before.planName,
                     days: null,
+                    ...(start
+                        ? {
+                              startsAt: start.startsAt.toISOString(),
+                              notice: start.notice,
+                              aboveAutopayLimit: start.aboveAutopayLimit,
+                          }
+                        : {}),
                 };
             }
             case "module":

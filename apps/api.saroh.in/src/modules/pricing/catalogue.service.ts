@@ -142,6 +142,11 @@ export interface AdminPricing {
      * (DEC-177), as this build has them.
      */
     styles: FreeStyleChoices;
+    /**
+     * `SAROH_BILLING_TOKENS` is on (billing map U10): new checkouts are
+     * Saroh's own bills, so a coupon needs no Razorpay Offer.
+     */
+    tokensOn: boolean;
 }
 
 /** `GET /admin/pricing/impact`. */
@@ -513,6 +518,7 @@ export class CatalogueService {
             usage,
             businesses: { total: businesses.length, measured: [...measured] },
             styles: freeStyleChoices(),
+            tokensOn: await this.flags.isEnabled(FlagKey.SAROH_BILLING_TOKENS),
         };
     }
 

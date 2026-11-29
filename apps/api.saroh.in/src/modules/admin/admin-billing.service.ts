@@ -19,6 +19,8 @@ import {
     REFUNDED_AUDIT_ACTION,
 } from "../billing/double-charge";
 import { renderSarohInvoicePdf } from "../billing/saroh-invoice-paper";
+import { collectionOf } from "../billing/tokens/collection";
+import type { Collection } from "../billing/tokens/values";
 import { teammateName } from "../saroh-leads/lead-views";
 import type {
     InvoiceStatus,
@@ -169,6 +171,8 @@ export interface AdminSubscriptionRow {
     /** When the owner chose to end it at the period's end. */
     freeChosenAt: string | null;
     pending: { plan: PlanBrief; from: string | null } | null;
+    /** How it pays Saroh (U10): `TOKENS` is Saroh's own bills, with no `sub_`. */
+    collection: Collection | null;
     provider: string | null;
     providerSubscriptionId: string | null;
     providerCustomerId: string | null;
@@ -1067,6 +1071,7 @@ export class AdminBillingService {
                           from: s.pendingFrom?.toISOString() ?? null,
                       }
                     : null,
+                collection: collectionOf(s),
                 provider: s.provider,
                 providerSubscriptionId: s.providerSubscriptionId,
                 providerCustomerId: s.providerCustomerId,

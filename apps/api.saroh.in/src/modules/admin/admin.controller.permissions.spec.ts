@@ -14,8 +14,10 @@ import { IDENTITY_ONLY } from "../../common/decorators/identity-only.decorator";
 import { REQUIRE_ADMIN_PERMISSIONS } from "../../common/decorators/require-admin-permission.decorator";
 import {
     AdminPermission,
+    AdminRole,
     ALL_ADMIN_PERMISSIONS,
     AWAITING_ENDPOINT,
+    permissionsFor,
 } from "./admin-permissions";
 import { AdminController } from "./admin.controller";
 import { AdminModule } from "./admin.module";
@@ -119,6 +121,23 @@ describe("AdminController permission assignments", () => {
         const route = routeHandlers().find((r) => r.name === name);
         return route ? permissionsOf(route.handler) : undefined;
     };
+
+    it("guards Saroh's own bills on a business (U10): read with saroh-billing:read, each write with saroh-billing:act; never Support", () => {
+        expect(perms("tokenBilling")).toEqual([
+            AdminPermission.SarohBillingRead,
+        ]);
+        for (const write of [
+            "addAdjustment",
+            "cancelAdjustment",
+            "sendPayLink",
+            "endAutopay",
+        ]) {
+            expect(perms(write)).toEqual([AdminPermission.SarohBillingAct]);
+        }
+        const support = permissionsFor([AdminRole.Support]);
+        expect(support).not.toContain(AdminPermission.SarohBillingRead);
+        expect(support).not.toContain(AdminPermission.SarohBillingAct);
+    });
 
     it("protects aggregate metrics with platform read", () => {
         expect(perms("getMetrics")).toEqual([AdminPermission.PlatformRead]);

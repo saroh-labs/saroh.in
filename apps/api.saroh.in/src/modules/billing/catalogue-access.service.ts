@@ -184,6 +184,7 @@ const OVERRIDE_SELECT = {
     value: true,
     planKey: true,
     createdAt: true,
+    startsAt: true,
     expiresAt: true,
     revokedAt: true,
 } as const;

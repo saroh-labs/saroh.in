@@ -16,6 +16,7 @@ import {
 import type { RenderedEmail } from "./billing-emails";
 import {
     autopayEndedEmail,
+    customPriceChangeEmail,
     domainEmail,
     doubleChargeRefundedEmail,
     firstMonthEndingEmail,
@@ -438,6 +439,7 @@ export class BillingEmailHandler {
         job: Job,
         p: Extract<BillingEmailPayload, { kind: "PRICE_CHANGE" }>,
     ): Promise<void> {
+        if ("variant" in p) return this.customPriceChange(job, p);
         const eventKey = `saroh-billing:price-change:${p.subscriptionId}:${p.pendingFrom}`;
         return this.once(job, p.organizationId, eventKey, async () => {
             const change = await priceChangeOf(prisma, p);
@@ -463,6 +465,46 @@ export class BillingEmailHandler {
                     change.currency,
                 ),
                 url: `${await appBaseOf(p.organizationId)}/settings/billing`,
+            });
+        });
+    }
+
+    /**
+     * A custom price rising on Saroh's own bills (billing map U10). Re-read:
+     * an override revoked, replaced or moved since says nothing.
+     */
+    private customPriceChange(
+        job: Job,
+        p: Extract<BillingEmailPayload, { variant: "custom" }>,
+    ): Promise<void> {
+        const eventKey = `saroh-billing:price-change:custom:${p.overrideId}:${p.startsAt}`;
+        return this.once(job, p.organizationId, eventKey, async () => {
+            const row = await prisma.entitlementOverride.findFirst({
+                where: {
+                    id: p.overrideId,
+                    organizationId: p.organizationId,
+                    kind: "price",
+                    revokedAt: null,
+                },
+                select: { value: true, startsAt: true },
+            });
+            if (
+                row?.value == null ||
+                row.startsAt?.toISOString() !== p.startsAt
+            ) {
+                return "price_change_gone";
+            }
+            const sub = await prisma.subscription.findUnique({
+                where: { organizationId: p.organizationId },
+                select: { plan: { select: { name: true, currency: true } } },
+            });
+            const currency = sub?.plan.currency ?? "INR";
+            const amount = moneyWordsMinor(row.value, currency);
+            return customPriceChangeEmail({
+                planName: sub?.plan.name ?? "your",
+                changesOn: day(row.startsAt),
+                price: currency === "INR" ? `${amount} + GST` : amount,
+                aboveToken: p.aboveToken,
             });
         });
     }

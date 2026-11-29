@@ -452,9 +452,15 @@ export async function launchOfferTakenInTx(
     _tx: Tx,
     organizationId: string,
     now: Date = new Date(),
+    /** Admin's read (U10): only the payer group's other businesses, never its own paid history. */
+    opts: { othersOnly?: boolean } = {},
 ): Promise<OfferRefusalRule | null> {
     return outsideOrgContext(async () => {
-        const ids = await samePayer(prisma, organizationId);
+        const group = await samePayer(prisma, organizationId);
+        const ids = opts.othersOnly
+            ? group.filter((id) => id !== organizationId)
+            : group;
+        if (ids.length === 0) return null;
         const [tokens, redeemed, trials, paid, invoiced] = await Promise.all([
             // Its own earlier checkout is voided by this freeze; a stamp of its own leaves no candidate.
             tokenOfferHolders(

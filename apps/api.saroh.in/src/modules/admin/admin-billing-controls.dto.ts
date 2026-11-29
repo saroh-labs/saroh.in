@@ -86,3 +86,25 @@ export class RecordRefundDto extends OperatorReasonDto {
     @Max(100_000_000)
     amountPaise!: number;
 }
+
+export const ADJUSTMENT_DIRECTIONS = ["CREDIT", "CHARGE"] as const;
+
+/**
+ * A one-time credit or charge on the business's next Saroh bill (billing
+ * map U10, R11): which, how much in the edition's minor units, and why.
+ * No line text: the business sees a fixed "Credit from Saroh" or "Charge
+ * from Saroh".
+ */
+export class AdjustmentDto extends OperatorReasonDto {
+    @IsIn(ADJUSTMENT_DIRECTIONS)
+    direction!: (typeof ADJUSTMENT_DIRECTIONS)[number];
+
+    @Type(() => Number)
+    @IsInt({ message: "The amount is in paise, a whole number" })
+    @Min(1)
+    @Max(10_000_000)
+    amountPaise!: number;
+}
+
+/** Withdraw an adjustment: a reason only. */
+export class CancelAdjustmentDto extends OperatorReasonDto {}

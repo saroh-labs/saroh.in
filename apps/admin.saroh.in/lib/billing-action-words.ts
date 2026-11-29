@@ -382,7 +382,7 @@ const ACTION_WORDS: Record<BillingActionCode, ActionWords> = {
     },
     saroh_charge_outcome_unknown: {
         label: "Autopay charge never answered",
-        what: "Saroh asked Razorpay to charge this bill and never heard back. Check the payment in Razorpay. Captured: Check again, or reconcile invoices it next run. Failed: nothing to do; the bill and pay link go out. Never charge by hand.",
+        what: "Saroh asked Razorpay to charge this bill and never heard back: if Razorpay captured it, Check again or let reconcile invoice it on its next run; if it failed, the bill goes out as a pay link; never charge by hand.",
         tone: "danger",
         fix: {
             kind: "razorpay",
@@ -392,16 +392,16 @@ const ACTION_WORDS: Record<BillingActionCode, ActionWords> = {
     },
     saroh_merge_credit_missed: {
         label: "Packs credit missing on the first monthly bill",
-        what: "This business moved from yearly to monthly. Its packs bill was paid after the first monthly bill was already being collected, so that bill has no credit for the packs' unused days. Add a one-time credit for them.",
+        what: "This business moved from yearly to monthly and its packs bill was paid after the first monthly bill was already being collected, so that bill has no credit for the packs' unused days; add a one-time credit for them on its Billing tab.",
         tone: "warning",
         fix: {
             kind: "resolve",
-            label: "Add the credit as an adjustment, then mark resolved",
+            label: "Add the credit on its Billing tab, then mark resolved",
         },
     },
     saroh_bill_order_mismatch: {
         label: "Payment notes point at another bill",
-        what: "A payment's notes point at a different business's bill. It was not applied. Read the order in Razorpay. Apply it to the right bill only through reconcile, never by hand. Report it as a security finding if the notes were altered.",
+        what: "A payment's notes point at a different business's bill, so it was not applied; apply it to the right bill only through reconcile, never by hand, and report it as a security finding if the notes were altered.",
         tone: "danger",
         fix: {
             kind: "razorpay",
@@ -411,7 +411,7 @@ const ACTION_WORDS: Record<BillingActionCode, ActionWords> = {
     },
     saroh_token_cancel_stuck: {
         label: "Old autopay won't cancel",
-        what: "The old autopay won't cancel at Razorpay. Cancel the token in the Razorpay dashboard (Customers → Tokens). Until then a second autopay exists; Saroh never charges it (it is not the current one).",
+        what: "The old autopay won't cancel at Razorpay, so cancel the token in the Razorpay dashboard (Customers → Tokens); until then a second autopay exists, which Saroh never charges (it is not the current one).",
         tone: "warning",
         fix: {
             kind: "resolve",
@@ -420,7 +420,7 @@ const ACTION_WORDS: Record<BillingActionCode, ActionWords> = {
     },
     saroh_token_cancel_given_up: {
         label: "Old autopay never cancelled",
-        what: "The old autopay won't cancel at Razorpay. Cancel the token in the Razorpay dashboard (Customers → Tokens). Until then a second autopay exists; Saroh never charges it (it is not the current one).",
+        what: "Saroh stopped asking Razorpay to cancel the old autopay, so cancel the token in the Razorpay dashboard (Customers → Tokens); until then a second autopay exists, which Saroh never charges (it is not the current one).",
         tone: "danger",
         fix: {
             kind: "resolve",
@@ -429,7 +429,7 @@ const ACTION_WORDS: Record<BillingActionCode, ActionWords> = {
     },
     saroh_dispute_lost_partial: {
         label: "Dispute lost for part of a payment",
-        what: "The bank took back part of a payment after a dispute. Saroh didn't bill it again. Decide with the owner: an admin charge for the difference, or nothing. A credit note may be needed (ask the CA).",
+        what: "The bank took back part of a payment after a dispute and Saroh didn't bill it again: decide with the owner on an admin charge for the difference or nothing, and ask the CA whether a credit note is needed.",
         tone: "warning",
         fix: {
             kind: "razorpay",
@@ -482,6 +482,11 @@ const REF_LABEL: Record<string, string> = {
     refund: "Refund",
     dispute: "Dispute",
     invoice: "Invoice",
+    bill: "Bill",
+    addonBill: "Packs bill",
+    charge: "Charge",
+    mandate: "Autopay token",
+    token: "Autopay token",
     event: "Event",
     checkout: "Checkout",
     provider: "Provider",
@@ -532,13 +537,15 @@ export function rupeesToPaise(value: string | undefined): number | null {
     return Number.isSafeInteger(paise) && paise > 0 ? paise : null;
 }
 
-/** Whether "End autopay" fits this subscription. */
+/** Whether "End autopay" (on tokens, "Cancel autopay") fits this subscription. */
 export function canEndAutopay(sub: {
     provider: string | null;
     providerSubscriptionId: string | null;
     status: string;
     freeChosenAt: string | null;
+    collection?: string | null;
 }): boolean {
+    if (sub.collection === "TOKENS") return sub.status !== "CANCELLED";
     return (
         Boolean(sub.provider && sub.providerSubscriptionId) &&
         sub.status !== "CANCELLED" &&

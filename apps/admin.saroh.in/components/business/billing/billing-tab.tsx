@@ -17,9 +17,11 @@ import {
     overviewPlanWords,
     priceLine,
 } from "@/lib/overview-words";
+import type { AdminTokenBilling } from "@/lib/token-billing-words";
 import { useChangeFeedback } from "@/lib/use-change-feedback";
 
 import { GiveOffer } from "../give-offer";
+import { TokenBilling } from "./token-billing";
 
 /**
  * Who it is billed to, read with `saroh-billing:read`: the subscription's
@@ -44,6 +46,10 @@ export type BillingSide =
  *
  * Give a custom offer… opens the offer sheet over the tab; after it, or a
  * sync, the row it changed lights for two seconds.
+ *
+ * A business on Saroh's own bills (`collection` `TOKENS`, billing map U10)
+ * gets board 8's rows instead (`TokenBilling`); every other business keeps
+ * these.
  */
 export function BillingTab({
     organizationId,
@@ -54,6 +60,7 @@ export function BillingTab({
     side,
     canOffer,
     canSync,
+    tokens,
 }: {
     organizationId: string;
     businessName: string;
@@ -65,8 +72,21 @@ export function BillingTab({
     canOffer: boolean;
     /** Holds `saroh-billing:act`. */
     canSync: boolean;
+    /** Saroh's own bills, read with `saroh-billing:read`; absent without it. */
+    tokens?: AdminTokenBilling | null;
 }) {
     const feedback = useChangeFeedback();
+    if (tokens?.collection === "TOKENS") {
+        return (
+            <TokenBilling
+                organizationId={organizationId}
+                businessName={businessName}
+                data={tokens}
+                canAct={canSync}
+                canOffer={canOffer}
+            />
+        );
+    }
     const planName = (id: string) =>
         plan.livePlans?.find((p) => p.id === id)?.name ?? id;
     const sheet = plan.subscriptionId

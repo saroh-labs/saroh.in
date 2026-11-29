@@ -539,6 +539,29 @@ export function priceChangeEmail(input: PriceChangeWords): RenderedEmail {
     };
 }
 
+/**
+ * A custom price agreed with Saroh rises, for a business on Saroh's own
+ * bills (billing map U10): told at least 30 days ahead. `price` is the
+ * monthly amount in words ("₹1,800 + GST", "$18").
+ */
+export function customPriceChangeEmail(input: {
+    planName: string;
+    changesOn: string;
+    price: string;
+    aboveToken: boolean;
+}): RenderedEmail {
+    const lead = `From ${input.changesOn} your ${input.planName} plan is ${input.price} a month, as agreed with Saroh.`;
+    const then = input.aboveToken
+        ? "This is above your autopay limit, so we'll ask you to approve a higher limit, or you can pay each bill by link."
+        : "Autopay pays it as usual.";
+    return {
+        subject: `Your Saroh price changes on ${input.changesOn}`,
+        html: wrap(`Your Saroh price changes on ${input.changesOn}`, [
+            `${lead} ${then}`,
+        ]),
+    };
+}
+
 /** The same in the business's inbox (`plan.move`). */
 export function priceChangeNotice(
     input: Omit<PriceChangeWords, "businessName" | "url">,

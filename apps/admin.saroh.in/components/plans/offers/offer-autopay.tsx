@@ -75,7 +75,7 @@ export function OfferAutopay() {
             </span>
             {rupees ? (
                 <section aria-label="Autopay steps" className="grid gap-2">
-                    <span className="font-semibold">Autopay steps</span>
+                    <span className="font-semibold">Autopay steps (₹)</span>
                     <span className="text-[12.5px] leading-normal text-muted-foreground">
                         The most one autopay charge may take, lowest first. Each
                         plan picks its step in its sheet; a plan that

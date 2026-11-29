@@ -13,6 +13,7 @@ import {
     syncCustomerAction,
 } from "@/lib/billing-actions";
 import { formatPaise, istDate } from "@/lib/billing-words";
+import { CANCEL_AUTOPAY_EFFECT } from "@/lib/token-billing-words";
 
 import { OperatorDialog } from "../operator-dialog";
 
@@ -119,20 +120,49 @@ export function SyncCustomer({
     );
 }
 
-/** End a business's autopay, keeping what it has paid for. */
+/**
+ * End a business's autopay, keeping what it has paid for. On Saroh's own
+ * bills (`TOKENS`, U10) it is Cancel autopay: the plan goes on and the
+ * next renewal is a bill to pay by link.
+ */
 export function EndAutopay({
     subscriptionId,
     businessName,
     planName,
     paidUntil,
+    collection,
     onDone,
 }: {
     subscriptionId: string;
     businessName: string;
     planName: string;
     paidUntil: string | null;
+    collection?: string | null;
     onDone?: OnDone;
 }) {
+    const submit = ({
+        reason,
+        idempotencyKey,
+    }: {
+        reason: string;
+        idempotencyKey: string;
+    }) =>
+        then(
+            endAutopayAction({ subscriptionId, reason, idempotencyKey }),
+            onDone,
+        );
+    if (collection === "TOKENS") {
+        return (
+            <OperatorDialog
+                trigger="Cancel autopay"
+                triggerVariant="outline"
+                title="Cancel autopay"
+                effect={CANCEL_AUTOPAY_EFFECT}
+                submitLabel="Cancel autopay"
+                onSubmit={submit}
+            />
+        );
+    }
     return (
         <OperatorDialog
             trigger="End autopay"
@@ -156,16 +186,7 @@ export function EndAutopay({
             confirmName={businessName}
             submitLabel="End autopay"
             destructive
-            onSubmit={({ reason, idempotencyKey }) =>
-                then(
-                    endAutopayAction({
-                        subscriptionId,
-                        reason,
-                        idempotencyKey,
-                    }),
-                    onDone,
-                )
-            }
+            onSubmit={submit}
         />
     );
 }

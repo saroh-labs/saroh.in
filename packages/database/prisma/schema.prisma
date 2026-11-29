@@ -7250,6 +7250,9 @@ model EntitlementOverride {
   reason          String
   grantedByUserId String
 
+  // When it starts to apply; null is from when it was written (U10: a
+  // token business's custom price waits for its next cycle or its notice).
+  startsAt  DateTime?
   expiresAt DateTime?
   revokedAt DateTime?
 

@@ -38,13 +38,16 @@ export interface Override {
     /** The catalogue plan a `plan` override puts the business on. */
     planKey?: string | null;
     createdAt: Date;
+    /** Not before this; null or absent applies from when it was written. */
+    startsAt?: Date | null;
     /** Null lasts until removed. */
     expiresAt?: Date | null;
     revokedAt?: Date | null;
 }
 
-/** Still applies at `now`: not revoked and not past its end. */
+/** Applies at `now`: started, not revoked and not past its end. */
 export function isLive(o: Override, now: Date): boolean {
+    if (o.startsAt && now.getTime() < o.startsAt.getTime()) return false;
     if (o.revokedAt && o.revokedAt.getTime() <= now.getTime()) return false;
     if (o.expiresAt && o.expiresAt.getTime() <= now.getTime()) return false;
     return true;

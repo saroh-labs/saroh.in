@@ -16,9 +16,13 @@ import { editionOf } from "../../common/app-url";
 
 import type { PlatformAdminInfo } from "../../common/decorators/platform-admin-context.decorator";
 
+import { istDayOf } from "../billing/bill-dates";
+import { enqueueBillingEmail } from "../billing/billing-email.job";
 import { mapEntry } from "../billing/catalogue-access";
 import { CatalogueAccessService } from "../billing/catalogue-access.service";
 import { enqueuePlanChangeNotice } from "../billing/plan-change-notice.handler";
+import { refreezeOpenBillsInTx } from "../billing/tokens/bills";
+import { collectionOf } from "../billing/tokens/collection";
 import { FeatureFlagService } from "../feature-flags/feature-flags.service";
 import { FlagKey } from "../feature-flags/flags";
 import { settleFreeLimitInTx } from "../organizations/free-business";
@@ -32,6 +36,7 @@ import {
 import { OrganizationLifecycleStatus } from "./admin-access.service";
 import type { AdminAuditInput } from "./admin-audit.service";
 import { AdminAuditOutcome, AdminAuditService } from "./admin-audit.service";
+import { assertNotOwnBusiness } from "./admin-billing-controls.service";
 import type { OperatorCommand } from "./admin-lifecycle.service";
 import {
     assertNotProviderManaged,
@@ -43,6 +48,11 @@ import { previewOffer } from "./admin-offer-preview";
 import type { OfferDraft, OfferPreview } from "./admin-offers";
 import { assertMayTakeAway, endDate, liveCatalog } from "./admin-offers";
 import { AdminPermission } from "./admin-permissions";
+import {
+    ABOVE_AUTOPAY_LIMIT,
+    ENDS_BEFORE_IT_STARTS,
+    tokenPriceStartInTx,
+} from "./admin-token-price";
 import { catalogueUsage } from "./catalogue-usage";
 import { limitOverrideWarning } from "./limit-override-warning";
 
@@ -216,11 +226,19 @@ export class AdminOverridesService {
     /**
      * A custom monthly price. Refused while a billing provider manages the
      * subscription, as a plan change is: the provider would go on charging
-     * the old amount.
+     * the old amount. On Saroh's own bills (`TOKENS`, U10) Saroh works out
+     * every bill, so it is allowed: it starts at the next cycle, or after
+     * 30 days' notice when it is higher (the business is emailed today),
+     * and an open renewal bill it reaches is frozen again.
      */
     async setPrice(
-        command: OperatorCommand & { pricePaise: number; expiresAt?: string },
-    ): Promise<WrittenOverride> {
+        command: OperatorCommand & {
+            pricePaise: number;
+            expiresAt?: string;
+            /** The clock, for specs; now when absent. */
+            now?: Date;
+        },
+    ): Promise<WrittenOverride & { startsAt: Date | null }> {
         const reason = requireReason(command.reason);
         const expiresAt = endDate(command.expiresAt, false);
         if (!Number.isInteger(command.pricePaise) || command.pricePaise < 0) {
@@ -229,21 +247,107 @@ export class AdminOverridesService {
         const access = await this.catalogueAccess(command.organizationId);
         const subscription = await prisma.subscription.findUnique({
             where: { organizationId: command.organizationId },
-            select: { provider: true },
-        });
-        assertNotProviderManaged(subscription);
-        return this.write(command, reason, {
-            kind: "price",
-            key: "price",
-            moduleKey: null,
-            value: command.pricePaise,
-            planKey: null,
-            expiresAt,
-            warning: null,
-            metadata: {
-                fromPaise: access.pricePaise,
-                toPaise: command.pricePaise,
+            select: {
+                id: true,
+                status: true,
+                provider: true,
+                providerSubscriptionId: true,
+                collection: true,
+                currentPeriodEnd: true,
+                billingCycle: true,
+                anchorDay: true,
             },
+        });
+        const onTokens =
+            subscription !== null &&
+            subscription.status !== "CANCELLED" &&
+            collectionOf(subscription) === "TOKENS";
+        if (!onTokens) {
+            assertNotProviderManaged(subscription);
+            const written = await this.write(command, reason, {
+                kind: "price",
+                key: "price",
+                moduleKey: null,
+                value: command.pricePaise,
+                planKey: null,
+                expiresAt,
+                warning: null,
+                metadata: {
+                    fromPaise: access.pricePaise,
+                    toPaise: command.pricePaise,
+                },
+            });
+            return { ...written, startsAt: null };
+        }
+        await assertNotOwnBusiness(command.staff, command.organizationId);
+        const now = command.now ?? new Date();
+        return prisma.$transaction(async (tx) => {
+            const start = await tokenPriceStartInTx(tx, {
+                organizationId: command.organizationId,
+                sub: subscription,
+                nowPaise: access.pricePaise,
+                pricePaise: command.pricePaise,
+                now,
+            });
+            if (expiresAt && expiresAt.getTime() <= start.startsAt.getTime()) {
+                throw new BadRequestException(ENDS_BEFORE_IT_STARTS);
+            }
+            const written = await this.write(
+                command,
+                reason,
+                {
+                    kind: "price",
+                    key: "price",
+                    moduleKey: null,
+                    value: command.pricePaise,
+                    planKey: null,
+                    expiresAt,
+                    startsAt: start.startsAt,
+                    warning: start.aboveAutopayLimit
+                        ? ABOVE_AUTOPAY_LIMIT
+                        : null,
+                    metadata: {
+                        fromPaise: access.pricePaise,
+                        toPaise: command.pricePaise,
+                        startsAt: start.startsAt.toISOString(),
+                    },
+                    after: async (t, row) => {
+                        if (start.notice) {
+                            await enqueueBillingEmail(t, {
+                                kind: "PRICE_CHANGE",
+                                variant: "custom",
+                                organizationId: command.organizationId,
+                                subscriptionId: subscription.id,
+                                overrideId: row.id,
+                                startsAt: start.startsAt.toISOString(),
+                                aboveToken: start.aboveAutopayLimit,
+                            });
+                        }
+                        // An open renewal bill on or after the start, not being collected.
+                        const reached = await t.sarohBill.count({
+                            where: {
+                                organizationId: command.organizationId,
+                                status: "OPEN",
+                                kind: "RENEWAL",
+                                cycleStart: {
+                                    gte: new Date(
+                                        `${istDayOf(start.startsAt)}T00:00:00.000Z`,
+                                    ),
+                                },
+                            },
+                        });
+                        if (reached > 0) {
+                            await refreezeOpenBillsInTx(
+                                t,
+                                command.organizationId,
+                                now,
+                            );
+                        }
+                    },
+                },
+                tx,
+            );
+            return { ...written, startsAt: start.startsAt };
         });
     }
 
@@ -547,14 +651,17 @@ export class AdminOverridesService {
             value: number | null;
             planKey: string | null;
             expiresAt: Date | null;
+            /** A token business's custom price that waits for its cycle (U10). */
+            startsAt?: Date | null;
             warning: string | null;
             metadata: Record<string, unknown>;
             /** More to write on the same transaction, with the new row. */
             after?: (tx: Tx, row: { id: string }) => Promise<void>;
         },
+        outer?: Tx,
     ): Promise<WrittenOverride> {
         const now = new Date();
-        return prisma.$transaction(async (tx) => {
+        const run = async (tx: Tx): Promise<WrittenOverride> => {
             await organizationOrThrow(tx, command.organizationId);
             const replaced = await tx.entitlementOverride.findMany({
                 where: {
@@ -566,7 +673,30 @@ export class AdminOverridesService {
                 },
                 select: { id: true },
             });
-            if (replaced.length) {
+            const startsAt = o.startsAt ?? null;
+            if (replaced.length && startsAt && startsAt > now) {
+                // One that applies now runs until the new one starts; one still waiting is replaced.
+                const ids = replaced.map((r) => r.id);
+                await tx.entitlementOverride.updateMany({
+                    where: {
+                        id: { in: ids },
+                        OR: [{ startsAt: null }, { startsAt: { lte: now } }],
+                        AND: [
+                            {
+                                OR: [
+                                    { expiresAt: null },
+                                    { expiresAt: { gt: startsAt } },
+                                ],
+                            },
+                        ],
+                    },
+                    data: { expiresAt: startsAt },
+                });
+                await tx.entitlementOverride.updateMany({
+                    where: { id: { in: ids }, startsAt: { gt: now } },
+                    data: { revokedAt: now },
+                });
+            } else if (replaced.length) {
                 await tx.entitlementOverride.updateMany({
                     where: { id: { in: replaced.map((r) => r.id) } },
                     data: { revokedAt: now },
@@ -581,6 +711,7 @@ export class AdminOverridesService {
                     value: o.value,
                     planKey: o.planKey,
                     expiresAt: o.expiresAt,
+                    startsAt: o.startsAt ?? null,
                     reason,
                     grantedByUserId: command.staff.userId,
                 },
@@ -605,7 +736,8 @@ export class AdminOverridesService {
             });
             await o.after?.(tx, row);
             return { ...row, warning: o.warning };
-        });
+        };
+        return outer ? run(outer) : prisma.$transaction(run);
     }
 
     /**

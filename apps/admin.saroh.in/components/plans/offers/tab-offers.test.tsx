@@ -545,6 +545,15 @@ describe("coupons", () => {
         );
     });
 
+    it("has no Razorpay offer id field while new checkouts are Saroh's own bills (U10)", () => {
+        draw({
+            coupons: [coupon()],
+            pricing: { ...fakePricing(), tokensOn: true },
+        });
+        expect(screen.queryByLabelText("Razorpay offer ID")).toBeNull();
+        expect(screen.getByLabelText("Applies automatically")).toBeTruthy();
+    });
+
     it("checks a Razorpay offer id beside the field, then saves it through the reason dialog", async () => {
         actions.updateCouponAction.mockResolvedValue({
             ok: true,

@@ -46,6 +46,15 @@ const PINNED = [
     "billing/billing-reconcile.job.ts:tokenBills",
     // U13: admin's dev renewal tool refuses a business not on tokens.
     "admin/dev-renewal.controller.ts:run",
+    // 8, admin half: Cancel autopay on tokens keeps the plan (U10).
+    "admin/admin-billing-controls.service.ts:endAutopay",
+    // R11 custom price: on tokens from the next cycle or after notice (U10).
+    "admin/admin-overrides.service.ts:setPrice",
+    "admin/admin-offer-preview.ts:previewOffer",
+    // Admin › Billing's subscription rows say how each pays (U10, read only).
+    "admin/admin-billing.service.ts:rows",
+    // Admin adjustments go on Saroh's own bills only (U10).
+    "admin/admin-bill-adjustments.ts:addAdjustmentInTx",
 ];
 
 const CALL =
