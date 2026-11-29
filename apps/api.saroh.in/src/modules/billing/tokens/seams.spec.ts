@@ -34,9 +34,15 @@ const PINNED = [
     "billing/change-timing.ts:billedByProvider",
     // 12: catalogue publish writes provider plans only while one is live.
     "pricing/catalogue-writes.service.ts:subscriptionsLiveIn",
+    // 4a: the old sweep's due moves skip a business on tokens (U8).
+    "billing/moves-apply.handler.ts:sweep",
+    // 4b: the old payment-due close skips one too; the token sweep lapses it.
+    "billing/payment-due.ts:closeOverduePayments",
+    // 5: the renewal reminder reads a token business's frozen bill.
+    "billing/renewal-reminder.ts:renewalReminderOf",
 ];
 
-const CALL = /\b(collectionOf|tokensForNewCheckout)\(/g;
+const CALL = /\b(collectionOf|tokensForNewCheckout|notTokensWhere)\(/g;
 const ENCLOSING =
     /(?:function\s+(\w+)\s*[(<])|(?:^\s*(?:(?:public|private|protected|static|async)\s+)*(\w+)\s*\([^)]*\)\s*(?::[^{]+)?\{)/gm;
 
@@ -82,7 +88,7 @@ function callSites(): string[] {
 }
 
 describe("token path switch points (billing map U5)", () => {
-    it("calls collectionOf / tokensForNewCheckout only where pinned", () => {
+    it("calls collectionOf / tokensForNewCheckout / notTokensWhere only where pinned", () => {
         expect(callSites()).toEqual([...PINNED].sort());
     });
 

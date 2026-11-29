@@ -10,7 +10,10 @@ import type { Prisma, SarohMandate } from "@saroh/database";
 
 import { FeatureFlagService } from "../../feature-flags/feature-flags.service";
 import { FlagKey } from "../../feature-flags/flags";
-import type { BillingProviderFactory } from "../providers/billing-provider.port";
+import type {
+    BillingProviderFactory,
+    ProviderToken,
+} from "../providers/billing-provider.port";
 import { collectionOf, newCheckoutCollection } from "./collection";
 
 type Tx = Prisma.TransactionClient;
@@ -73,6 +76,55 @@ export async function markTokenForCancelInTx(
         },
     });
     return marked.count > 0;
+}
+
+/**
+ * A Razorpay read of a live token applied to its row (billing map U8),
+ * when newer than the last event applied: ACTIVE ↔ PAUSED, CANCELLED
+ * (terminal, no longer current), the expiry and the masked hint. Never
+ * moves a CANCELLED or FAILED row, never touches a PENDING one (U9
+ * confirms and rejects setups). Locks the mandate only when `isCurrent`
+ * changes. Returns whether it wrote.
+ */
+export async function noteTokenReadInTx(
+    tx: Tx,
+    mandateId: string,
+    read: ProviderToken,
+    readAt: Date,
+): Promise<boolean> {
+    const row = await tx.sarohMandate.findUnique({ where: { id: mandateId } });
+    if (!row || (row.status !== "ACTIVE" && row.status !== "PAUSED")) {
+        return false;
+    }
+    if (row.providerEventAt && readAt <= row.providerEventAt) return false;
+    const data: Prisma.SarohMandateUpdateManyMutationInput = {
+        providerEventAt: readAt,
+        ...(read.expiresAt ? { expiresAt: read.expiresAt } : {}),
+        ...(read.displayHint ? { displayHint: read.displayHint } : {}),
+    };
+    if (read.status === "ACTIVE" && row.status === "PAUSED") {
+        data.status = "ACTIVE";
+        data.pausedAt = null;
+    } else if (read.status === "PAUSED" && row.status === "ACTIVE") {
+        data.status = "PAUSED";
+        data.pausedAt = readAt;
+    } else if (read.status === "CANCELLED") {
+        if (row.isCurrent) {
+            await tx.$queryRaw`SELECT "id" FROM "SarohMandate" WHERE "id" = ${mandateId} FOR UPDATE`;
+        }
+        Object.assign(data, {
+            status: "CANCELLED",
+            isCurrent: false,
+            cancelledAt: row.cancelledAt ?? readAt,
+            cancelConfirmedAt: readAt,
+            cancelReason: row.cancelReason ?? "PROVIDER",
+        });
+    }
+    const wrote = await tx.sarohMandate.updateMany({
+        where: { id: mandateId, status: row.status },
+        data,
+    });
+    return wrote.count > 0;
 }
 
 /** A setup that will never be confirmed: PENDING → FAILED. Returns whether it moved. */

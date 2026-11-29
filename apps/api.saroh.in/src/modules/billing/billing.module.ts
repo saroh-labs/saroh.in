@@ -66,7 +66,21 @@ import {
 import { billingProviderFactoryProvider } from "./providers/provider.factory";
 import { SarohInvoicesService } from "./saroh-invoices.service";
 import { SubscriptionsService } from "./subscriptions.service";
+import { BillPayService } from "./tokens/bill-pay.service";
 import { BillsController } from "./tokens/bills.controller";
+import { PublicBillPayController } from "./tokens/public-pay.controller";
+import {
+    BILLING_RENEWAL_CHARGE_TYPE,
+    RenewalChargeHandler,
+} from "./tokens/renewal-charge.job";
+import {
+    BILLING_RENEWAL_WARNINGS_TYPE,
+    RenewalWarningsHandler,
+} from "./tokens/renewal-warnings.job";
+import {
+    BILLING_RENEWAL_SWEEP_TYPE,
+    RenewalSweepHandler,
+} from "./tokens/renewal.job";
 import { TokenCheckoutService } from "./tokens/token-checkout.service";
 import { UpgradePromptsService } from "./upgrade-prompts";
 import { UpgradePromptsController } from "./upgrade-prompts.controller";
@@ -138,8 +152,10 @@ const CHAIN_CHECK_MS = 6 * 60 * 60 * 1000;
         BusinessBillingProfileController,
         // An upgrade prompt shown or pressed (#1197, DEC-187).
         UpgradePromptsController,
-        // Saroh's own bills: Set up autopay (billing map U16; U8 adds its routes).
+        // Saroh's own bills: Set up autopay (U16), next bill, Pay now, autopay off (U8).
         BillsController,
+        // A Saroh bill's public single-bill pay link (billing map U8).
+        PublicBillPayController,
     ],
     providers: [
         PlansService,
@@ -155,6 +171,12 @@ const CHAIN_CHECK_MS = 6 * 60 * 60 * 1000;
         CheckoutService,
         // Checkout on Saroh's own bills (billing map U7).
         TokenCheckoutService,
+        // Renewals on Saroh's own bills (billing map U8): the hourly sweep,
+        // each autopay charge's steps, the daily warnings, and paying a bill.
+        RenewalSweepHandler,
+        RenewalChargeHandler,
+        RenewalWarningsHandler,
+        BillPayService,
         CheckoutConfirmService,
         ProviderPlanSyncService,
         ProviderCancelHandler,
@@ -214,10 +236,13 @@ export class BillingModule implements OnModuleInit, OnModuleDestroy {
         private readonly customerSync: BillingCustomerSyncHandler,
         private readonly profileSync: BillingProfileSyncHandler,
         private readonly reconcile: BillingReconcileHandler,
+        private readonly renewals: RenewalSweepHandler,
+        private readonly renewalCharge: RenewalChargeHandler,
+        private readonly renewalWarnings: RenewalWarningsHandler,
     ) {}
 
     /**
-     * Registers the twelve jobs and starts the two sweeps' chains — the renewal
+     * Registers the jobs and starts the sweeps' chains — the renewal
      * job's shape (ADR-007): never under test, where no worker runs, and
      * never throwing, so a database not up yet cannot stop the boot.
      */
@@ -251,12 +276,29 @@ export class BillingModule implements OnModuleInit, OnModuleDestroy {
             this.profileSync.handle,
         );
         this.registry.register(BILLING_RECONCILE_TYPE, this.reconcile.handle);
+        this.registry.register(
+            BILLING_RENEWAL_SWEEP_TYPE,
+            this.renewals.handle,
+        );
+        this.registry.register(
+            BILLING_RENEWAL_CHARGE_TYPE,
+            this.renewalCharge.handle,
+        );
+        this.registry.register(
+            BILLING_RENEWAL_WARNINGS_TYPE,
+            this.renewalWarnings.handle,
+        );
         if (env.NODE_ENV === "test") return;
         await this.sweep.schedule(new Date());
         await this.reconcile.ensureScheduled();
+        // The token renewal chains start only once a business is on tokens.
+        await this.renewals.ensureScheduled();
+        await this.renewalWarnings.ensureScheduled();
         this.chainCheck = setInterval(() => {
             void this.sweep.ensureScheduled();
             void this.reconcile.ensureScheduled();
+            void this.renewals.ensureScheduled();
+            void this.renewalWarnings.ensureScheduled();
         }, CHAIN_CHECK_MS);
         this.chainCheck.unref();
     }

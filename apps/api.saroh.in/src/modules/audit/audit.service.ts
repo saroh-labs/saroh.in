@@ -51,6 +51,9 @@ export const AuditAction = {
     BillingProfileCreate: "billing.profile.created",
     BillingProfileUpdate: "billing.profile.updated",
     BillingProfileChoose: "organization.billing_profile.chosen",
+    // The business turned off its autopay to Saroh (billing map U8); the
+    // plan stays and the next bills come by link. Metadata: none.
+    BillingAutopayOff: "billing.autopay.off",
     StorefrontHoursUpdate: "storefront.hours.update",
     // How a storefront's orders leave, or when they count as late (B17);
     // metadata names the storefront and each change as words.

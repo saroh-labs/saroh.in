@@ -26,6 +26,7 @@ import type { SarohInvoicesService } from "../saroh-invoices.service";
 import { holdXactLock } from "../xact-lock";
 import type { CaptureOutcome } from "./bill-capture";
 import { applyBillCaptureInTx } from "./bill-capture";
+import { mergeAfterAddonPaidInTx } from "./bill-to-pay";
 import { billingCycleLock } from "./bills";
 import { applyMandateCheckCaptureInTx } from "./token-check";
 import type { TokenQuoteView } from "./token-checkout-rules";
@@ -341,7 +342,8 @@ async function completed(
     });
 }
 
-async function queueCommission(
+/** Commission's line for a payment, queued after its transaction commits. Never throws. */
+export async function queueCommission(
     commission: CommissionQueue | undefined,
     invoiceId: string,
 ): Promise<void> {
@@ -369,7 +371,9 @@ async function queueCommission(
  *    current token is marked `ABOVE_TOP_STEP`.
  * 2. Monthly → yearly (U16 Y3, owner rule d): the monthly plan's token
  *    is marked `PLAN_ENDED`; a yearly plan has no autopay.
- * 3. (U8: the year-end merge.)
+ * 3. A yearly plan's packs bill paid while the year-end merged bill is
+ *    open (U8): that bill is re-frozen with the packs' credit, or, its
+ *    charge already in flight, an operator is asked to credit them.
  * 4. Otherwise nothing: a setup's token flips on `token.confirmed` (U9);
  *    a one-time bill within the step leaves the current token renewing.
  */
@@ -415,5 +419,6 @@ export async function afterBillCaptured(
                 await markTokenForCancelInTx(tx, current.id, "PLAN_ENDED", now);
             }
         }
+        await mergeAfterAddonPaidInTx(tx, bill, now);
     });
 }

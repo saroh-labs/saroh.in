@@ -36,8 +36,9 @@ import type { OrganizationContext } from "../../../common/types/organization-con
 import { validationPipeOptions } from "../../../common/validation";
 import { roleDenial } from "../../organizations/organization-policy";
 import type { BillingProviderFactory } from "../providers/billing-provider.port";
+import { BillPayService } from "./bill-pay.service";
 import { BillsController } from "./bills.controller";
-import { SetUpAutopayDto } from "./dto";
+import { PayBillDto, PayBillParams, SetUpAutopayDto } from "./dto";
 import type { TokenCheckoutService } from "./token-checkout.service";
 
 const ctx = (role: OrganizationContext["role"]): OrganizationContext => ({
@@ -107,5 +108,82 @@ describe("POST …/billing/autopay/set-up (billing map U16)", () => {
         await expect(
             body({ method: "UPI", maxAmountPaise: 100 }),
         ).rejects.toMatchObject({ status: 400 });
+    });
+});
+
+describe("next bill, bills, Pay now and Turn off autopay (billing map U8)", () => {
+    const pay = new BillPayService(
+        {} as BillingProviderFactory,
+        {} as never,
+        undefined,
+        undefined,
+        { take: () => Promise.resolve(true) },
+        { take: () => Promise.resolve(true) },
+    );
+    const controller = new BillsController(
+        {} as TokenCheckoutService,
+        {} as BillingProviderFactory,
+        pay,
+    );
+
+    it.each([
+        ["nextBill", "next-bill", RequestMethod.GET],
+        ["bills", "bills", RequestMethod.GET],
+        ["payBill", "bills/:billId/pay", RequestMethod.POST],
+        ["turnOffAutopay", "autopay/off", RequestMethod.POST],
+    ] as const)(
+        "%s is %s behind the controller's guards",
+        (name, path, method) => {
+            const handler = BillsController.prototype[name];
+            expect(Reflect.getMetadata(PATH_METADATA, handler)).toBe(path);
+            expect(Reflect.getMetadata(METHOD_METADATA, handler)).toBe(method);
+        },
+    );
+
+    it.each(["ADMIN", "MEMBER", "REVIEWER"] as const)(
+        "refuses %s with a 403 on every route before reading anything",
+        async (role) => {
+            const denied = {
+                status: 403,
+                response: roleDenial("billing:manage"),
+            };
+            await expect(controller.nextBill(ctx(role))).rejects.toMatchObject(
+                denied,
+            );
+            await expect(controller.bills(ctx(role))).rejects.toMatchObject(
+                denied,
+            );
+            await expect(
+                controller.payBill(ctx(role), { billId: "cbill" }, {}),
+            ).rejects.toMatchObject(denied);
+            await expect(
+                controller.turnOffAutopay(ctx(role)),
+            ).rejects.toMatchObject(denied);
+        },
+    );
+
+    const pipe = new ValidationPipe(validationPipeOptions);
+
+    it("Pay now takes a bill id and, optionally, autopay with a method; never an amount", async () => {
+        const params = (value: unknown) =>
+            pipe.transform(value, { type: "param", metatype: PayBillParams });
+        const body = (value: unknown) =>
+            pipe.transform(value, { type: "body", metatype: PayBillDto });
+        await expect(
+            params({ billId: "cm0abcdefghijklmnopqrstu" }),
+        ).resolves.toBeTruthy();
+        await expect(params({ billId: "../x" })).rejects.toMatchObject({
+            status: 400,
+        });
+        await expect(body({})).resolves.toBeTruthy();
+        await expect(
+            body({ setUpAutopay: true, method: "UPI" }),
+        ).resolves.toBeTruthy();
+        await expect(body({ setUpAutopay: "true" })).rejects.toMatchObject({
+            status: 400,
+        });
+        await expect(body({ amountPaise: 1 })).rejects.toMatchObject({
+            status: 400,
+        });
     });
 });

@@ -185,6 +185,16 @@ export const FlagKey = {
     SAROH_BILLING_TOKENS: "SAROH_BILLING_TOKENS",
 
     /**
+     * Emergency stop for Saroh's own renewal charges (billing map U8, R38).
+     * Off (the default everywhere): no renewal order or debit is made and
+     * every renewal is a bill to pay with a pay link (`KILL_SWITCH`); a
+     * charge already claimed is left to its look-up. Read per business,
+     * before any provider call. Readers: the renewal freeze, the T-2 charge
+     * step, PREPARE and DEBIT (`billing/tokens/renewal*.ts`).
+     */
+    SAROH_BILLING_TOKEN_CHARGES: "SAROH_BILLING_TOKEN_CHARGES",
+
+    /**
      * Choosing a website template (DEC-216, DEC-135): the API half of the
      * workspace's `NEXT_PUBLIC_TEMPLATES`. On in local development, CI and
      * the development environment; off in production until MCP testing
@@ -462,6 +472,16 @@ export const FLAG_METADATA: Record<FlagKey, FlagMetadata> = {
         reviewBy: "2027-06-30",
         removeWhen:
             "U12 has shipped and no subscription is on the Subscriptions collection.",
+    },
+    SAROH_BILLING_TOKEN_CHARGES: {
+        shownAs: "Saroh autopay renewal charges",
+        group: "safety",
+        purpose:
+            "Emergency stop for Saroh's own renewal charges. Off: no renewal order or debit is created; every renewal becomes a bill to pay with a pay link. A charge already claimed is left to LOOK. Checkout, pay links and refunds keep working. Readers: the renewal freeze, the T-2 charge step, PREPARE and DEBIT.",
+        owner: "Owner",
+        reviewBy: "2027-06-30",
+        removeWhen:
+            "Token renewals have run a full release with no need to stop them.",
     },
     SITE_TEMPLATE_CHOICE: {
         shownAs: "Website templates",

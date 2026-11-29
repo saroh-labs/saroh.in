@@ -44,9 +44,21 @@ function wrap(
     paragraphs: string[],
     action?: EmailAction,
 ): string {
-    const button = action
-        ? `  <p><a href="${esc(action.href)}" style="display:inline-block;padding:10px 16px;background:#111;color:#fff;border-radius:6px;text-decoration:none">${esc(action.label)}</a></p>\n`
-        : "";
+    return wrapEmail(heading, paragraphs, action ? [action] : []);
+}
+
+/** The billing mail's frame: a heading, paragraphs and each action as a button. */
+export function wrapEmail(
+    heading: string,
+    paragraphs: string[],
+    actions: EmailAction[] = [],
+): string {
+    const button = actions
+        .map(
+            (action) =>
+                `  <p><a href="${esc(action.href)}" style="display:inline-block;padding:10px 16px;background:#111;color:#fff;border-radius:6px;text-decoration:none">${esc(action.label)}</a></p>\n`,
+        )
+        .join("");
     return `<div style="font-family:sans-serif;max-width:480px;margin:0 auto">
   <h2>${esc(heading)}</h2>
 ${paragraphs.map((p) => `  <p>${esc(p)}</p>`).join("\n")}

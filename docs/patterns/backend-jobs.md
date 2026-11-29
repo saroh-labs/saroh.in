@@ -158,6 +158,8 @@ waits while holding one.
 | `free-business:<userId>`                  | One person's set-ups, moves to Free and new ownerships, so two at once can't both pass "one business on Free" or both go unpaused (DEC-227); bounded wait (`holdXactLock`)                                                                                                                                                               | `organizations/free-business.ts` (`assertMayOwnAnotherFreeInTx`, `settleFreeLimitInTx`)            |
 | `offer-payer:<organizationId>`            | Every business of one payer group (`same-payer.ts`), in id order, while a checkout with a trial or coupon is recorded, so two businesses of one person can't both take a once-per-person offer (DEC-227, N3); bounded wait                                                                                                               | `billing/offers.ts` (`holdPayerOffersInTx`)                                                        |
 | `billing-cycle:<organizationId>`          | Every write of one business's Saroh bills on the token path (billing map U4): a freeze, a capture, a void, expiry, lapse or re-freeze. Taken after `offer-payer:*` and the coupon's lock, before the Subscription and bill rows; bounded wait                                                                                            | `billing/tokens/bills.ts` (`billingCycleLock`, `freezeBillInTx`), `billing/tokens/bill-capture.ts` |
+| `job-chain:billing.renewal.sweep`         | Leaving one waiting run of the token renewal sweep (billing map U8), as the manager link sweep does                                                                                                                                                                                                                                      | `billing/tokens/renewal.job.ts`                                                                    |
+| `job-chain:billing.renewal.warnings`      | Leaving one waiting run of the daily renewal warnings (billing map U8), as the manager link sweep does                                                                                                                                                                                                                                   | `billing/tokens/renewal-warnings.job.ts`                                                           |
 
 Race tests wait on an advisory lock with `waitUntilAdvisoryBlockedBy`
 (`test/lock-wait.ts`).
@@ -1129,6 +1131,44 @@ overrideId, reason }`. Re-read, then decide
   trialing say nothing; a notice is claimed as a `CustomerNotice`
   (`SAROH_BILLING_EMAIL`) once it has left. A send that fails throws and is
   retried; no recipient or no mail set up ends the job with a log line.
+- **Saroh's renewals on tokens** (billing map U8, `billing/tokens/`), three
+  types, each touching only a business whose `collection` is `TOKENS`:
+    - **`billing.renewal.sweep`** (`renewal.job.ts`) is hourly and
+      self-rescheduling, one waiting run under the advisory lock
+      `job-chain:billing.renewal.sweep` (no partial index, so no migration).
+      Its steps, in order: checkouts past `expiresAt` EXPIRED (a yearly plan's
+      packs no add-on bill paid for end with them); cycle start (a pending
+      plan or removal frozen into the bill of a cycle that has begun goes
+      live, the year-end merge too; Free chosen ends the plan); stuck charges
+      (lines and `saroh_charge_outcome_unknown` only); lapse; payment due;
+      the T-2 charge (a CREATED `RENEWAL_DEBIT` and its PREPARE); the freeze
+      (7 days ahead, a yearly plan's 30; the token read from Razorpay first,
+      outside the transaction); the 3-day reminder (a yearly bill by link: 7
+      and 1 days). Batches of 200, a transaction per business, one that fails
+      logged (`saroh_renewal_step_failed`) and passed. One line a run:
+      `saroh_renewal_sweep picked=… billed=… charged=… payLink=… skipped=… ms=…`.
+      `sweepOne(organizationId, now)` runs it for one business (U13's dev tool).
+    - **`billing.renewal.charge`** (`renewal-charge.job.ts`, `{ chargeId,
+step, tries }`): PREPARE (the order and its notice; the flag and the
+      token re-checked; past `PREPARE_CUTOFF_MS` a bill to pay), DEBIT (one
+      guarded `UPDATE … SET status = 'DEBITING'` with EXISTS on the bill and
+      the token; `NOT_YET` asks again hourly) and LOOK (`lookChargeOnce`,
+      which U9's webhook and reconcile call too). Claim, call, outcome: no
+      provider call inside a transaction. Waits and tries are
+      `subscriptions/charge-job.ts`'s.
+    - **`billing.renewal.warnings`** (`renewal-warnings.job.ts`) is daily at
+      09:00 IST, one waiting run under `job-chain:billing.renewal.warnings`:
+      a card token expiring before a renewal within 14 days (read from
+      Razorpay), an offer price ending within 7 days per stream, and a bill
+      in payment due with 2 days left.
+      Both chains start at boot and from the six-hourly check only once a
+      business is on tokens, so nothing runs before the switch is turned on.
+      Their emails are `billing.email` kinds `BILL_TO_PAY`,
+      `PAYMENT_DUE_REMINDER`, `CARD_EXPIRING`, `OFFER_ENDING`, `AUTOPAY_OFF`
+      and `ADDONS_LAPSED`, each claimed once as a `CustomerNotice` when queued
+      and re-read when sent; a bill-to-pay email mints the bill's public pay
+      link as it is sent. `SAROH_BILLING_TOKEN_CHARGES` off makes every
+      renewal a bill to pay (`KILL_SWITCH`) and stops PREPARE and DEBIT.
 - **`billing.addons.sync`** (U16) puts a subscription's QUEUED add-on
   charges (`SubscriptionAddonCharge`) on its provider subscription's next
   charge, queued with the rows (a purchase, a renewal, a change of

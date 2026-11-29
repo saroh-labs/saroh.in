@@ -153,6 +153,8 @@ export const BILLING_ACTION_CODES = [
     "billing_coupon_offer_mismatch",
     "saroh_bill_amount_mismatch",
     "saroh_bill_supply_changed",
+    "saroh_charge_outcome_unknown",
+    "saroh_merge_credit_missed",
 ] as const;
 export type BillingActionCode = (typeof BILLING_ACTION_CODES)[number];
 
@@ -372,6 +374,25 @@ const ACTION_WORDS: Record<BillingActionCode, ActionWords> = {
         fix: {
             kind: "resolve",
             label: "Check the invoice with the business, then mark resolved",
+        },
+    },
+    saroh_charge_outcome_unknown: {
+        label: "Autopay charge never answered",
+        what: "Saroh asked Razorpay to charge this bill and never heard back. Check the payment in Razorpay. Captured: Check again, or reconcile invoices it next run. Failed: nothing to do; the bill and pay link go out. Never charge by hand.",
+        tone: "danger",
+        fix: {
+            kind: "razorpay",
+            label: "Open the order in Razorpay",
+            ref: "order",
+        },
+    },
+    saroh_merge_credit_missed: {
+        label: "Packs credit missing on the first monthly bill",
+        what: "This business moved from yearly to monthly. Its packs bill was paid after the first monthly bill was already being collected, so that bill has no credit for the packs' unused days. Add a one-time credit for them.",
+        tone: "warning",
+        fix: {
+            kind: "resolve",
+            label: "Add the credit as an adjustment, then mark resolved",
         },
     },
 };

@@ -45,3 +45,16 @@ export function newCheckoutCollection(input: {
         collectionOf(input.sub) === "SUBSCRIPTIONS";
     return liveOld ? "SUBSCRIPTIONS" : "TOKENS";
 }
+
+/**
+ * A Prisma `where` on Subscription that leaves out businesses on tokens
+ * (switch points 4a, 4b): the old path's sweeps never move one. A null
+ * collection (never paid, or an old row) is kept.
+ */
+export function notTokensWhere(): {
+    OR: ({ collection: null } | { collection: { not: "TOKENS" } })[];
+} {
+    return {
+        OR: [{ collection: null }, { collection: { not: "TOKENS" } }],
+    };
+}

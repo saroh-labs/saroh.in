@@ -75,6 +75,13 @@ const ASKS: Record<string, How> = {
         "payments/public-invoices.service.ts",
     "POST public/invoices/:token/autopay":
         "payments/public-invoices.service.ts",
+    // A Saroh bill's pay link (billing map U8): a business paying Saroh.
+    "POST public/billing/pay/:token/order": {
+        exempt: "a business paying Saroh's own bill, not a customer of a business",
+    },
+    "POST public/billing/pay/:token/confirm": {
+        exempt: "a business paying Saroh's own bill, not a customer of a business",
+    },
     // Plans, packs and autopay.
     "POST public/site-accounts/me/plans/:ref/join": SESSION,
     "POST public/site-accounts/me/plan/:ref/cancel": SESSION,

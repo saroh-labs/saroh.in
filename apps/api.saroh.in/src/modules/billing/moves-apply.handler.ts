@@ -34,6 +34,7 @@ import { enqueueProviderCancel } from "./provider-cancel.job";
 import { remindRenewals } from "./renewal-reminder-notice";
 import { endTermAtInTx } from "./term-end";
 import { remindEndingTerms } from "./term-ending-notice";
+import { notTokensWhere } from "./tokens/collection";
 
 /**
  * Saroh billing's hourly sweep (pricing catalogue U15), a self-rescheduling
@@ -140,6 +141,8 @@ export class MovesApplyHandler {
                 where: {
                     pendingFrom: { lte: now },
                     ...(tried.size ? { id: { notIn: [...tried] } } : {}),
+                    // Switch point 4a: the token sweep's cycle start applies these.
+                    ...notTokensWhere(),
                 },
                 select: { id: true, organizationId: true },
                 orderBy: { pendingFrom: "asc" },

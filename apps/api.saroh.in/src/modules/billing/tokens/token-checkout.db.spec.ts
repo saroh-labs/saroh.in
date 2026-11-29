@@ -21,6 +21,7 @@ import {
     TEST_SELLER,
     tokenBusiness,
 } from "../../../../test/fixtures/token-bills";
+import { chargesFlag } from "../../../../test/fixtures/token-renewals";
 import type { OrganizationContext } from "../../../common/types/organization-context";
 import { validationPipeOptions } from "../../../common/validation";
 import { queueAddonChargesInTx } from "../addon-charges";
@@ -41,6 +42,8 @@ import {
 import { SarohInvoicesService } from "../saroh-invoices.service";
 import { freezeBillInTx } from "./bills";
 import { ConfirmCheckoutDto } from "./dto";
+import { RenewalChargeHandler } from "./renewal-charge.job";
+import { RenewalSweepHandler } from "./renewal.job";
 import type { TokenChangeResult, TokenQuoteView } from "./token-checkout-rules";
 import { chooseOneTimeCollection } from "./token-checkout-rules";
 import { TokenCheckoutService } from "./token-checkout.service";
@@ -1561,9 +1564,46 @@ describe("token checkout: a yearly plan's packs and monthly → yearly (billing 
         ).toMatchObject({ cancelReason: "PLAN_ENDED" });
     });
 
-    it.todo(
-        "Y3 then no A1 by its expiry: the held quantities go to 0 (U8's expiry step, Rules for U8)",
-    );
+    it("Y3 then no A1 by its expiry: the held quantities go to 0 (U8's expiry step, Rules for U8)", async () => {
+        const { b } = await paidYear("b");
+        await prisma.subscriptionAddon.create({
+            data: {
+                organizationId: b.organizationId,
+                subscriptionId: b.subscriptionId,
+                addonId: PACK,
+                quantity: 1,
+            },
+        });
+        const now = at("2030-10-01");
+        const view = await addonsAt(b, now, 1);
+        const charge = await prisma.sarohCharge.findUniqueOrThrow({
+            where: { providerOrderId: view.payment!.providerOrderId },
+            include: { bill: true },
+        });
+        expect(charge.bill).toMatchObject({
+            kind: "FIRST",
+            stream: "ADDONS",
+            status: "OPEN",
+        });
+        const sweep = new RenewalSweepHandler(
+            new FakeBillingProviderFactory(fake),
+            invoices,
+        );
+        await sweep.expireCheckouts(now, {});
+        expect((await subOf(b)).addons).toHaveLength(1);
+        await sweep.expireCheckouts(
+            new Date(charge.bill.expiresAt!.getTime() + 1),
+            {},
+        );
+        expect(await billOf(charge.bill.id)).toMatchObject({
+            status: "EXPIRED",
+        });
+        expect((await subOf(b)).addons).toEqual([]);
+        expect(await subOf(b)).toMatchObject({
+            billingCycle: "year",
+            status: "ACTIVE",
+        });
+    });
 
     it("above the top step: a FIRST bill of c + 9 packs after the offer (61,242) is paid once, ABOVE_TOP_STEP, no mandate", async () => {
         const b = await freeBusiness();
@@ -1805,7 +1845,109 @@ describe("token checkout: a yearly plan's moves at the year's end (billing map U
         expect((await subOf(b)).pendingPlanId).toBe(rows.get("b:year"));
     });
 
-    it.todo(
-        "year-end merge end to end: the merged bill paid by the add-on token; at the year's end monthly, the ADDONS fields null, the credit line against the add-on invoice (U8)",
-    );
+    it("year-end merge end to end: the merged bill paid by the add-on token; at the year's end monthly, the ADDONS fields null, the credit line against the add-on invoice (U8)", async () => {
+        const { b, addonBillId, token } = await yearWithPack();
+        // The add-on token as Razorpay knows it.
+        const made = await fake.tokens.createSetup({
+            organizationId: b.organizationId,
+            purpose: { mandateId: token.id },
+            method: "UPI",
+            providerCustomerId: "cust_old",
+            customerPhone: null,
+            firstAmountPaise: 100,
+            maxAmountPaise: 20_000,
+            startAt: istStartOf("2031-04-01"),
+            description: "test",
+        });
+        const setup = fake.tokens.merchant.authorise(made.setupOrderId);
+        await prisma.sarohMandate.update({
+            where: { id: token.id },
+            data: { providerTokenId: setup.providerMandateId },
+        });
+        await chargesFlag(b.organizationId, true);
+        await changeAt(b, NEAR_END, "b");
+
+        const factory = new FakeBillingProviderFactory(fake);
+        const sweep = new RenewalSweepHandler(factory, invoices);
+        const charges = new RenewalChargeHandler(factory, invoices);
+        const ist = (day: string, hours = 0) =>
+            new Date(istStartOf(day).getTime() + hours * 60 * 60 * 1000);
+        let clock = ist("2031-03-25", 1);
+        fake.tokens.merchant.now = () => clock;
+        await sweep.sweep(clock);
+        const merged = await prisma.sarohBill.findFirstOrThrow({
+            where: {
+                organizationId: b.organizationId,
+                kind: "RENEWAL",
+                stream: "PLAN",
+                status: "OPEN",
+            },
+        });
+        expect(merged).toMatchObject({
+            cycle: "month",
+            collectBy: "AUTOPAY",
+            creditedBillId: addonBillId,
+            creditPaise: 1_490,
+        });
+        expect(
+            await prisma.sarohBill.count({
+                where: {
+                    organizationId: b.organizationId,
+                    payLinkReason: "YEARLY",
+                },
+            }),
+        ).toBe(0);
+
+        clock = ist("2031-03-30");
+        await sweep.sweep(clock);
+        const charge = await prisma.sarohCharge.findFirstOrThrow({
+            where: { billId: merged.id },
+        });
+        await charges.prepare(charge.id, clock);
+        const ordered = await prisma.sarohCharge.findUniqueOrThrow({
+            where: { id: charge.id },
+        });
+        fake.tokens.merchant.settlePreDebit(
+            ordered.providerOrderId!,
+            "DELIVERED",
+        );
+        clock = new Date(istStartOf("2031-04-01").getTime() + 60_000);
+        await charges.debit(charge.id, clock);
+        fake.tokens.merchant.answerCharge(
+            ordered.providerOrderId!,
+            "SUCCEEDED",
+        );
+        expect(await charges.look(charge.id, clock)).toBe("CAPTURED");
+
+        clock = ist("2031-04-01", 1);
+        await sweep.sweep(clock);
+        const sub = await subOf(b);
+        expect(sub).toMatchObject({
+            billingCycle: "month",
+            planId: rows.get("b:month"),
+            pendingPlanId: null,
+            addonAnchorDay: null,
+            addonPeriodEnd: null,
+            addonPaymentDueUntil: null,
+            currentPeriodEnd: istStartOf("2031-05-01"),
+        });
+        expect(sub.addons[0]).toMatchObject({ quantity: 1 });
+        expect(
+            await prisma.sarohMandate.findUniqueOrThrow({
+                where: { id: token.id },
+            }),
+        ).toMatchObject({
+            isCurrent: true,
+        });
+        const addonInvoice = await prisma.sarohInvoice.findFirstOrThrow({
+            where: { billId: addonBillId },
+        });
+        const invoice = await prisma.sarohInvoice.findFirstOrThrow({
+            where: { billId: merged.id },
+            include: { lines: true },
+        });
+        expect(invoice.lines.find((l) => l.kind === "CREDIT")).toMatchObject({
+            creditedInvoiceId: addonInvoice.id,
+        });
+    });
 });

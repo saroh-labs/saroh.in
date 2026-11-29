@@ -47,6 +47,10 @@ export const BILLING_ACTION_CODES = [
     // invoiced, or a credit dropped, after the payer's GSTIN or state moved.
     "saroh_bill_amount_mismatch",
     "saroh_bill_supply_changed",
+    // Saroh's renewals (billing map U8): a debit Razorpay never answered,
+    // and a year-end merged bill collected without its packs' credit.
+    "saroh_charge_outcome_unknown",
+    "saroh_merge_credit_missed",
 ] as const;
 
 export type BillingActionCode = (typeof BILLING_ACTION_CODES)[number];

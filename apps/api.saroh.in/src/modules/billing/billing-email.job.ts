@@ -9,7 +9,10 @@ import { sendSarohBillingEmail } from "../../common/email";
 import { dayWords, moneyWordsMinor } from "../../common/words-format";
 import { resolveCapabilities } from "../organizations/organization-policy";
 import type { BillingEmailPayload } from "./billing-email-payload";
-import { parseBillingEmailPayload } from "./billing-email-payload";
+import {
+    isTokenBillEmail,
+    parseBillingEmailPayload,
+} from "./billing-email-payload";
 import type { RenderedEmail } from "./billing-emails";
 import {
     autopayEndedEmail,
@@ -38,6 +41,7 @@ import {
 } from "./saroh-invoice-terms";
 import { sarohSeller } from "./saroh-seller";
 import { termEndingOf } from "./term-ending";
+import { autopayEndedToken, tokenBillEmail } from "./tokens/bill-emails";
 
 type Tx = Prisma.TransactionClient;
 
@@ -158,6 +162,11 @@ export class BillingEmailHandler {
             return;
         }
         if (p.kind === "INVOICE") return this.invoice(job, p);
+        if (isTokenBillEmail(p)) {
+            // The token path's mail (billing map U8), re-read when sent.
+            const { eventKey, compose } = tokenBillEmail(p, new Date());
+            return this.once(job, p.organizationId, eventKey, compose);
+        }
         if (p.kind === "PLAN_ENDING") return this.planEnding(job, p);
         if (p.kind === "TERM_ENDING") return this.termEnding(job, p);
         if (p.kind === "PRICE_CHANGE") return this.priceChange(job, p);
@@ -180,6 +189,8 @@ export class BillingEmailHandler {
         if (p.kind === "AUTOPAY_ENDED") {
             const key = `saroh-billing:autopay-ended:${p.subscriptionId}:${p.endsAt}`;
             return this.once(job, p.organizationId, key, async () => {
+                // On tokens the plan continues, by a bill to pay (U10 sends it).
+                if (p.collection === "TOKENS") return autopayEndedToken(p);
                 const org = await prisma.organization.findUnique({
                     where: { id: p.organizationId },
                     select: { name: true },

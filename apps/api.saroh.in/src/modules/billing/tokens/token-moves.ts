@@ -22,6 +22,7 @@ import {
     RenewalInFlight,
     voidBillInTx,
 } from "./bills";
+import { renewalChooserInTx } from "./renewal-chooser";
 import type { TokenCancelReason } from "./tokens";
 import {
     currentTokenInTx,
@@ -105,7 +106,13 @@ export async function scheduleChangeInTx(
             });
         }
     }
-    await refreezeOpenBillsInTx(tx, organizationId, now);
+    // Collected as a renewal is (U8): a year-end merge may be autopay now.
+    await refreezeOpenBillsInTx(
+        tx,
+        organizationId,
+        now,
+        await renewalChooserInTx(tx, organizationId, now),
+    );
     const collecting = (await openBillsInTx(tx, organizationId)).find(
         (b) =>
             b.kind === "RENEWAL" &&
@@ -141,7 +148,13 @@ export async function cancelPendingInTx(
         where: { id: sub.id },
         data: { pendingPlanId: null, pendingFrom: null },
     });
-    await refreezeOpenBillsInTx(tx, organizationId, now);
+    // Back to the yearly bill to pay, as the renewal freeze would choose (U8).
+    await refreezeOpenBillsInTx(
+        tx,
+        organizationId,
+        now,
+        await renewalChooserInTx(tx, organizationId, now),
+    );
 }
 
 /**
