@@ -11,7 +11,7 @@ import { formatDay } from "@/lib/format/day";
  * pages (`lib/site-pages.ts`). Change it with the words:
  * `pnpm check:content-dates` fails a batch that doesn't.
  */
-export const UPDATED = "2026-11-14";
+export const UPDATED = "2026-11-29";
 
 /**
  * The changelog (plan U4, design "Saroh Resources - Changelog" 1a): its
@@ -59,6 +59,64 @@ export type WaitingEntry = Omit<ChangelogEntry, "publishOn"> & {
 export const changelogHref = (slug: string) => `/changelog/${slug}`;
 
 export const CHANGELOG_ENTRIES: readonly ChangelogEntry[] = [
+    /**
+     * The production release of late Nov 2026 (development → main after
+     * #1528): only what is on by default for every merchant (ledger
+     * CL18–CL22). Google busy times, Social, the Website area and Ask AI
+     * stay behind their switches and are not named. `publishOn` is the
+     * release day: move it if the release moves.
+     */
+    {
+        slug: "bookings-on-a-calendar",
+        publishOn: "2026-11-30",
+        kind: "Improvements",
+        title: "Bookings, on a calendar",
+        summary:
+            "Bookings opens on a calendar by day, week or agenda, with a list one tap away. On a phone it's one screen with your free times on it, owners see the money beside each booking, and photos are made smaller before they upload.",
+        lead: "A round of work on Bookings, and on how quickly the workspace opens. There's nothing to switch on: it's all there already.",
+        sections: [
+            {
+                name: "Calendar or List",
+                // DEC-257, #1447: Calendar | List switch, Today, week strip,
+                // Day · Week · Agenda, "Start Bookings on" remembered per
+                // device (calendar-screen.tsx). Ledger CL18.
+                body: "Bookings switches between a Calendar and a List. The calendar shows a day, a week or an agenda, with a strip of the week to jump between days and Today to come back. Bookings opens on the view you left it on, on each device, or on the one you choose.",
+                link: { label: "See Bookings", href: "/features/bookings" },
+            },
+            {
+                name: "On a phone",
+                // #1482: one sticky header, free stretches on the Day
+                // timeline with Book (day-by-person.tsx), half-height sheets
+                // that drag up. Ledger CL19.
+                body: "On a phone, Calendar and List share one header that stays put while you scroll. The day's timeline shows when someone is free, and Book right there starts a booking in that time. Pickers and filters open halfway up the screen, and drag up for more.",
+            },
+            {
+                name: "Counts and money",
+                // #1447, #1482, DEC-098: counts take only bookings still on,
+                // cancelled ones fold under the day; the Money column for
+                // roles that may see money; one word, "Awaiting payment";
+                // a class start is one row on the List. Ledger CL20.
+                body: "Counts take only the bookings still on, and cancelled ones fold away under their day. On the List a class is one row that opens to the people in it. Owners, and anyone whose role sees money, get a Money column. Everyone else never gets the amounts. A booking not yet paid says Awaiting payment, the same everywhere.",
+            },
+            {
+                name: "Photos",
+                // DEC-246, #1445: re-drawn in the browser (2560 px full
+                // copy, WebP 480/1200/1920), camera metadata and location
+                // dropped (lib/media/prepare-photo.ts). Ledger CL21.
+                body: "A photo you add is made smaller in your browser before it uploads, so it goes up faster. The location and camera details your phone saved in it are left behind.",
+            },
+            {
+                name: "Opens faster",
+                // DEC-259, React Query units: server prefetch, cached
+                // reads; one permission check per page. Ledger CL22. No
+                // timings claimed.
+                body: "Screens draw at once and fill in, and a list you've just looked at opens straight away when you come back to it.",
+            },
+        ],
+        signoff: "Team Saroh",
+        description:
+            "Bookings in Saroh now open on a calendar by day, week or agenda, with a list beside it, free times on a phone, a Money column for owners, and smaller photo uploads.",
+    },
     /**
      * Released to production on 18 Oct 2026 (release PR #977): the products
      * audit fixes (#972) and Home's open orders (DEC-163). Only what every

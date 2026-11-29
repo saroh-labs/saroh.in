@@ -57,7 +57,8 @@ with the one you are in.
 Pages built from blocks — hero, services, booking, enquiry form, gallery, FAQ,
 testimonials, rich text — plus posts, and publishing when it is ready. A site
 can take a custom domain and verify it, and a draft can be shared as a private
-preview link. Someone can be invited purely to review a site: they read it in
+preview link. Photos are made smaller in the browser before they upload, with
+the camera's location left behind. Someone can be invited purely to review a site: they read it in
 the same editor with the controls hidden, leave notes on sections and posts,
 and approve, and see nothing else of the business. Merchant sites carry the
 business's own brand, never Saroh's.
@@ -67,7 +68,9 @@ business's own brand, never Saroh's.
 Services carry their price, length, capacity and the hours they are open.
 People book from the business's own site; a class can be in person or online
 with a meeting link sent to whoever books. Bookings can be moved, cancelled, or
-marked with how they went, and the business is told when one arrives.
+marked with how they went, and the business is told when one arrives. The
+team works them on a calendar (a day, a week or an agenda, with free times
+to book into) or as a list, and only roles that see money get the amounts.
 
 ### Courses and class packs
 
