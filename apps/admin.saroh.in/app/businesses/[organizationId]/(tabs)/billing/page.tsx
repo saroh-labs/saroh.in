@@ -2,6 +2,7 @@ import { PermissionDeniedState } from "@saroh/ui/data-state";
 
 import type { BillingSide } from "@/components/business/billing/billing-tab";
 import { BillingTab } from "@/components/business/billing/billing-tab";
+import { DevRenewal } from "@/components/business/billing/dev-renewal";
 import { PlanDetail } from "@/components/business/billing/plan-detail";
 import { Panel } from "@/components/panel";
 import { FailedPanel } from "@/components/states/failed-panel";
@@ -15,6 +16,7 @@ import {
 } from "@/lib/business-page";
 import { can } from "@/lib/console";
 import type { StaffIdentity } from "@/lib/control-plane";
+import { readDevTools } from "@/lib/dev-renewal";
 import type { BusinessOverview } from "@/lib/overview-words";
 
 export async function generateMetadata({ params }: BusinessTabProps) {
@@ -64,9 +66,11 @@ export default async function BillingTabPage({ params }: BusinessTabProps) {
     }
 
     const plan = overview.plan.data;
-    const [summary, side] = await Promise.all([
+    const [summary, side, devTools] = await Promise.all([
         readSummary(organizationId),
         billingSide(staff, plan.subscriptionId),
+        // Billing's dev tools (U13): never in production, where the route 404s.
+        can(staff, "saroh-billing:act") ? readDevTools() : false,
     ]);
 
     return (
@@ -97,6 +101,7 @@ export default async function BillingTabPage({ params }: BusinessTabProps) {
                     />
                 )}
             </Panel>
+            {devTools && <DevRenewal organizationId={organizationId} />}
             {can(staff, "organization:view-as") && (
                 <PlanDetail staff={staff} organizationId={organizationId} />
             )}

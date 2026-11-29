@@ -1,5 +1,8 @@
 // U15 (billing map): the Razorpay TEST-MODE spike, run by hand one step at a
 // time with `pnpm --filter @saroh/api test:testmode` and `U15_STEP=<step>`.
+// U13 adds its cases T1-T9 by `U13_CASE=<T#>`: most are a U15 step under the
+// suite's name (`U13_CASES`); T6-T8 are its own. T3 runs only with
+// `U13_UPI=on` (UPI Autopay enabled in Test), else it is a recorded skip.
 // Never in the unit or integration suites (their configs ignore
 // `*.testmode.spec.ts`).
 //
@@ -8,7 +11,8 @@
 // U15_STEP names a step below. Its only keys are that `_TEST_` pair (from the
 // environment or `.env.local`); the platform key SAROH_RAZORPAY_KEY_ID is
 // never read. Output masks ids (last 4) and never prints a key, VPA or phone.
-// Amounts are the sample figures only. Nothing touches the database.
+// Amounts are the sample figures only. Only T8 reads the local webhook
+// inbox; nothing writes to a database.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,6 +27,7 @@ import {
     PRE_DEBIT_LEAD_HOURS,
 } from "../../payments/providers/provider.port";
 import { RazorpayMandates } from "../../payments/providers/razorpay-mandates";
+import { paymentPayload, signedFakeWebhook } from "../tokens/fake-webhooks";
 import { billChargeKey } from "../tokens/values";
 import type { TokenMethod } from "./billing-provider.port";
 import { BillingProviderError } from "./billing-provider.port";
@@ -31,6 +36,7 @@ import {
     TOKEN_LIFETIME_YEARS,
     TOKEN_NOTICE_MODE,
 } from "./razorpay-tokens";
+import { redact, requireTestModeKeys } from "./testmode-guard";
 
 // Read lazily by the mock below (jest allows `mock`-prefixed names).
 let mockTestKeys: ProviderCredentials | null = null;
@@ -54,7 +60,11 @@ type Base =
     | "setup-above-max"
     | "cancel"
     | "renewal-1"
-    | "renewal-2";
+    | "renewal-2"
+    // U13's own cases.
+    | "usd-order"
+    | "wrong-secret"
+    | "test-webhook";
 type Notice = "ORDER" | "NONE";
 
 /** Every `U15_STEP`, with the Checks row it records. UPI rows are `-U`. */
@@ -80,6 +90,22 @@ export const U15_STEPS: Readonly<
     "renewal-2-upi": { base: "renewal-2", method: "UPI", row: "G2-U" },
 };
 
+/** U13's cases: a U15 step under the suite's name, or one of its own. */
+export const U13_CASES: Readonly<
+    Record<string, { step: string } | { base: Base; upi?: true }>
+> = {
+    T1: { step: "setup-card" },
+    T2: { step: "renewal-1" },
+    T3: { step: "setup-upi" },
+    "T3-RENEWAL": { step: "renewal-1-upi" },
+    T4: { step: "above-max" },
+    T5: { step: "cancel" },
+    T6: { base: "usd-order" },
+    T7: { base: "wrong-secret" },
+    T8: { base: "test-webhook" },
+    T9: { step: "restart" },
+};
+
 export interface SpikeConfig {
     credentials: ProviderCredentials;
     step: string;
@@ -88,31 +114,55 @@ export interface SpikeConfig {
     row: string;
     /** The mode S5 chose, for G1, G2, S6 and S7 (`U15_NOTICE`). */
     notice: Notice;
+    /** The local API the webhook cases post to (`U13_API_URL`). */
+    apiUrl: string;
+    /** Why a U13 case is skipped (T3 without UPI Autopay). */
+    skip?: string;
 }
 
 /** The guard: the spike's config, or null (skip, no call made). */
 export function spikeConfig(
     env: Record<string, string | undefined>,
 ): SpikeConfig | null {
-    const keyId = env.SAROH_RAZORPAY_TEST_KEY_ID?.trim() ?? "";
-    const keySecret = env.SAROH_RAZORPAY_TEST_KEY_SECRET?.trim() ?? "";
-    const step = env.U15_STEP?.trim() ?? "";
-    if (!keyId.startsWith("rzp_test_") || !keySecret) return null;
+    let credentials: ProviderCredentials;
+    try {
+        const { keyId, keySecret } = requireTestModeKeys(env);
+        credentials = { keyId, keySecret };
+    } catch {
+        return null;
+    }
+    const u13 = env.U13_CASE?.trim().toUpperCase() ?? "";
+    const apiUrl = env.U13_API_URL?.trim() || "https://api.saroh.localhost";
+    let skip: string | undefined;
+    let step = env.U15_STEP?.trim() ?? "";
+    if (u13) {
+        if (!Object.hasOwn(U13_CASES, u13)) return null;
+        const c = U13_CASES[u13];
+        if (!("step" in c)) {
+            return {
+                credentials,
+                step: u13,
+                base: c.base,
+                method: "CARD",
+                row: u13,
+                notice: TOKEN_NOTICE_MODE.CARD,
+                apiUrl,
+            };
+        }
+        step = c.step;
+        if (u13.startsWith("T3") && env.U13_UPI?.trim() !== "on") {
+            skip = "UPI Autopay not enabled";
+        }
+    }
     if (!Object.hasOwn(U15_STEPS, step)) return null;
-    const { base, method, row } = U15_STEPS[step];
+    const { base, method } = U15_STEPS[step];
+    const row = u13 ? `${u13} (${U15_STEPS[step].row})` : U15_STEPS[step].row;
     const asked = env.U15_NOTICE?.trim().toUpperCase();
     const notice: Notice =
         asked === "ORDER" || asked === "NONE"
             ? asked
             : TOKEN_NOTICE_MODE[method];
-    return {
-        credentials: { keyId, keySecret },
-        step,
-        base,
-        method,
-        row,
-        notice,
-    };
+    return { credentials, step, base, method, row, notice, apiUrl, skip };
 }
 
 /** An id as the spike prints it: its last four only. */
@@ -153,7 +203,14 @@ const fromShell = globalThis.process.env;
 const config = spikeConfig({
     ...envLocal(),
     ...Object.fromEntries(
-        [...TEST_NAMES, "U15_STEP", "U15_NOTICE"]
+        [
+            ...TEST_NAMES,
+            "U15_STEP",
+            "U15_NOTICE",
+            "U13_CASE",
+            "U13_UPI",
+            "U13_API_URL",
+        ]
             .filter((n) => fromShell[n] !== undefined)
             .map((n) => [n, fromShell[n]]),
     ),
@@ -233,7 +290,7 @@ function outcome(err: unknown): string {
             "aboveLimit" in err && err.aboveLimit ? " [aboveLimit]" : "";
         return `${err.kind}: ${err.message}${above}`;
     }
-    return `error: ${err instanceof Error ? err.name : "unknown"}`;
+    return `error: ${JSON.stringify(redact(err))}`;
 }
 
 async function runStep(c: SpikeConfig): Promise<void> {
@@ -687,6 +744,79 @@ open();
             );
             return;
         }
+        case "usd-order": {
+            // T6: refused while international is off in Test (t28.3).
+            try {
+                const { providerOrderId } = await tokens.createBillOrder({
+                    organizationId: ORG,
+                    billId: `u13t6${run}`,
+                    attempt: 1,
+                    amountPaise: FIRST_PAISE,
+                    currency: "USD",
+                });
+                say(
+                    `USD order ${mask(providerOrderId)} accepted: international is on in Test`,
+                );
+            } catch (err) {
+                say(`USD order refused: ${outcome(err)}`);
+            }
+            return;
+        }
+        case "wrong-secret": {
+            // T7: a hand-built payment.captured signed with the specs' sample
+            // secret, which is never the local API's.
+            const { rawBody, headers } = signedFakeWebhook(
+                "payment.captured",
+                paymentPayload({
+                    id: `pay_u13t7${run}`,
+                    orderId: `order_u13t7${run}`,
+                    amount: FIRST_PAISE,
+                }),
+            );
+            const res = await fetch(
+                `${c.apiUrl}/public/billing/webhooks/razorpay`,
+                {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                        ...(headers as Record<string, string>),
+                    },
+                    body: new Uint8Array(rawBody),
+                    signal: AbortSignal.timeout(15_000),
+                },
+            );
+            say(
+                `wrong-secret webhook: HTTP ${res.status} (expect 401); the API log should say billing_webhook_signature_failed reason=bad`,
+            );
+            expect(res.status).toBe(401);
+            return;
+        }
+        case "test-webhook": {
+            // T8: the owner clicks "Send test webhook" in the dashboard. Read
+            // only: the local inbox, rows received since this run began.
+            const { prisma } = await import("@saroh/database");
+            const since = new Date();
+            say(
+                "click Send test webhook in Razorpay's dashboard now; waiting up to 2 minutes",
+            );
+            const rows = await poll(
+                () =>
+                    prisma.billingWebhookEvent.findMany({
+                        where: { receivedAt: { gte: since } },
+                        select: { type: true, processedAt: true },
+                    }),
+                (r) => r.length > 0,
+                2 * 60_000,
+            );
+            await prisma.$disconnect();
+            say(
+                rows.length
+                    ? `inbox: ${rows.map((r) => `${r.type} ${r.processedAt ? "processed" : "unprocessed"}`).join(", ")}; check nothing else changed (IGNORED)`
+                    : "no inbox row in 2 minutes",
+            );
+            expect(rows.length).toBeGreaterThan(0);
+            return;
+        }
         case "renewal-1":
         case "renewal-2": {
             const t = activeToken("s1");
@@ -699,12 +829,35 @@ open();
     }
 }
 
+// Never a pass without keys: the run is skipped, and says why.
+let skipReason: string | undefined;
+try {
+    requireTestModeKeys({ ...envLocal(), ...fromShell });
+} catch (e) {
+    skipReason = (e as Error).message;
+}
+if (!config) {
+    globalThis.process.stdout.write(
+        `testmode skipped: ${skipReason ?? "no U15_STEP or U13_CASE named a step"}\n`,
+    );
+}
+
 (config ? describe : describe.skip)(
     `u15 test-mode spike ${config?.step ?? "(skipped)"}`,
     () => {
-        it("runs the step", async () => {
-            await runStep(config as SpikeConfig);
+        beforeAll(() => {
+            // Again before any call, on exactly the keys the run will use.
+            requireTestModeKeys({
+                SAROH_RAZORPAY_TEST_KEY_ID: config?.credentials.keyId,
+                SAROH_RAZORPAY_TEST_KEY_SECRET: config?.credentials.keySecret,
+            });
         });
+        (config?.skip ? it.skip : it)(
+            config?.skip ?? `runs ${config?.row ?? "the step"}`,
+            async () => {
+                await runStep(config as SpikeConfig);
+            },
+        );
     },
 );
 
@@ -819,5 +972,79 @@ describe("u15 guard", () => {
         expect(
             isCycleLastDay(late, new Date("2027-02-27T12:00:00+05:30")),
         ).toBe(true);
+    });
+});
+
+describe("u13 cases", () => {
+    const keys = {
+        SAROH_RAZORPAY_TEST_KEY_ID: "rzp_test_sample",
+        SAROH_RAZORPAY_TEST_KEY_SECRET: "sample_secret",
+    };
+
+    it("names T1-T9, each a U15 step or its own", () => {
+        for (const [name, c] of Object.entries(U13_CASES)) {
+            if ("step" in c)
+                expect(Object.hasOwn(U15_STEPS, c.step)).toBe(true);
+            expect(spikeConfig({ ...keys, U13_CASE: name })).not.toBeNull();
+        }
+        expect(Object.keys(U13_CASES)).toEqual(
+            expect.arrayContaining([
+                "T1",
+                "T2",
+                "T3",
+                "T4",
+                "T5",
+                "T6",
+                "T7",
+                "T8",
+                "T9",
+            ]),
+        );
+    });
+
+    it("runs T1 as the card setup, under its own name", () => {
+        expect(spikeConfig({ ...keys, U13_CASE: "t1" })).toMatchObject({
+            base: "setup",
+            method: "CARD",
+            row: "T1 (S1/S2)",
+            apiUrl: "https://api.saroh.localhost",
+        });
+    });
+
+    it("runs T6-T8 as its own cases", () => {
+        expect(spikeConfig({ ...keys, U13_CASE: "T6" })?.base).toBe(
+            "usd-order",
+        );
+        expect(
+            spikeConfig({
+                ...keys,
+                U13_CASE: "T7",
+                U13_API_URL: "https://api.example.com",
+            }),
+        ).toMatchObject({
+            base: "wrong-secret",
+            apiUrl: "https://api.example.com",
+        });
+    });
+
+    it("skips T3 with its reason until UPI Autopay is on", () => {
+        expect(spikeConfig({ ...keys, U13_CASE: "T3" })?.skip).toBe(
+            "UPI Autopay not enabled",
+        );
+        expect(
+            spikeConfig({ ...keys, U13_CASE: "T3", U13_UPI: "on" })?.skip,
+        ).toBeUndefined();
+    });
+
+    it("refuses a live key and an unknown case", () => {
+        expect(
+            spikeConfig({
+                ...keys,
+                SAROH_RAZORPAY_TEST_KEY_ID: "rzp_live_sample",
+                U13_CASE: "T6",
+            }),
+        ).toBeNull();
+        expect(spikeConfig({ ...keys, U13_CASE: "T99" })).toBeNull();
+        expect(spikeConfig({ ...keys, U13_CASE: "toString" })).toBeNull();
     });
 });

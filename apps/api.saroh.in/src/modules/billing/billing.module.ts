@@ -226,6 +226,9 @@ const CHAIN_CHECK_MS = 6 * 60 * 60 * 1000;
         AddonsService,
         SubscriptionsService,
         PlansService,
+        // Admin's dev renewal tool calls U8's own steps (billing map U13).
+        RenewalSweepHandler,
+        RenewalChargeHandler,
     ],
 })
 export class BillingModule implements OnModuleInit, OnModuleDestroy {

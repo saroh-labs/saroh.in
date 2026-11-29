@@ -44,6 +44,8 @@ const PINNED = [
     "billing/billing-webhook.service.ts:sarohRoute",
     // 7: the daily reconcile reads Saroh's bills after its own refs (U9).
     "billing/billing-reconcile.job.ts:tokenBills",
+    // U13: admin's dev renewal tool refuses a business not on tokens.
+    "admin/dev-renewal.controller.ts:run",
 ];
 
 const CALL =

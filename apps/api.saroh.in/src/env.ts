@@ -489,6 +489,14 @@ const envSchema = z.object({
     SAROH_REGISTERED_ADDRESS: z.string().optional(),
     // The contact address printed on the paper and the billing email's reply-to.
     SAROH_BILLING_EMAIL: z.email().optional(),
+    // Razorpay TEST-mode keys for the by-hand suite only (billing map U13,
+    // `test:testmode`): local, never in CI, never on a host. Never required.
+    SAROH_RAZORPAY_TEST_KEY_ID: z.string().optional(),
+    SAROH_RAZORPAY_TEST_KEY_SECRET: z.string().optional(),
+    SAROH_RAZORPAY_TEST_WEBHOOK_SECRET: z.string().optional(),
+    // Admin's dev renewal tool (U13): the route exists only when `on`, and
+    // answers only with a rzp_test_ platform key. Production leaves it unset.
+    SAROH_BILLING_DEV_TOOLS: z.enum(["on", "off"]).optional(),
     // The SAC printed against each line.
     SAROH_INVOICE_SAC: z
         .string()

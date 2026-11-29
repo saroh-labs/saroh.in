@@ -87,6 +87,7 @@ const AUDITED = new Set([
     "admin.controller.ts#setGlobal",
     "admin.controller.ts#setOverride",
     "ai-admin.controller.ts#declineAskAiRequest",
+    "dev-renewal.controller.ts#runRenewal",
     "ai-admin.controller.ts#endAskAiOverride",
     "ai-admin.controller.ts#grantAskAiRequest",
     "ai-admin.controller.ts#resolveAskAiReport",
