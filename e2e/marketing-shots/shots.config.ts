@@ -697,9 +697,14 @@ const HELP_SHOTS_B: Shot[] = [
             { click: `${SHARE} button:text-is("Add")` },
             { waitFor: '[role="dialog"] #settings-image-field' },
         ],
-        clip: { selector: '[role="dialog"]' },
+        // The sheet runs the screen's height: stop at the address field.
+        clip: {
+            selector: '[role="dialog"]',
+            until: '[role="dialog"] #settings-image-field',
+            pad: 16,
+        },
         mark: '[role="dialog"] button:has-text("Choose a photo")',
-        alt: "Adding a social share image at Northwind Supply (demo store): Choose a photo, or paste an image address, then Save",
+        alt: "Adding a social share image at Northwind Supply (demo store): Choose a photo, or paste an image address",
         caption: "Adding a share image at Northwind Supply",
     },
     {
@@ -719,7 +724,12 @@ const HELP_SHOTS_B: Shot[] = [
             },
             { click: '[role="dialog"] h2' },
         ],
-        clip: { selector: '[role="dialog"]' },
+        // The sheet runs the screen's height: stop after the preview.
+        clip: {
+            selector: '[role="dialog"]',
+            until: '[role="dialog"] :is(a, button):has-text("more apps")',
+            pad: 16,
+        },
         mark: '[role="dialog"] #settings-description-field',
         alt: "Search at Northwind Supply (demo store): a description being written, and the preview of how it reads",
         caption: "Writing Northwind Supply's description under Search",
