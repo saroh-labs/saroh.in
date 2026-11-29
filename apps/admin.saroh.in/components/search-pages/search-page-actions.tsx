@@ -20,7 +20,7 @@ import { SearchPageDialog } from "./search-page-dialog";
 
 /** The page's words in the repository (public), on the branch dev builds from. */
 const CODE_URL =
-    "https://github.com/saroh-labs/saroh.in/blob/development/packages/search-pages/content";
+    "https://github.com/saroh-labs/saroh/blob/development/packages/search-pages/content";
 
 /**
  * A search page's header actions (DEC-193): Read on the development site,

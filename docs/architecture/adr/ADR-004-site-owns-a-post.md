@@ -1,7 +1,7 @@
 # ADR-004 — A Site owns a Post (#209)
 
 **Status:** Accepted — 2026-09-04
-**Decides:** [#209](https://github.com/saroh-labs/saroh.in/issues/209) — "Who owns a Post? Blogs are bound to a Store"
+**Decides:** [#209](https://github.com/saroh-labs/saroh/issues/209) — "Who owns a Post? Blogs are bound to a Store"
 **Builds on:** [ADR-001](./ADR-001-organization-tenant-root.md) (Organization is the sole tenant root) · [ADR-002](./ADR-002-cms-section-model.md) (the CMS section model and snapshot publishing)
 **Precedent:** #164, which moved Sales off the commerce module for the same reason.
 

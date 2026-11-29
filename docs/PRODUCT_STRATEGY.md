@@ -1,7 +1,7 @@
 # SAROH — PRODUCT & ENGINEERING GUIDELINES
 
 **Visibility:** PUBLIC
-**Repository:** `saroh-labs/saroh.in`
+**Repository:** `saroh-labs/saroh`
 **Purpose:** Long-lived product, UX and engineering guidance for humans and AI coding agents.
 
 ---

@@ -19,7 +19,7 @@ a PostgreSQL database.
 ## 1. Install
 
 ```bash
-git clone https://github.com/saroh-labs/saroh.in.git
+git clone https://github.com/saroh-labs/saroh.git
 cd saroh.in
 pnpm install
 ```
@@ -141,4 +141,4 @@ unreadable job queue — so a 503 here tells you which of the three to look at
 before you start guessing in the UI.
 
 The full local guide, kept current, is
-[`docs/architecture/LOCAL_DEV.md`](https://github.com/saroh-labs/saroh.in/blob/main/docs/architecture/LOCAL_DEV.md).
+[`docs/architecture/LOCAL_DEV.md`](https://github.com/saroh-labs/saroh/blob/main/docs/architecture/LOCAL_DEV.md).

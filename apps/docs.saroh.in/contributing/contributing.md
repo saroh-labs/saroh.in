@@ -6,7 +6,7 @@ title: "Contributing"
 
 ## Before your first pull request
 
-Read [`CLA.md`](https://github.com/saroh-labs/saroh.in/blob/main/CLA.md) and add
+Read [`CLA.md`](https://github.com/saroh-labs/saroh/blob/main/CLA.md) and add
 its one-line agreement to your pull request description. Once, not per PR.
 
 **You keep your copyright.** What it grants is permission to include your work

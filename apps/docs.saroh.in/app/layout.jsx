@@ -52,7 +52,7 @@ export const metadata = {
 const navbar = (
     <Navbar
         logo={<Wordmark suffix="Docs" />}
-        projectLink="https://github.com/saroh-labs/saroh.in"
+        projectLink="https://github.com/saroh-labs/saroh"
     />
 );
 
@@ -64,7 +64,7 @@ const footer = (
         © {new Date().getFullYear()} Saroh ·{" "}
         <a href={SITE_URL}>{new URL(SITE_URL).host}</a> ·{" "}
         <a href={`${SITE_URL}/help`}>Help centre</a> ·{" "}
-        <a href="https://github.com/saroh-labs/saroh.in/blob/main/LICENSE.md">
+        <a href="https://github.com/saroh-labs/saroh/blob/main/LICENSE.md">
             Licence
         </a>
     </Footer>
@@ -105,7 +105,7 @@ export default async function RootLayout({ children }) {
                     navbar={navbar}
                     footer={footer}
                     pageMap={await getPageMap()}
-                    docsRepositoryBase="https://github.com/saroh-labs/saroh.in/tree/main/apps/docs.saroh.in"
+                    docsRepositoryBase="https://github.com/saroh-labs/saroh/tree/main/apps/docs.saroh.in"
                 >
                     {children}
                 </Layout>

@@ -1559,7 +1559,7 @@ run is using.
 ## Repo — an internal pricing plan was pushed to the public repo
 
 **Problem**: A plan with prices, plan limits and the pricing designs went up
-on a batch branch of `saroh-labs/saroh.in`, which is **public**.
+on a batch branch of `saroh-labs/saroh`, which is **public**.
 **Root cause**: `docs/plans` and `docs/prototypes` are where plans live, and
 nothing said this one was internal.
 **Fix**: Removed before it reached development (`f6f806d7`); it stays in the
@@ -1670,7 +1670,7 @@ runs outside a pull request (pushes to main or development, the weekly run
 and manual runs). A PR restores its base branch's newest caches and writes
 none. A saving run drops Turbo entries older than a week. The Playwright
 browser is keyed on the installed Playwright version.
-Check `gh api repos/saroh-labs/saroh.in/actions/cache/usage` when CI slows
+Check `gh api repos/saroh-labs/saroh/actions/cache/usage` when CI slows
 down: close to 10 GB means entries are being evicted.
 **Category**: CI · caching · `.github/actions/setup/action.yml`,
 `docs/patterns/devops-tooling-and-deploy.md` → CI
