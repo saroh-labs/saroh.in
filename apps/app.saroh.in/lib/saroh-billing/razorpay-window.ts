@@ -12,6 +12,9 @@ import type { CheckoutHandoff } from "./plan-view";
  */
 export type WindowOutcome = "paid" | "closed" | "unavailable";
 
+/** Said when the window was closed before paying (billing map U11). */
+export const NOT_FINISHED = "Payment not finished. Nothing was charged.";
+
 /** What Razorpay's handler hands back on a paid order (U7): the confirm checks it. */
 export interface WindowReturn {
     razorpay_order_id?: string;

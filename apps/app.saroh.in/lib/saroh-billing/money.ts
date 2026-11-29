@@ -30,3 +30,26 @@ export function taxSum(net: number, taxed: number, total: number): string {
         ? `${planMoney(net)} + ${planMoney(taxed)} GST = ${planMoney(total)}`
         : planMoney(total);
 }
+
+const LOCALE: Record<string, string> = { INR: "en-IN" };
+
+/**
+ * An amount on a Saroh bill (billing map U11): always two decimals, in the
+ * bill's own currency ("₹1,604.80", "$40.00"), a credit with its minus on
+ * the same line ("−₹600.00"). Printing only: the amount is the API's.
+ */
+export function billMoney(minor: number, currency: string): string {
+    const said = new Intl.NumberFormat(LOCALE[currency] ?? "en-US", {
+        style: "currency",
+        currency,
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+    }).format(Math.abs(minor) / 100);
+    return minor < 0 ? `−${said}` : said;
+}
+
+/** The same amount in running text: "₹1,416", "−₹600", "$40". */
+export function textMoney(minor: number, currency: string): string {
+    const said = formatMinor(Math.abs(minor), currency);
+    return minor < 0 ? `−${said}` : said;
+}

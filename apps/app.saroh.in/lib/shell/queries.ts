@@ -8,6 +8,7 @@ import type { AccountManager } from "@/lib/organizations/service";
 import { defineRead } from "@/lib/query/define-read";
 import type { DomainKey } from "@/lib/query/keys";
 import { domainKey } from "@/lib/query/keys";
+import type { TokenBanner } from "@/lib/saroh-billing/token-view";
 
 /**
  * The app shell's reads (owner, 25 Nov 2026): what the rail, the top bar,
@@ -35,6 +36,8 @@ export interface ShellSettings {
     storefronts: StorefrontAllowance | null;
     stockTracked: boolean | null;
     paymentDue: BillingAccessView["paymentDue"] | null;
+    /** Saroh's own bills' banner (U11): the first true one, or null. */
+    sarohBill: TokenBanner | null;
     planEnding: BillingAccessView["planEnding"] | null;
     paused: PausedView | null;
     accountManager: AccountManager | null;

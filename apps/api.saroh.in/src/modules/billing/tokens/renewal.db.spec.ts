@@ -964,6 +964,33 @@ describe("prices and reads (billing map U8)", () => {
         });
     });
 
+    it("the next bill names the token autopay uses (U11): method, hint and limit, never its id", async () => {
+        const b = await monthlyOnTokens(rows.get("b:month")!);
+        const none = await nextBillOf(
+            prisma,
+            b.organizationId,
+            ist("2030-07-01"),
+        );
+        expect(none.token).toBeNull();
+        await liveToken(w, b, 20_000, { method: "CARD" });
+        const read = await nextBillOf(
+            prisma,
+            b.organizationId,
+            ist("2030-07-01"),
+        );
+        expect(read.token).toMatchObject({
+            method: "CARD",
+            limitPaise: 20_000,
+            pending: false,
+        });
+        expect(Object.keys(read.token ?? {}).sort()).toEqual([
+            "hint",
+            "limitPaise",
+            "method",
+            "pending",
+        ]);
+    });
+
     it("the 3-day reminder reads the frozen bill: autopay's words, or a bill to pay's", async () => {
         const auto = await monthlyOnTokens(rows.get("b:month")!, offer);
         await addPacks(auto, 1);

@@ -1,5 +1,8 @@
 import type { PlanIntent } from "@saroh/pricing-catalog";
 
+import { cleanHandoff } from "./handoff";
+import type { TokenCheckoutResult } from "./plan-view";
+
 /**
  * The checkout a new business goes on to when its owner picked a paid plan
  * on saroh.in (plan U27), after onboarding has made the business. Pure: the
@@ -128,4 +131,76 @@ export function checkoutIntent(
         return { plan: intent.plan, cycle: intent.cycle, name: "the plan" };
     }
     return null;
+}
+
+export function tokenCheckoutResult(answer: {
+    kind?: unknown;
+    billId?: unknown;
+    effectiveOn?: unknown;
+    handoff?: unknown;
+}): TokenCheckoutResult | null {
+    const handoff = cleanHandoff(answer.handoff);
+    if (handoff) {
+        return { kind: handoff.recurring ? "SETUP" : "PAID", handoff };
+    }
+    if (answer.kind === "NONE") return { kind: "UNDONE" };
+    if (answer.kind === "SCHEDULED" || answer.kind === "TO_FREE") {
+        return {
+            kind: "SCHEDULED",
+            effectiveOn:
+                typeof answer.effectiveOn === "string"
+                    ? answer.effectiveOn
+                    : null,
+        };
+    }
+    if (typeof answer.billId === "string") return { kind: "FREE_BILL" };
+    return null;
+}
+
+/**
+ * A token change refused before anything is made (409): a renewal being
+ * collected (board 3), or a bill to pay that comes first. Null: any other
+ * refusal, said in the API's words.
+ */
+export type TokenRefusal =
+    | { kind: "REFUSED_COLLECTING"; error: string }
+    | { kind: "REFUSED_DUE"; error: string };
+
+export function tokenRefusal(
+    reason: string | undefined,
+    date: string | undefined,
+    dayWords: (key: string) => string,
+): TokenRefusal | null {
+    if (reason === "renewal-in-flight") {
+        return {
+            kind: "REFUSED_COLLECTING",
+            error: date
+                ? `Your renewal is being collected. Try again after ${dayWords(date)}.`
+                : "Your renewal is being collected. Try again once it has gone through.",
+        };
+    }
+    if (reason === "open-bill-first") {
+        return { kind: "REFUSED_DUE", error: "Pay the open bill first." };
+    }
+    return null;
+}
+
+/** What the page says once a token change needs no payment. */
+export function tokenDoneWords(
+    r: TokenCheckoutResult,
+    planName: string,
+    dayWords: (key: string) => string,
+): string {
+    switch (r.kind) {
+        case "FREE_BILL":
+            return `You're on ${planName}. Nothing to pay: your new cycle starts today.`;
+        case "UNDONE":
+            return `You stay on ${planName}. The change is called off.`;
+        case "SCHEDULED":
+            return r.effectiveOn
+                ? `From ${dayWords(r.effectiveOn)} you're on ${planName}. Nothing is charged now.`
+                : `You're on ${planName}.`;
+        default:
+            return `You're on ${planName}.`;
+    }
 }

@@ -15,6 +15,8 @@ import { inclTax, planMoney, plusTax } from "@/lib/saroh-billing/money";
 import type { NextCharge, SarohSubscription } from "./plan";
 import type { PlanNote, StatusPart } from "./plan-status";
 import { nextParts } from "./plan-status";
+import type { NextBills } from "./token-view";
+import { tokenNotes, tokenStatus } from "./token-view";
 
 export type { PlanNote, PlanNoteKind } from "./plan-status";
 
@@ -80,6 +82,8 @@ export interface AddonsView {
     payment?: {
         providerOrderId: string;
         handoff: CheckoutHandoff | null;
+        /** Saroh's own bills (U11): the bill it froze, shown before paying. */
+        quote?: unknown;
     } | null;
 }
 
@@ -247,9 +251,29 @@ export interface CheckoutsView {
     term?: TermView | null;
 }
 
+/**
+ * A change on Saroh's own bills, as `POST …/billing/change-plan` (or the
+ * add-ons PUT) answers it (billing map U7, U16, U11):
+ *
+ * - `SETUP`: paid in Razorpay's window, which also approves autopay (in
+ *   the UPI app, or with the bank for a card): opened `recurring`.
+ * - `PAID`: paid once in the window; autopay, if any, is being set up or
+ *   isn't asked for.
+ * - `FREE_BILL`: a credit covered it, nothing to pay: on the plan now.
+ * - `SCHEDULED`: from the end of this cycle; nothing charged now.
+ * - `UNDONE`: the change waiting for the cycle's end was called off.
+ */
+export type TokenCheckoutResult =
+    | { kind: "SETUP" | "PAID"; handoff: CheckoutHandoff }
+    | { kind: "FREE_BILL" }
+    | { kind: "SCHEDULED"; effectiveOn: string | null }
+    | { kind: "UNDONE" };
+
 /** `POST …/billing/change-plan`. */
 export type ChangeResult =
     | { kind: "TO_FREE"; effectiveAt: string }
+    /** Saroh's own bills (billing map U11). */
+    | { kind: "TOKENS"; result: TokenCheckoutResult }
     | {
           kind: "NEW" | "UPGRADE" | "SCHEDULED" | "TRIAL" | "RENEW";
           authorisationUrl: string | null;
@@ -261,6 +285,12 @@ export interface ConfirmResult {
     state: "completed" | "scheduled" | "waiting" | "failed" | "none";
     plan: { id: string; name: string } | null;
     startAt: string | null;
+    /**
+     * Saroh's own bills (U7, board 11): the one line the page says, such as
+     * "You're on Grow. Your bank is confirming autopay…". Never "Autopay
+     * on" before the bank confirms.
+     */
+    message?: string | null;
 }
 
 const per = (cycle: Cycle) => (cycle === "year" ? "a year" : "a month");
@@ -720,6 +750,70 @@ export function yourPlan(input: {
               }
             : null,
         cancel: cancelOffer(input),
+    };
+}
+
+/** Kinds the old path writes that are true on Saroh's own bills too. */
+const KEPT_ON_TOKENS: ReadonlySet<PlanNote["kind"]> = new Set<PlanNote["kind"]>(
+    ["given"],
+);
+
+/**
+ * "Your plan" on Saroh's own bills (`collection === "TOKENS"`, billing map
+ * U11): the old path's view with what doesn't happen here taken out (no
+ * autopay to approve, no new price to approve, no trial or first month, no
+ * overdue subscription: README b, DEC-161 is the old path's), the status
+ * line from the next bill, a move down said with Undo (board 13), and the
+ * token notes. How it's paid is the Autopay row's, not a line here.
+ */
+export function onTokens(
+    view: YourPlanView,
+    input: {
+        next: NextBills | null;
+        access: BillingAccessView;
+        subscription: SarohSubscription | null;
+        catalog: Catalog | null;
+        now: Date;
+    },
+): YourPlanView {
+    const { access, subscription: sub, catalog, next } = input;
+    const cycle = billedCycle(sub);
+    const planId = access.plan?.id ?? "";
+    const move = access.pendingMove;
+    const moving =
+        move && move.planId !== move.fromPlanId && move.waiting !== "authorise"
+            ? move
+            : null;
+    const notes: PlanNote[] = [
+        ...view.notes.filter((n) => KEPT_ON_TOKENS.has(n.kind)),
+        ...(moving
+            ? [
+                  {
+                      kind: "move" as const,
+                      tone: "info" as const,
+                      lead: `Moves to ${planName(catalog, moving.planId)} on `,
+                      iso: moving.from,
+                      tail: ".",
+                      action: planId ? { label: "Undo", planId, cycle } : null,
+                  },
+              ]
+            : []),
+        ...(next
+            ? tokenNotes(next, { planName: view.name, now: input.now })
+            : []),
+    ];
+    return {
+        ...view,
+        method: null,
+        notes,
+        status:
+            next && !sub?.cancelAtPeriodEnd
+                ? tokenStatus(next, {
+                      yearly: cycle === "year",
+                      paidTo: sub?.currentPeriodEnd ?? null,
+                      now: input.now,
+                  })
+                : view.status,
     };
 }
 

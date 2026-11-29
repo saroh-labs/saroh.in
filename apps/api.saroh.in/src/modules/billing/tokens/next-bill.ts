@@ -40,13 +40,31 @@ export interface NextBill {
     postOfferTotalPaise: number | null;
 }
 
+/**
+ * The token the Autopay row names (U11, board 1): the current one, else a
+ * setup waiting for its bank. Method, a masked hint and the limit only;
+ * never the provider's id.
+ */
+export interface AutopayToken {
+    method: "UPI" | "CARD";
+    /** A masked handle or the last four digits, as the provider gave it. */
+    hint: string | null;
+    limitPaise: number;
+    /** No current token yet: this is the setup being confirmed. */
+    pending: boolean;
+}
+
 export interface NextBills {
     collection: Collection | null;
     plan: NextBill | null;
     addons: NextBill | null;
+    token: AutopayToken | null;
 }
 
-type Db = Pick<PrismaClient, "$transaction" | "subscription" | "sarohBill">;
+type Db = Pick<
+    PrismaClient,
+    "$transaction" | "subscription" | "sarohBill" | "sarohMandate"
+>;
 
 export async function nextBillOf(
     db: Db,
@@ -61,7 +79,7 @@ export async function nextBillOf(
     });
     const collection = collectionOf(sub);
     if (!sub || sub.status === "CANCELLED" || collection !== "TOKENS") {
-        return { collection, plan: null, addons: null };
+        return { collection, plan: null, addons: null, token: null };
     }
     const merge =
         sub.billingCycle === "year" && sub.pendingPlan?.interval === "month";
@@ -95,7 +113,40 @@ export async function nextBillOf(
                   now,
               )
             : null;
-    return { collection, plan, addons };
+    return {
+        collection,
+        plan,
+        addons,
+        token: await autopayTokenOf(db, organizationId),
+    };
+}
+
+async function autopayTokenOf(
+    db: Db,
+    organizationId: string,
+): Promise<AutopayToken | null> {
+    const rows = await db.sarohMandate.findMany({
+        where: {
+            organizationId,
+            OR: [{ isCurrent: true }, { status: "PENDING" }],
+        },
+        select: {
+            isCurrent: true,
+            method: true,
+            displayHint: true,
+            maxAmountPaise: true,
+        },
+        orderBy: { id: "asc" },
+    });
+    const shown =
+        rows.find((m) => m.isCurrent) ?? (rows.length > 0 ? rows[0] : null);
+    if (!shown) return null;
+    return {
+        method: shown.method === "CARD" ? "CARD" : "UPI",
+        hint: shown.displayHint,
+        limitPaise: shown.maxAmountPaise,
+        pending: !shown.isCurrent,
+    };
 }
 
 async function streamBill(

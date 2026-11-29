@@ -33,6 +33,7 @@ export function CurrentPlanCard({
     row,
     coming,
     canChange,
+    priced = true,
 }: {
     /** The current plan's card; null when Saroh's price list couldn't be read. */
     row: PickerRow | null;
@@ -40,6 +41,11 @@ export function CurrentPlanCard({
     coming: { name: string; iso: string } | null;
     /** `billing:manage`: who may change the plan. */
     canChange: boolean;
+    /**
+     * The price and its note. A Member on Saroh's own bills reads the plan
+     * name and limits only (billing map U11).
+     */
+    priced?: boolean;
 }) {
     if (row === null) {
         return (
@@ -78,22 +84,24 @@ export function CurrentPlanCard({
                     </h3>
                     <Badge size="sm">Current plan</Badge>
                 </div>
-                <p className="mt-3 flex flex-wrap items-baseline gap-x-1.5 gap-y-1">
-                    <span className="font-display text-[32px] font-semibold tabular-nums leading-none tracking-[-0.02em]">
-                        {row.amount}
-                    </span>
-                    {row.per ? (
-                        <span className="text-[13px] text-foreground/80">
-                            {row.per}
+                {priced ? (
+                    <p className="mt-3 flex flex-wrap items-baseline gap-x-1.5 gap-y-1">
+                        <span className="font-display text-[32px] font-semibold tabular-nums leading-none tracking-[-0.02em]">
+                            {row.amount}
                         </span>
-                    ) : null}
-                </p>
+                        {row.per ? (
+                            <span className="text-[13px] text-foreground/80">
+                                {row.per}
+                            </span>
+                        ) : null}
+                    </p>
+                ) : null}
                 {row.what ? (
                     <p className="mt-2.5 text-pretty text-[13.5px] text-foreground/80">
                         {row.what}
                     </p>
                 ) : null}
-                {row.note ? (
+                {row.note && priced ? (
                     <p className="mt-1.5 text-[13.5px] font-semibold">
                         {row.note.lead}
                         {row.note.iso ? (

@@ -2,6 +2,14 @@ import { describe, expect, it } from "vitest";
 
 import type { ChangeQuote } from "./plan-view";
 import { cancelWords, endingAddonsNote, quoteSummary } from "./quote-words";
+import type { TokenQuote } from "./quote-words-tokens";
+import {
+    collectNote,
+    OFFER_REFUSED,
+    offerNote,
+    quoteLines,
+    tokenQuoteSummary,
+} from "./quote-words-tokens";
 
 /** Made up on purpose: Plan C at ₹222, a first month of ₹7 — no real prices. */
 const quote = (over: Partial<ChangeQuote> = {}): ChangeQuote => ({
@@ -543,5 +551,245 @@ describe("a plan paid one month at a time (Global, stage 9)", () => {
             { currentPlan: "Free" },
         );
         expect(JSON.stringify(without)).not.toContain("add-ons, for");
+    });
+});
+
+describe("a change's quote on Saroh's own bills (U11, boards 2, 15)", () => {
+    // Sample catalogue (U3): plan b 11,100, its offer 8,325; pack 3,300.
+    const tq = (over: Partial<TokenQuote> = {}): TokenQuote => ({
+        collection: "TOKENS",
+        kind: "CHANGE",
+        plan: { id: "b", name: "Plan B", version: 3 },
+        cycle: "month",
+        bill: {
+            lines: [
+                {
+                    kind: "CHARGE",
+                    ref: "more-things",
+                    description: "More things × 1, 16 Jun to 15 Jul 2030",
+                    quantity: 1,
+                    unitPaise: 3_300,
+                    discountPaise: 825,
+                    taxablePaise: 2_475,
+                    gstRateBps: 1_800,
+                    amountPaise: 2_921,
+                },
+                {
+                    kind: "CREDIT",
+                    ref: "credit",
+                    description:
+                        "Credit for unused days, 16 Jun to 30 Jun 2030 (invoice SA/30-31/00012)",
+                    quantity: 1,
+                    unitPaise: 0,
+                    discountPaise: 0,
+                    taxablePaise: -600,
+                    gstRateBps: 1_800,
+                    amountPaise: -708,
+                },
+            ],
+            totals: { taxPaise: 337, totalPaise: 2_212 },
+            cycleStart: "2030-06-16",
+            cycleLast: "2030-07-15",
+        },
+        next: {
+            renewalOn: "2030-07-16",
+            renewalTotalPaise: 12_745,
+            postOfferFrom: null,
+            postOfferTotalPaise: null,
+        },
+        collect: {
+            by: "ONE_TIME",
+            stepPaise: null,
+            reason: "WITHIN_STEP",
+            problem: null,
+        },
+        offer: { applied: true, endsOn: null, refusal: null },
+        coupon: null,
+        effectiveOn: null,
+        pausesOnMove: [],
+        message: "the API's line",
+        then: null,
+        currency: "INR",
+        ...over,
+    });
+
+    it("a credit prints with its minus and its invoice number; the offer is its own minus line", () => {
+        const lines = quoteLines(tq(), "INR");
+        expect(lines).toContainEqual({
+            label: "Credit for unused days, 16 Jun to 30 Jun 2030 (invoice SA/30-31/00012)",
+            value: "−₹6.00",
+        });
+        expect(lines).toContainEqual({
+            label: "Launch offer",
+            value: "−₹8.25",
+        });
+        expect(lines).toContainEqual({ label: "Pay now", value: "₹22.12" });
+        expect(lines).toContainEqual({
+            label: "New cycle",
+            value: "16 Jun 2030 to 15 Jul 2030",
+        });
+        expect(lines).toContainEqual({
+            label: "Next bill",
+            value: "₹127.45 on 16 Jul 2030",
+        });
+    });
+
+    it("within the step: autopay continues, with the next bill", () => {
+        expect(collectNote(tq(), "INR")).toBe(
+            "Your autopay continues. Next bill ₹127.45 on 16 Jul 2030.",
+        );
+    });
+
+    it("the step rises: the new limit, approved with this payment", () => {
+        expect(
+            collectNote(
+                tq({
+                    collect: {
+                        by: "SETUP",
+                        stepPaise: 40_000,
+                        reason: null,
+                        problem: null,
+                    },
+                }),
+                "INR",
+            ),
+        ).toBe(
+            "This raises your autopay limit to ₹400. You'll approve it in your UPI app with this payment.",
+        );
+    });
+
+    it("above the limit banks allow (R37): paid now, then by link, the autopay stops", () => {
+        expect(
+            collectNote(
+                tq({
+                    collect: {
+                        by: "ONE_TIME",
+                        stepPaise: null,
+                        reason: "ABOVE_TOP_STEP",
+                        problem: null,
+                    },
+                    next: {
+                        renewalOn: "2030-07-16",
+                        renewalTotalPaise: 70_000,
+                        postOfferFrom: null,
+                        postOfferTotalPaise: null,
+                    },
+                }),
+                "INR",
+            ),
+        ).toBe(
+            "This brings your monthly bill to ₹700, above the limit banks allow for autopay. Pay ₹22.12 now; from 16 Jul 2030 we'll email you a bill each month to pay by link. Your current autopay stops.",
+        );
+    });
+
+    it("the offer refused (R36): its line, and no offer line on the bill", () => {
+        const refused = tq({
+            offer: { applied: false, endsOn: null, refusal: "refused" },
+        });
+        expect(offerNote(refused, "INR")).toBe(OFFER_REFUSED);
+        const summary = tokenQuoteSummary(refused, { currency: "INR" });
+        expect(summary.notes[0]).toBe(OFFER_REFUSED);
+    });
+
+    it("a credit covering the whole bill: nothing to pay, Confirm", () => {
+        const s = tokenQuoteSummary(
+            tq({
+                bill: {
+                    lines: [],
+                    totals: { taxPaise: 0, totalPaise: 0 },
+                    cycleStart: "2030-06-16",
+                    cycleLast: "2030-07-15",
+                },
+            }),
+            { currency: "INR" },
+        );
+        expect(s).toMatchObject({
+            lead: "Nothing to pay. Your new cycle starts today.",
+            confirm: "Confirm",
+            toPayment: false,
+            free: true,
+        });
+    });
+
+    it("a move down: when, nothing charged, and what pauses (board 13)", () => {
+        const s = tokenQuoteSummary(
+            tq({
+                kind: "SCHEDULED",
+                bill: null,
+                next: null,
+                collect: null,
+                effectiveOn: "2030-07-16",
+                pausesOnMove: ["2 team members", "140 products", "1 place"],
+                message:
+                    "From 16 Jul 2030 you're on Plan A. Nothing is charged now.",
+                plan: { id: "a", name: "Plan A", version: 3 },
+            }),
+            { currency: "INR" },
+        );
+        expect(s.lead).toBe(
+            "From 16 Jul 2030 you're on Plan A. Nothing is charged now.",
+        );
+        expect(s.notes).toEqual([
+            "These pause on 16 Jul 2030: 2 team members, 140 products, 1 place.",
+        ]);
+        expect(s.toPayment).toBe(false);
+    });
+
+    it("a first checkout offers UPI, card or a bill by link each month", () => {
+        const s = tokenQuoteSummary(
+            tq({
+                kind: "NEW",
+                collect: {
+                    by: "SETUP",
+                    stepPaise: 20_000,
+                    reason: null,
+                    problem: null,
+                },
+            }),
+            { currency: "INR" },
+        );
+        expect(s.chooses).toEqual({ link: true });
+        expect(s.notes).toContain(
+            "You approve up to ₹200 a month. We only ever charge your bill.",
+        );
+    });
+
+    it("Free: kept to the cycle's end, autopay stopped, packs end, no refund (board 12)", () => {
+        const free = tq({
+            kind: "TO_FREE",
+            bill: null,
+            next: null,
+            collect: null,
+            effectiveOn: "2030-07-16",
+            pausesOnMove: ["1 place"],
+            plan: { id: "a", name: "Free", version: 3 },
+        });
+        const later = tokenQuoteSummary(free, {
+            currentPlan: "Plan B",
+            today: "2030-07-01",
+        });
+        expect(later.lead).toBe(
+            "Plan B stays until 15 Jul 2030, then Free. Autopay stops now and nothing more is charged. Packs end with the plan. Payments aren't refunded.",
+        );
+        expect(later.notes).toEqual(["These pause on 16 Jul 2030: 1 place."]);
+        const now = tokenQuoteSummary(
+            { ...free, effectiveOn: "2030-07-01" },
+            { currentPlan: "Plan B", today: "2030-07-01" },
+        );
+        expect(now.lead).toBe(
+            "Your open bill is cancelled and you move to Free now.",
+        );
+    });
+
+    it("Undo: the change waiting for the cycle's end is called off", () => {
+        const s = tokenQuoteSummary(
+            tq({ kind: "NONE", bill: null, next: null, collect: null }),
+            { currentPlan: "Plan B" },
+        );
+        expect(s).toMatchObject({
+            title: "Stay on Plan B",
+            confirm: "Undo the change",
+            toPayment: false,
+        });
     });
 });

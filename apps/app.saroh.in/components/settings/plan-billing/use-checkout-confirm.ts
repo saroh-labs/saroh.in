@@ -44,7 +44,11 @@ export function useCheckoutConfirm(planName: string) {
                             ? (res.data.plan?.name ?? planName)
                             : planName;
                         if (state === "completed") {
-                            showSuccess(`You're on ${name} now.`);
+                            // Saroh's own bills say it in their words (board 11).
+                            showSuccess(
+                                (res.ok ? res.data.message : null) ??
+                                    `You're on ${name} now.`,
+                            );
                         } else if (state === "scheduled" && res.ok) {
                             const zone = viewerTimeZone();
                             showSuccess(

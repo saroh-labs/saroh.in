@@ -211,6 +211,9 @@
         "E2E_PAUSED_SITE",
         // A page on that site with a Class packs or Plans block (#800).
         "E2E_PAUSED_PRICES_PATH",
+        // Runs Saroh's own bills' journeys (billing map U11) where the
+        // stack's api runs on the fake token provider (U13).
+        "E2E_SAROH_TOKENS",
         "npm_package_version"
     ],
     "tasks": {

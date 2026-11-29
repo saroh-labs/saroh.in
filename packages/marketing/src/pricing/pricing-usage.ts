@@ -13,7 +13,13 @@ import {
 } from "@saroh/pricing-catalog";
 
 import { sentenceList } from "../sentence-list";
-import type { PricingSite, UsageRow, UsageView } from "./pricing-model";
+import { packOfferPaise, shownOffer } from "./launch-offer";
+import type {
+    PricingSite,
+    UsageCell,
+    UsageRow,
+    UsageView,
+} from "./pricing-model";
 import { NOT_INCLUDED } from "./pricing-model";
 
 /**
@@ -82,7 +88,9 @@ export function limitCell(input: {
     addon?: Addon;
     money: (paise: number) => string;
     count: (n: number) => string;
-}): string {
+    /** The launch offer's percent off packs (U11): struck to it when above 0. */
+    percent?: number;
+}): UsageCell {
     const { count } = input;
     const c = cellOf(input.module, input.planId);
     if (!c.inc) return NOT_INCLUDED;
@@ -93,16 +101,23 @@ export function limitCell(input: {
     if (!a || a.kind === "module") return included;
     const [one, many] = NOUN[a.kind];
     const price = input.money(a.pricePaise);
-    const then =
-        a.mode === "unit"
-            ? `then ${price} per ${one} a month`
-            : `then ${price} per ${count(a.qty)}`;
+    const per =
+        a.mode === "unit" ? ` per ${one} a month` : ` per ${count(a.qty)}`;
     const step = a.mode === "unit" ? 1 : a.qty;
     const upTo =
         a.max === undefined
             ? ""
             : `, up to ${count(c.limit + a.max * step)} ${many}${pm}`;
-    return `${included}, ${then}${upTo}`;
+    const percent = input.percent ?? 0;
+    if (percent > 0) {
+        return {
+            lead: `${included}, then `,
+            was: price,
+            now: input.money(packOfferPaise(a.pricePaise, percent)),
+            tail: `${per}${upTo}`,
+        };
+    }
+    return `${included}, then ${price}${per}${upTo}`;
 }
 
 /** One plan's cell for a module a plan can add on its own. */
@@ -111,10 +126,22 @@ export function moduleCell(input: {
     planId: string;
     addon?: Addon;
     money: (paise: number) => string;
-}): string {
+    /** The launch offer's percent off add-ons (U11). */
+    percent?: number;
+}): UsageCell {
     if (cellOf(input.module, input.planId).inc) return "Included";
     if (!input.addon) return NOT_INCLUDED;
-    return `Add it for ${input.money(input.addon.pricePaise)} a month`;
+    const price = input.money(input.addon.pricePaise);
+    const percent = input.percent ?? 0;
+    if (percent > 0) {
+        return {
+            lead: "Add it for ",
+            was: price,
+            now: input.money(packOfferPaise(input.addon.pricePaise, percent)),
+            tail: " a month",
+        };
+    }
+    return `Add it for ${price} a month`;
 }
 
 /**
@@ -134,6 +161,7 @@ export function usageRows(
     const money = (p: number) =>
         site.money(withTax && site.tax ? site.tax.add(p) : p);
     const plans = offeredPlans(catalog);
+    const percent = shownOffer(catalog)?.addonPercentOff ?? 0;
     const rows: UsageRow[] = [];
     const modules: CatalogModule[] = [];
     for (const g of catalog.groups) {
@@ -179,6 +207,7 @@ export function usageRows(
                         addon: addons[i],
                         money,
                         count: site.count,
+                        percent,
                     }),
                 ),
             });
@@ -205,14 +234,36 @@ export function usageNotes(
     withTax: boolean,
     site: PricingSite,
 ): string[] {
-    const plans = offeredPlans(catalog);
-    const paid = plans.filter((p) => p.pricePaise > 0);
     const notes = [
         // `addon-charges.ts`: charged after the period, prorated part-way.
         "What you add is billed with your plan after the month it covers, or after the year on a yearly plan. Added part-way through, it costs only the days left.",
         // `PUT …/billing/addons/:id`: limits move at once.
         "Add or remove it any time in Settings › Plan and billing, and your allowance changes at once.",
     ];
+    notes.push(...pastAllowanceNotes(catalog, modules));
+    if (site.tax) {
+        notes.push(withTax ? site.tax.noteIncl : site.tax.noteExcl);
+    }
+    return notes;
+}
+
+/**
+ * What happens past a plan's allowance, each true of the product today:
+ * soft monthly rows still come in on paid plans (`rowGate`), and a free
+ * plan's allowance is what it gets. Under the usage table and in the
+ * pricing questions.
+ */
+export function pastAllowanceNotes(
+    catalog: Catalog,
+    modules: CatalogModule[] = usageRows(catalog, false, {
+        money: String,
+        count: String,
+        tax: null,
+    }).modules,
+): string[] {
+    const plans = offeredPlans(catalog);
+    const paid = plans.filter((p) => p.pricePaise > 0);
+    const notes: string[] = [];
     // A soft cell counts and tells, and never refuses (`rowGate`): said
     // for the monthly rows customers fill (orders, bookings) whose every
     // cap on a paid plan is soft.
@@ -241,9 +292,6 @@ export function usageNotes(
         notes.push(
             `On ${sentenceList(free.map((p) => p.name))}, the allowance is what you get: adding more is for paid plans.`,
         );
-    }
-    if (site.tax) {
-        notes.push(withTax ? site.tax.noteIncl : site.tax.noteExcl);
     }
     return notes;
 }

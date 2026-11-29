@@ -21,10 +21,12 @@ import {
 import {
     getBillingAccess,
     getCheckouts,
+    getNextBill,
     getSarohSubscription,
     livePricing,
     quotePlan,
 } from "./service";
+import type { NextBills } from "./token-view";
 
 /**
  * What both screens of Settings › Plan and billing read first: the page
@@ -155,4 +157,21 @@ export async function readPlanCards(
                 : (subscription?.plan.name ?? "Free"),
         waiting,
     };
+}
+
+/**
+ * Saroh's own bills (billing map U11): the next bill, line by line, and the
+ * token autopay uses, for a business on the token path; null off it, or for
+ * a role that can't manage billing (the API refuses it). A failed read
+ * throws: the page says it couldn't be read, never that there is no bill.
+ */
+export async function nextBill(
+    subscription: SarohSubscription | null,
+): Promise<NextBills | null> {
+    if (subscription?.collection !== "TOKENS") return null;
+    const read = await getNextBill();
+    if (read.status === "denied" || read.data?.collection !== "TOKENS") {
+        return null;
+    }
+    return read.data;
 }

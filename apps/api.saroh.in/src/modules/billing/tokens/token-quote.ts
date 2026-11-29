@@ -3,7 +3,7 @@
  * the plan and holdings asked for, read against the business, and the
  * quote the checkout shows before anything is frozen. Read-only.
  */
-import { ConflictException, NotFoundException } from "@nestjs/common";
+import { ConflictException, Logger, NotFoundException } from "@nestjs/common";
 import type { Plan, Prisma, SarohMandate } from "@saroh/database";
 import { prisma } from "@saroh/database";
 import type { Catalog } from "@saroh/pricing-catalog";
@@ -17,10 +17,12 @@ import {
 import type { OrganizationContext } from "../../../common/types/organization-context";
 import { allows } from "../../organizations/organization-policy";
 import type { IstDay } from "../bill-dates";
-import { addDays, istDayOf } from "../bill-dates";
+import { addDays, istDayOf, istStartOf } from "../bill-dates";
 import { nonEmpty, readBillingParty } from "../billing-details";
 import { billingDetailsView } from "../checkout-party";
 import { catalogueOfVersion } from "../offers";
+import { pauseCounts, summaryOf } from "../over-limit";
+import { overLimit } from "../over-limit.service";
 import type { PeriodBill } from "../period-bill";
 import { periodBill } from "../period-bill";
 import type { PlansService } from "../plans.service";
@@ -292,7 +294,7 @@ export async function quoteOf(
         offer: { applied: false, endsOn: null, refusal: null },
         coupon: null,
         effectiveOn: null,
-        // shortcut: the DEC-114 list (R33) is U11's to show; empty until it reads the over-limit measure.
+        // DEC-114's list (R33), for a move down: filled below.
         pausesOnMove: [],
         message: null,
         then: null,
@@ -331,6 +333,14 @@ export async function quoteOf(
             r.sub?.status === "PAST_DUE"
                 ? "You're on Free now. The open bill is cancelled."
                 : `${r.sub?.plan.name ?? "Your plan"} stays until ${day(addDays(view.effectiveOn, -1))}, then Free. Nothing more is charged.`;
+    }
+    if ((r.kind === "SCHEDULED" || r.kind === "TO_FREE") && view.effectiveOn) {
+        view.pausesOnMove = await pausesOn(
+            ctx.organizationId,
+            r.planId,
+            view.effectiveOn,
+            now,
+        );
     }
     if (
         r.kind !== "NEW" &&
@@ -443,4 +453,32 @@ export async function packsNext(
         now,
     );
     return { kind: "ADDONS", quote: await quoteOf(ctx, r, {}, now) };
+}
+
+/**
+ * What the plan moved to pauses on the day it starts (R33, DEC-114), as the
+ * move's dialog counts it. Nothing when plan limits aren't enforced. A
+ * measure that can't be read leaves the list out: the move itself and the
+ * 7-day notice (`move-down-notice.ts`) still say it.
+ */
+async function pausesOn(
+    organizationId: string,
+    planId: string,
+    on: IstDay,
+    now: Date,
+): Promise<string[]> {
+    try {
+        const measure = await overLimit.previewOnPlan(
+            organizationId,
+            planId,
+            istStartOf(on),
+            now,
+        );
+        return measure ? pauseCounts(summaryOf(measure)) : [];
+    } catch (error) {
+        new Logger("TokenQuote").warn(
+            `saroh_quote_pauses_unread org=${organizationId}: ${error instanceof Error ? error.name : "unknown"}`,
+        );
+        return [];
+    }
 }

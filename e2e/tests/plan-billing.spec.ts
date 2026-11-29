@@ -3,6 +3,11 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 
 import { useSession } from "../fixtures/sessions";
+import {
+    TOKENS_SKIP_WHY,
+    TOKENS_STACK,
+    tokenBusiness,
+} from "../fixtures/tokens";
 
 /**
  * Settings › Plan and billing (plans catalogue U14), on desk and phone.
@@ -176,4 +181,74 @@ test("an Upgrade link elsewhere opens that plan's change, old address and new", 
             .click();
         await expect(dialog).toBeHidden();
     }
+});
+
+/**
+ * Saroh's own bills (billing map U11, board 1), on a business of Asha's
+ * own that takes a plan with UPI autopay: the next bill line by line, the
+ * Autopay row (method, limit, Turn off) and the invoice; Turn off asks in
+ * board 12's words and leaves the off row and the bill's email footer (a
+ * Member's plan-only view is `billing-tab.test.tsx`'s). A pack added mid-cycle shows
+ * its frozen bill (the credit line, the new cycle, the next bill) before
+ * the window. Skips until the stack's API runs on the fake token provider.
+ */
+test.describe("Saroh's own bills (U11)", () => {
+    test("the next bill, autopay with its limit, Turn off, and the invoice", async ({
+        page,
+        browser,
+    }, testInfo) => {
+        test.skip(!TOKENS_STACK, TOKENS_SKIP_WHY);
+        test.setTimeout(120_000);
+        await tokenBusiness(page, browser, testInfo);
+        const bill = page.getByRole("region", { name: "Next bill" });
+        await expect(bill.getByText(/^Total$/)).toBeVisible();
+        await expect(bill.getByText(/^GST/)).toBeVisible();
+        const autopay = page.getByRole("region", { name: "Autopay" });
+        await expect(autopay.getByText(/^Autopay on · UPI/)).toBeVisible();
+        await expect(
+            autopay.getByText(/We only ever charge your bill\.$/),
+        ).toBeVisible();
+        await expect(
+            page.getByRole("region", { name: "Invoices from Saroh" }),
+        ).toContainText("Paid");
+
+        await autopay.getByRole("button", { name: "Turn off" }).click();
+        const ask = page.getByRole("alertdialog");
+        await expect(ask).toContainText("Autopay stops now.");
+        await expect(ask).toContainText("To stop the plan, choose Free.");
+        await ask.getByRole("button", { name: "Turn off autopay" }).click();
+        await expect(
+            autopay.getByText(/^Autopay is off\. We'll email you a bill/),
+        ).toBeVisible();
+        await expect(
+            bill.getByText(/^We'll email you this bill on /),
+        ).toBeVisible();
+        await noOverflow(page);
+    });
+
+    test("a pack mid-cycle shows the credit, the new cycle and the next bill, then is paid", async ({
+        page,
+        browser,
+    }, testInfo) => {
+        test.skip(!TOKENS_STACK, TOKENS_SKIP_WHY);
+        test.setTimeout(120_000);
+        await tokenBusiness(page, browser, testInfo);
+        const addons = page.getByRole("region", { name: "Add-ons" });
+        await addons
+            .getByRole("button", { name: /Add|More|\+/ })
+            .first()
+            .click();
+        const confirm = page.getByRole("alertdialog");
+        await expect(
+            confirm.getByText(/^Credit for unused days/),
+        ).toBeVisible();
+        await expect(confirm.getByText("New cycle")).toBeVisible();
+        await expect(confirm.getByText("Next bill")).toBeVisible();
+        await confirm.getByRole("button", { name: /^Pay / }).click();
+        await expect(
+            page
+                .getByRole("region", { name: "Invoices from Saroh" })
+                .getByText("Paid"),
+        ).toHaveCount(2);
+    });
 });

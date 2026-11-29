@@ -49,7 +49,10 @@ import {
 import type { CheckoutHandoff } from "./providers/billing-provider.port";
 import { assertSarohKeeps, assertSarohSells } from "./saroh-bills";
 import { collectionOf } from "./tokens/collection";
-import type { AutopayChoice } from "./tokens/token-checkout-rules";
+import type {
+    AutopayChoice,
+    TokenQuoteView,
+} from "./tokens/token-checkout-rules";
 import { TokenCheckoutService } from "./tokens/token-checkout.service";
 import { grantAddonInTx, takeBackAddonInTx } from "./tokens/token-moves";
 
@@ -86,6 +89,11 @@ export interface AddonPayment {
     providerOrderId: string;
     /** What opens the provider's window; null when it has none. */
     handoff: CheckoutHandoff | null;
+    /**
+     * Saroh's own bills (U11): the bill this purchase froze, so the page
+     * shows it line by line (credit, new cycle, next bill) before paying.
+     */
+    quote?: TokenQuoteView;
 }
 
 interface MonthPurchase {
@@ -219,7 +227,11 @@ export class AddonsService {
                 ...(await this.list(ctx, now)),
                 payment:
                     made?.handoff && orderId
-                        ? { providerOrderId: orderId, handoff: made.handoff }
+                        ? {
+                              providerOrderId: orderId,
+                              handoff: made.handoff,
+                              quote: made.quote,
+                          }
                         : null,
             };
         }

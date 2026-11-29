@@ -1,0 +1,98 @@
+import type { Browser, Page, TestInfo } from "@playwright/test";
+import { expect } from "@playwright/test";
+
+import { ignoreHTTPSErrors, urls } from "../playwright.config";
+import type { OwnBusiness } from "./own-business";
+import { makeBusiness } from "./own-business";
+import { stamp } from "./own-data";
+import { useSession } from "./sessions";
+
+/**
+ * Saroh's own bills in the browser (billing map U11). A business of
+ * Asha's own, `SAROH_BILLING_TOKENS` rolled out to it alone, takes a plan
+ * through the change dialog with Razorpay's window stood in for; the API
+ * confirms against its token provider.
+ *
+ * The browser stack has no fake for Saroh's own token provider yet (U13
+ * adds the test-mode suite): until it does, the journeys that need a paid
+ * token business skip on `E2E_SAROH_TOKENS`, which CI sets once the
+ * stack's API runs on the fake (`FakeBillingTokens`).
+ */
+export const TOKENS_STACK = process.env.E2E_SAROH_TOKENS === "1";
+export const TOKENS_SKIP_WHY =
+    "needs the browser stack's API on the fake token provider (E2E_SAROH_TOKENS, U13)";
+
+/** Razorpay's script, stood in for: its window pays at once. */
+export async function fakeRazorpay(page: Page): Promise<void> {
+    await page.route("https://checkout.razorpay.com/v1/checkout.js", (route) =>
+        route.fulfill({
+            contentType: "application/javascript",
+            body: `window.Razorpay = function (options) {
+                window.__razorpay = JSON.parse(JSON.stringify(options));
+                return {
+                    open: function () {
+                        setTimeout(function () {
+                            options.handler({
+                                razorpay_order_id: options.order_id,
+                                razorpay_payment_id: "pay_e2e" + Date.now(),
+                            });
+                        }, 200);
+                    },
+                    close: function () {},
+                    on: function () {},
+                };
+            };`,
+        }),
+    );
+}
+
+/** Roll the token switch out to this business alone, as Sam would in admin. */
+export async function tokensOn(
+    browser: Browser,
+    b: OwnBusiness,
+    testInfo: TestInfo,
+): Promise<void> {
+    const context = await browser.newContext({ ignoreHTTPSErrors });
+    try {
+        const staff = await context.newPage();
+        await useSession(staff, "staff");
+        const res = await staff.request.put(
+            `${urls.API_URL}/admin/flags/SAROH_BILLING_TOKENS/organizations/${b.id}`,
+            {
+                headers: { origin: urls.ADMIN_URL },
+                data: {
+                    enabled: true,
+                    reason: "Browser test of Saroh's own bills (U11)",
+                    idempotencyKey: `sbt-${b.id}-${stamp(testInfo)}`,
+                },
+            },
+        );
+        expect(res.ok(), `roll out tokens: ${await res.text()}`).toBe(true);
+    } finally {
+        await context.close();
+    }
+}
+
+/**
+ * A business of its own on a paid monthly plan, paid through the change
+ * dialog with UPI autopay: Settings › Plan reads the token path.
+ */
+export async function tokenBusiness(
+    page: Page,
+    browser: Browser,
+    testInfo: TestInfo,
+): Promise<OwnBusiness> {
+    const b = await makeBusiness(page, testInfo, "tok");
+    await tokensOn(browser, b, testInfo);
+    await fakeRazorpay(page);
+    await page.goto(`/open/${b.id}`);
+    await page.goto("/settings/billing/plans");
+    const card = page.locator("[data-plan]").filter({ visible: true }).nth(1);
+    await card.getByRole("button").first().click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByText("Pay now")).toBeVisible();
+    await dialog.getByRole("button", { name: /^Pay / }).click();
+    await page.waitForURL(/\/settings\/billing/);
+    await expect(page.getByText(/^Next bill · /).first()).toBeVisible();
+    return b;
+}

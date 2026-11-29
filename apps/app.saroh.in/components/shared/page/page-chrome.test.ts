@@ -193,8 +193,12 @@ describe("every page under the shell has a loader of its own width", () => {
             (f) => path.basename(f) === "loading.tsx",
         );
         expect(loaders.length).toBeGreaterThan(50);
-        // The first-run split is its own two-pane frame, outside the shell.
-        const own = new Set(["app/onboarding/loading.tsx"]);
+        // The first-run split is its own two-pane frame, outside the shell;
+        // so is a Saroh bill's pay page, open to anyone with its link (U11).
+        const own = new Set([
+            "app/onboarding/loading.tsx",
+            "app/pay/[token]/loading.tsx",
+        ]);
         const handBuilt = loaders
             .map((f) => path.relative(APP, f))
             .filter((f) => !own.has(f))

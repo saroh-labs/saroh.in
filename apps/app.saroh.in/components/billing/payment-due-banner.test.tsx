@@ -1,7 +1,20 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { PAY_DUE_HREF, PaymentDueBanner } from "./payment-due-banner";
+import {
+    must,
+    NOW,
+    planLine,
+    tokens,
+    toPay,
+} from "@/lib/saroh-billing/token-fixtures.test-data";
+import { tokenBanner } from "@/lib/saroh-billing/token-view";
+
+import {
+    PAY_DUE_HREF,
+    PaymentDueBanner,
+    SET_UP_HREF,
+} from "./payment-due-banner";
 
 const due = { planName: "Grow", dueBy: "2026-11-13T09:30:00.000Z" };
 
@@ -21,5 +34,68 @@ describe("PaymentDueBanner (DEC-210)", () => {
         expect(renderToStaticMarkup(<PaymentDueBanner due={undefined} />)).toBe(
             "",
         );
+    });
+});
+
+describe("PaymentDueBanner on Saroh's own bills (U11, board 7)", () => {
+    const opts = { planName: "Plan B", now: NOW };
+    const cases = {
+        failed: tokens({
+            plan: toPay({
+                standing: "PAYMENT_FAILED",
+                payLinkReason: "FAILED",
+            }),
+        }),
+        billToPay: tokens({ plan: toPay() }),
+        due: tokens({ plan: toPay({ standing: "PAYMENT_DUE" }) }),
+        addonBillToPay: tokens({
+            plan: toPay({
+                standing: null,
+                billId: null,
+                payLinkReason: "YEARLY",
+            }),
+            addons: toPay({ lines: [planLine({ ref: "more-things" })] }),
+        }),
+    };
+
+    it("says each why in its words, Pay now to the bill", () => {
+        const said: Record<string, string> = {
+            failed: "payment didn’t go through",
+            billToPay: "Your Saroh bill is ready.",
+            due: "Your Saroh bill is due.",
+            addonBillToPay: "Your packs bill is ready.",
+        };
+        for (const [why, next] of Object.entries(cases)) {
+            const banner = tokenBanner(next, opts);
+            expect(banner?.why).toBe(why);
+            const html = renderToStaticMarkup(
+                <PaymentDueBanner {...must(banner)} />,
+            );
+            expect(html.replace(/&#x27;|'/g, "’")).toContain(said[why]);
+            expect(html).toContain(`href="${PAY_DUE_HREF}"`);
+        }
+    });
+
+    it("says a payment didn't go through only when one didn't", () => {
+        for (const [why, next] of Object.entries(cases)) {
+            const html = renderToStaticMarkup(
+                <PaymentDueBanner {...must(tokenBanner(next, opts))} />,
+            );
+            expect(/didn(’|&#x27;|')t go through/.test(html)).toBe(
+                why === "failed",
+            );
+        }
+    });
+
+    it("a higher limit or an expiring card: Set up autopay", () => {
+        const html = renderToStaticMarkup(
+            <PaymentDueBanner
+                why="raiseLimit"
+                words="Your next bill is ₹98.24, above your autopay limit."
+                action="setUp"
+            />,
+        );
+        expect(html).toContain(`href="${SET_UP_HREF}"`);
+        expect(html).toContain("Set up autopay");
     });
 });

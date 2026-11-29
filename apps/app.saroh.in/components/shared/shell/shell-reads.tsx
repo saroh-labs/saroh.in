@@ -11,6 +11,7 @@ import { LiveRefresh } from "@/components/shared/live-refresh/live-refresh";
 import { CommandMenu } from "@/components/shared/navigation/command-menu";
 import { WebsiteAreaProvider } from "@/components/sites/website-area";
 import { useOrgId } from "@/lib/query/org";
+import { shellBanner } from "@/lib/shell/plan-banner";
 import { shellLiveRead, shellSettingsRead } from "@/lib/shell/queries";
 
 import { AppHeader } from "./app-header";
@@ -134,15 +135,27 @@ export function ShellLiveRefresh({ inbox }: { inbox: boolean }) {
 }
 
 /** The plan banners, one plan message at a time, the payment due first. */
-export function ShellPlanBanners() {
+export function ShellPlanBanners({ closing = false }: { closing?: boolean }) {
     const settings = useShellSettings();
     if (!settings) return null;
+    // One plan banner at a time, in U2's order (U11); closing is drawn above.
+    const shown = shellBanner({
+        closing,
+        token: settings.sarohBill ?? null,
+        paymentDue: Boolean(settings.paymentDue),
+        planEnding: Boolean(settings.planEnding),
+    });
     return (
         <>
-            <PaymentDueBanner due={settings.paymentDue ?? undefined} />
-            {settings.paymentDue ? null : (
+            {shown === "paymentDue" ? (
+                <PaymentDueBanner due={settings.paymentDue ?? undefined} />
+            ) : null}
+            {shown === "token" && settings.sarohBill ? (
+                <PaymentDueBanner {...settings.sarohBill} />
+            ) : null}
+            {shown === "planEnding" ? (
                 <PlanEndingBanner ending={settings.planEnding ?? undefined} />
-            )}
+            ) : null}
             <PausedBanner view={settings.paused} />
         </>
     );

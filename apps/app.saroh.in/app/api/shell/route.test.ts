@@ -49,6 +49,7 @@ vi.mock("@/lib/stock/access", () => ({
 }));
 vi.mock("@/lib/saroh-billing/service", () => ({
     billingAccessOrNull: () => Promise.resolve(null),
+    getNextBill: () => Promise.resolve({ status: "denied" }),
     pausedOrNull: () => Promise.resolve(null),
 }));
 vi.mock("@/lib/saroh-billing/plans-shown", () => ({ plansShown: () => false }));
@@ -137,6 +138,7 @@ describe("/api/shell", () => {
             "paused",
             "paymentDue",
             "planEnding",
+            "sarohBill",
             "sites",
             "stockTracked",
             "storefronts",

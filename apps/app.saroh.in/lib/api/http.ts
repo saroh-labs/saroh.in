@@ -320,6 +320,24 @@ export async function getPublicJson<T>(path: string): Promise<T | null> {
 }
 
 /**
+ * POST to one of the API's public routes, with no session and no business
+ * (a Saroh bill's pay link, billing map U11): the status and the body as
+ * answered, for the caller to say. Throws only when the API can't be asked.
+ */
+export async function postPublicJson(
+    path: string,
+    body: unknown,
+): Promise<{ status: number; body: unknown }> {
+    const res = await fetch(`${API_URL}${path}`, {
+        method: "POST",
+        cache: "no-store",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+    });
+    return { status: res.status, body: await res.json().catch(() => null) };
+}
+
+/**
  * GET a collection: like {@link getJson} but 404/absent → `[]`. A 5xx or
  * network failure THROWS (never a silent empty list), so an outage renders the
  * error boundary instead of an indistinguishable "no items yet" empty state.
