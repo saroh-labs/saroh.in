@@ -20,6 +20,8 @@
  *   on to the month's end by Saroh's own date.
  */
 
+import { collectionOf } from "./tokens/collection";
+
 /** The subscription, as much as these rules need. */
 export interface TimedSubscription {
     status: string;
@@ -42,7 +44,8 @@ export function billedByProvider(sub: TimedSubscription | null): boolean {
         sub.status !== "CANCELLED" &&
         sub.provider &&
         (Boolean(sub.providerSubscriptionId) ||
-            (sub.collection === "TOKENS" && sub.currentPeriodEnd !== null)) &&
+            (collectionOf(sub) === "TOKENS" &&
+                sub.currentPeriodEnd !== null)) &&
         sub.plan.priceCents > 0,
     );
 }
