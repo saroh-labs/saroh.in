@@ -31,8 +31,14 @@ module.exports = {
     ],
     testEnvironment: "node",
     rootDir: ".",
-    // `*.db.spec.ts` needs Postgres and runs only in the integration project.
-    testPathIgnorePatterns: ["/node_modules/", "\\.db\\.spec\\.ts$"],
+    // `*.db.spec.ts` needs Postgres and runs only in the integration project;
+    // `*.testmode.spec.ts` talks to Razorpay test mode, by hand only
+    // (jest.testmode.config.js).
+    testPathIgnorePatterns: [
+        "/node_modules/",
+        "\\.db\\.spec\\.ts$",
+        "\\.testmode\\.spec\\.ts$",
+    ],
     testMatch: [
         "<rootDir>/src/common/**/*.spec.ts",
         // Command-line tools' arguments, guards and output, with a stand-in

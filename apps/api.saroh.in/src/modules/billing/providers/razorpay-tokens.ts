@@ -135,7 +135,9 @@ export class SarohRazorpayTokens implements BillingTokenCapability {
                 maxAmountCents: input.maxAmountPaise,
                 currency: "INR",
                 frequency: "MONTHLY",
-                startAt: input.startAt,
+                // Razorpay refuses start_time on a card setup order (U15 S1,
+                // test mode 29 Nov 2026); a card token's cycle runs from set-up.
+                startAt: input.method === "UPI" ? input.startAt : undefined,
                 expiresAt: addYears(input.startAt, TOKEN_LIFETIME_YEARS),
                 setupExpiresAt: new Date(this.now().getTime() + SETUP_OPEN_MS),
                 description: input.description,

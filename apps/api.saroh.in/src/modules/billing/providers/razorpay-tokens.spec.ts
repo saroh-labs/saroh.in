@@ -194,6 +194,23 @@ describe("createSetup", () => {
         expect(mandateCheckKey("cmmandate01")).toBe("sm_cmmandate01");
     });
 
+    it("a card setup sends no start_time (Razorpay refuses it on cards)", async () => {
+        fetchMock
+            .mockReturnValueOnce(answer(200, { items: [] }))
+            .mockReturnValueOnce(answer(200, { id: ORDER }));
+        await tokens.createSetup({
+            ...SETUP,
+            method: "CARD",
+            customerPhone: "9000000000",
+        });
+        expect(call(1).body.method).toBe("card");
+        expect(call(1).body.token).toEqual({
+            max_amount: 20_000,
+            expire_at: new Date("2036-12-29T00:00:00Z").getTime() / 1000,
+            frequency: "monthly",
+        });
+    });
+
     it("card with no phone is refused before any call", async () => {
         const err = await failure(
             tokens.createSetup({ ...SETUP, method: "CARD" }),
