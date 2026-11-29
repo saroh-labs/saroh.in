@@ -460,9 +460,9 @@ export const CAPTURED: Record<
     "help-monthly-plan-5": {
         src: "/shots/help/help-monthly-plan-5.webp",
         alt: "Sana Qureshi's monthly plan at Rye & Co. (demo bakery): a paid invoice for each month",
-        width: 1028,
-        height: 540,
-        mark: { x: 0.7574, y: 0.2308, w: 0.1979, h: 0.108 },
+        width: 1024,
+        height: 576,
+        mark: { x: 0.7539, y: 0.2168, w: 0.2012, h: 0.1015 },
     },
     "help-monthly-plan-6": {
         src: "/shots/help/help-monthly-plan-6.webp",
@@ -481,9 +481,9 @@ export const CAPTURED: Record<
     "help-own-domain-2": {
         src: "/shots/help/help-own-domain-2.webp",
         alt: "Your own domain at Northwind Supply (demo store): a second domain typed in, ready for Add domain",
-        width: 1392,
-        height: 810,
-        mark: { x: 0.809, y: 0.7802, w: 0.1579, h: 0.1086 },
+        width: 1120,
+        height: 572,
+        mark: { x: 0.7411, y: 0.7592, w: 0.225, h: 0.1745 },
     },
     "help-own-domain-3": {
         src: "/shots/help/help-own-domain-3.webp",
@@ -515,10 +515,10 @@ export const CAPTURED: Record<
     },
     "help-share-image-2": {
         src: "/shots/help/help-share-image-2.webp",
-        alt: "Adding a social share image at Northwind Supply (demo store): Choose a photo, or paste an image address, then Save",
-        width: 1388,
-        height: 412,
-        mark: { x: 0.3012, y: 0.4417, w: 0.2235, h: 0.2136 },
+        alt: "Adding a social share image at Northwind Supply (demo store): Choose a photo, or paste an image address",
+        width: 928,
+        height: 646,
+        mark: { x: 0.0991, y: 0.5743, w: 0.3599, h: 0.1362 },
     },
     "help-share-image-3": {
         src: "/shots/help/help-share-image-3.webp",
@@ -587,8 +587,8 @@ export const CAPTURED: Record<
         src: "/shots/help/help-create-business-2.webp",
         alt: "Set up Saroh, asking what you are setting up: a business, just me, or a site for my work",
         width: 808,
-        height: 756,
-        mark: { x: 0.0248, y: 0.111, w: 0.9505, h: 0.2048 },
+        height: 1306,
+        mark: { x: 0.0248, y: 0.2265, w: 0.9505, h: 0.1197 },
     },
     "help-create-business-3": {
         src: "/shots/help/help-create-business-3.webp",
@@ -609,7 +609,7 @@ export const CAPTURED: Record<
         alt: "Home at Asha's Bakery (demo bakery), new and with nothing on yet: What will you do first?, with Turn on Sell open",
         width: 2048,
         height: 1120,
-        mark: { x: 0.9044, y: 0.9, w: 0.0839, h: 0.0893 },
+        mark: { x: 0.8564, y: 0.8786, w: 0.126, h: 0.0893 },
     },
     "help-add-gstin-1": {
         src: "/shots/help/help-add-gstin-1.webp",

@@ -214,6 +214,8 @@ const LATE_RULE_NOTICE: Step = {
 
 /** The workspace at a desk, for a whole-screen help shot. */
 const HELP_DESK: Viewport = { width: 1024, height: 560 };
+/** A help page whose marked control sits below a 560px window. */
+const HELP_DESK_TALL: Viewport = { width: 1024, height: 900 };
 
 /** The form an "Add your first product" shot fills, never created. */
 const NEW_LOAF: Step[] = [
@@ -727,7 +729,8 @@ const HELP_SHOTS_B: Shot[] = [
         // The sheet runs the screen's height: stop after the preview.
         clip: {
             selector: '[role="dialog"]',
-            until: '[role="dialog"] :is(a, button):has-text("more apps")',
+            // The fold is a <summary>, not a link or button.
+            until: '[role="dialog"] [data-more-apps] > summary',
             pad: 16,
         },
         mark: '[role="dialog"] #settings-description-field',
@@ -763,7 +766,8 @@ const HELP_SHOTS_B: Shot[] = [
         business: "northwind",
         role: "owner",
         route: `${NW_SETTINGS}?section=tracking`,
-        viewport: ST_DESK,
+        // The dialog is a full-height sheet; a short window keeps Save near its field.
+        viewport: { width: 1280, height: 640 },
         steps: [
             OPEN_CODES,
             { click: '[data-verification="google"] button:text-is("Add")' },
@@ -963,7 +967,7 @@ const GSTIN_SHOTS: Shot[] = [
         business: "northwind",
         role: "owner",
         route: NW_TAX,
-        viewport: HELP_DESK,
+        viewport: HELP_DESK_TALL,
         mark: GST_CHANGE,
         alt: "Settings, Business, Tax and invoices at Northwind Supply (demo shop): not GST-registered yet, with the Change button on the GST row",
         caption: "Tax and invoices at Northwind Supply, not GST-registered yet",
@@ -990,7 +994,7 @@ const GSTIN_SHOTS: Shot[] = [
         business: "northwind",
         role: "owner",
         route: "/settings/organization?section=address",
-        viewport: HELP_DESK,
+        viewport: HELP_DESK_TALL,
         mark: '[role="tab"]:text-is("Registered address")',
         alt: "The Registered address tab at Northwind Supply (demo shop): the address, city, PIN and state printed under the legal name",
         caption:
@@ -1399,7 +1403,8 @@ const PAYMENT_SHOTS: Shot[] = [
         business: "northwind",
         role: "owner",
         route: "/settings/integrations",
-        viewport: { width: 1280, height: 1600 },
+        // The sheet fills the window; a shorter one keeps the Connect button near the secret.
+        viewport: { width: 1280, height: 1000 },
         steps: [
             ...RAZORPAY_KEYS,
             { click: 'button[aria-label="Generate a webhook signing secret"]' },
@@ -1418,7 +1423,7 @@ const PAYMENT_SHOTS: Shot[] = [
         business: "rye",
         role: "owner",
         route: "/settings/integrations",
-        viewport: HELP_DESK,
+        viewport: HELP_DESK_TALL,
         mark: 'button[aria-label="Connect Cashfree"]',
         alt: "Settings, Integrations at Rye & Co. (demo bakery): Cashfree under Available, with its Connect button",
         caption: "Integrations at Rye & Co., Cashfree with Connect",
