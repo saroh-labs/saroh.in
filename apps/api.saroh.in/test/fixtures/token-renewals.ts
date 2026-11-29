@@ -35,8 +35,12 @@ export interface RenewalWorld {
     setNow: (now: Date) => void;
 }
 
-export function renewalWorld(): RenewalWorld {
-    const fake = new FakeBillingProvider("RAZORPAY", "whsec_fake");
+export function renewalWorld(
+    fake: FakeBillingProvider = new FakeBillingProvider(
+        "RAZORPAY",
+        "whsec_fake",
+    ),
+): RenewalWorld {
     fake.publicKeyValue = "rzp_test_fake";
     let now = new Date();
     fake.tokens.merchant.now = () => now;

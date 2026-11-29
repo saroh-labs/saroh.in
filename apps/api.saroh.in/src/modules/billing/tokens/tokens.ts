@@ -1,7 +1,7 @@
 /**
  * Saroh's billing tokens as rows (billing map U7): which one renewals
  * charge, and the two writes that let one go. Neither calls Razorpay: a
- * token marked for cancel is cancelled there by U9's job.
+ * token marked for cancel is cancelled there by U9's job, queued here.
  *
  * Lock order: a caller holding `billing-cycle` and the Subscription row
  * takes mandates last (README).
@@ -15,6 +15,7 @@ import type {
     ProviderToken,
 } from "../providers/billing-provider.port";
 import { collectionOf, newCheckoutCollection } from "./collection";
+import { enqueueTokenCancelInTx } from "./token-job-queue";
 
 type Tx = Prisma.TransactionClient;
 
@@ -32,7 +33,11 @@ export type TokenCancelReason =
     | "BUSINESS_CLOSED";
 
 export type SetupFailure =
-    "setup_replaced" | "setup_refused" | "setup_abandoned";
+    | "setup_replaced"
+    | "setup_refused"
+    | "setup_abandoned"
+    // U9: never confirmed within a day of its setup.
+    | "setup_expired";
 
 /** The token renewals charge (`isCurrent`), and a setup in progress (PENDING), each or null. */
 export async function currentTokenInTx(
@@ -75,7 +80,10 @@ export async function markTokenForCancelInTx(
             cancelReason: reason,
         },
     });
-    return marked.count > 0;
+    if (marked.count === 0) return false;
+    // U9's job cancels it at Razorpay, after this transaction commits.
+    await enqueueTokenCancelInTx(tx, mandateId);
+    return true;
 }
 
 /**

@@ -43,6 +43,7 @@ import {
     razorpayPaidCharges,
     razorpayRefundOrDispute,
 } from "./razorpay-reconcile";
+import { razorpayEntityId, razorpaySarohFields } from "./razorpay-token-events";
 import { SarohRazorpayTokens } from "./razorpay-tokens";
 
 /** How long one call to Razorpay may take (Node's fetch has no deadline). */
@@ -535,7 +536,7 @@ export class RazorpayBillingProvider implements BillingProvider {
             // `subscription.charged`, so the second was dropped (PAY-04).
             providerEventId:
                 headerValue(headers, "x-razorpay-event-id") ??
-                `${type}:${providerSubscriptionId ?? "unknown"}:${body.created_at ?? "unknown"}`,
+                `${type}:${providerSubscriptionId ?? razorpayEntityId(payload) ?? "unknown"}:${body.created_at ?? "unknown"}`,
             providerSubscriptionId,
             status: outcomeFor(type),
             phase: phaseFor(type),
@@ -553,7 +554,13 @@ export class RazorpayBillingProvider implements BillingProvider {
             ...(customerId ? { providerCustomerId: customerId } : {}),
             // A refund or a dispute on a payment (DEC-166).
             ...razorpayRefundOrDispute(type, payload),
+            // Saroh's own bills on tokens (billing map U9).
+            ...razorpaySarohFields(type, payload),
         };
+    }
+
+    webhookSecretMissing(): boolean {
+        return !this.webhookSecretOrNull();
     }
 
     // ── One-time payments and asking how a checkout stands (DEC-093) ────

@@ -45,6 +45,7 @@ import {
 } from "../renewal-reminder";
 import { SarohInvoicesService } from "../saroh-invoices.service";
 import { applyFreeBillInTx } from "./bill-capture";
+import { reconcileBillOnce } from "./bill-reconcile";
 import {
     claimOnceInTx,
     emailOnceInTx,
@@ -61,6 +62,7 @@ import {
     CHARGE_LEAD_MS,
     enqueueRenewalChargeInTx,
     outcomeUnknownInTx,
+    RenewalChargeHandler,
     tokenRefusal,
 } from "./renewal-charge.job";
 import { renewalChooserInTx, tokenChargesOn } from "./renewal-chooser";
@@ -602,9 +604,46 @@ export class RenewalSweepHandler {
                     scope,
                     notIn,
                 ),
-            (billId) =>
-                prisma.$transaction((tx) => lapseDueBillInTx(tx, billId, now)),
+            async (billId) => {
+                await this.settleOrdered(billId, now);
+                return prisma.$transaction((tx) =>
+                    lapseDueBillInTx(tx, billId, now),
+                );
+            },
         );
+    }
+
+    /**
+     * Before a bill lapses or opens its payment due (U9): a one-time or
+     * pay-link order still ORDERED is asked about, so a payer who paid while
+     * the webhook was lost is never told "due". Never throws.
+     */
+    private async settleOrdered(billId: string, now: Date): Promise<void> {
+        const ordered = await prisma.sarohCharge.count({
+            where: {
+                billId,
+                status: "ORDERED",
+                kind: { in: ["ONE_TIME", "PAY_LINK"] },
+            },
+        });
+        if (ordered === 0) return;
+        try {
+            const tokens = this.providers.get(TOKEN_PROVIDER).tokens;
+            if (!tokens) return;
+            const charges = new RenewalChargeHandler(
+                this.providers,
+                this.invoices,
+            );
+            await reconcileBillOnce(billId, now, {
+                tokens,
+                invoices: this.invoices,
+                look: (chargeId, at) => charges.lookChargeOnce(chargeId, at),
+            });
+        } catch (error) {
+            this.logger.warn(
+                `saroh_renewal_step_failed step=reconcile id=${billId}: ${errorName(error)}`,
+            );
+        }
     }
 
     // ── 4. Payment due ─────────────────────────────────────────────────
@@ -622,8 +661,12 @@ export class RenewalSweepHandler {
                 scope,
                 notIn,
             );
-        const work = (billId: string) =>
-            prisma.$transaction((tx) => openPaymentDueInTx(tx, billId, now));
+        const work = async (billId: string) => {
+            await this.settleOrdered(billId, now);
+            return prisma.$transaction((tx) =>
+                openPaymentDueInTx(tx, billId, now),
+            );
+        };
         return (
             (await this.each(
                 "payment_due",

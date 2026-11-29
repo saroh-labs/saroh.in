@@ -39,6 +39,7 @@ import {
     priced,
     START_FAILED,
 } from "./token-checkout-rules";
+import { enqueueTokenSettleInTx } from "./token-job-queue";
 import { lockSubInTx, openBillsInTx } from "./token-moves";
 import {
     currentTokenInTx,
@@ -201,6 +202,7 @@ export async function setUpAutopay(
                 setupExpiresAt: new Date(now.getTime() + 24 * HOUR_MS),
             },
         });
+        await enqueueTokenSettleInTx(tx, mandate.id, mandate.setupExpiresAt);
         return { mandate, renewal };
     });
 

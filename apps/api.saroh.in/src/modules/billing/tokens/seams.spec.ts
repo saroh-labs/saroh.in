@@ -40,9 +40,14 @@ const PINNED = [
     "billing/payment-due.ts:closeOverduePayments",
     // 5: the renewal reminder reads a token business's frozen bill.
     "billing/renewal-reminder.ts:renewalReminderOf",
+    // 6: the webhook routes Saroh's bills and tokens before the old lookups (U9).
+    "billing/billing-webhook.service.ts:sarohRoute",
+    // 7: the daily reconcile reads Saroh's bills after its own refs (U9).
+    "billing/billing-reconcile.job.ts:tokenBills",
 ];
 
-const CALL = /\b(collectionOf|tokensForNewCheckout|notTokensWhere)\(/g;
+const CALL =
+    /\b(collectionOf|tokensForNewCheckout|notTokensWhere|tokenRouteInTx|reconcileBills)\(/g;
 const ENCLOSING =
     /(?:function\s+(\w+)\s*[(<])|(?:^\s*(?:(?:public|private|protected|static|async)\s+)*(\w+)\s*\([^)]*\)\s*(?::[^{]+)?\{)/gm;
 
@@ -90,6 +95,21 @@ function callSites(): string[] {
 describe("token path switch points (billing map U5)", () => {
     it("calls collectionOf / tokensForNewCheckout / notTokensWhere only where pinned", () => {
         expect(callSites()).toEqual([...PINNED].sort());
+    });
+
+    it("8: nothing in billing/tokens/ queues a provider subscription cancel (U9)", () => {
+        const dir = join(MODULES_DIR, "billing/tokens");
+        const offenders = readdirSync(dir, {
+            recursive: true,
+            encoding: "utf8",
+        })
+            .filter((f) => f.endsWith(".ts") && !f.endsWith(".spec.ts"))
+            .filter((f) =>
+                readFileSync(join(dir, f), "utf8").includes(
+                    "enqueueProviderCancel",
+                ),
+            );
+        expect(offenders).toEqual([]);
     });
 
     it("never names invoiceRenewalInTx inside billing/tokens/", () => {

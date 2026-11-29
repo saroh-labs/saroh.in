@@ -416,24 +416,28 @@ export async function billInputsInTx(
     }
 
     // Admin adjustments not yet claimed, for this cycle, in the edition's money.
-    const adjustments = await tx.sarohBillAdjustment.findMany({
-        where: {
-            organizationId,
-            billId: null,
-            consumedAt: null,
-            cancelledAt: null,
-            currency: catalog.currency,
-            OR: [
-                { notBeforeCycleStart: null },
-                {
-                    notBeforeCycleStart: {
-                        lte: new Date(`${cycleStart}T00:00:00.000Z`),
-                    },
-                },
-            ],
-        },
-        orderBy: { createdAt: "asc" },
-    });
+    // A REBILL bills the paid bill again and takes none: they wait for the next renewal (U9).
+    const adjustments =
+        kind === "REBILL"
+            ? []
+            : await tx.sarohBillAdjustment.findMany({
+                  where: {
+                      organizationId,
+                      billId: null,
+                      consumedAt: null,
+                      cancelledAt: null,
+                      currency: catalog.currency,
+                      OR: [
+                          { notBeforeCycleStart: null },
+                          {
+                              notBeforeCycleStart: {
+                                  lte: new Date(`${cycleStart}T00:00:00.000Z`),
+                              },
+                          },
+                      ],
+                  },
+                  orderBy: { createdAt: "asc" },
+              });
 
     const plan = catalog.plans.find((p) => p.id === planId);
     return {

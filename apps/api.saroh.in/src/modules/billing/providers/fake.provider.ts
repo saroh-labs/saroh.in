@@ -28,6 +28,7 @@ import type {
     ProviderStatusCapability,
     SubscriptionStanding,
     SubscriptionStatus,
+    TokenChange,
     WebhookHeaders,
 } from "./billing-provider.port";
 import { BillingProviderError, headerValue } from "./billing-provider.port";
@@ -559,6 +560,8 @@ export class FakeBillingProvider implements BillingProvider {
             providerCustomerId?: string;
             refund?: ProviderRefundEvent;
             dispute?: ProviderDisputeEvent;
+            providerOrderId?: string;
+            token?: TokenChange;
         };
         return {
             type: body.type ?? "unknown",
@@ -597,6 +600,11 @@ export class FakeBillingProvider implements BillingProvider {
                 : {}),
             ...(body.refund ? { refund: body.refund } : {}),
             ...(body.dispute ? { dispute: body.dispute } : {}),
+            // Saroh's bills on tokens (billing map U9).
+            ...(body.providerOrderId
+                ? { providerOrderId: body.providerOrderId }
+                : {}),
+            ...(body.token ? { token: body.token } : {}),
         };
     }
 }

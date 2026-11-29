@@ -52,11 +52,16 @@ export interface DoubleChargeRefundPayload {
     reason: string;
     /**
      * What the business is told, when it isn't a double charge's words
-     * (billing map U16): `AUTOPAY_CHECK` is the ₹1 check of a Set up
-     * autopay, refunded with no email. U9 adds its values beside it.
+     * (billing map U16, U9): `AUTOPAY_CHECK` is the ₹1 check of a Set up
+     * autopay, refunded with no email; `SAME_PERIOD` (also absent) a second
+     * payment for one paid bill; `BILL_REPLACED` a bill a plan change
+     * replaced; `BILL_ENDED` a bill that had closed.
      */
-    customerReason?: "AUTOPAY_CHECK";
+    customerReason?: DoubleChargeReason;
 }
+
+export type DoubleChargeReason =
+    "AUTOPAY_CHECK" | "SAME_PERIOD" | "BILL_REPLACED" | "BILL_ENDED";
 
 export const refundClaimKey = (provider: string, paymentId: string) =>
     `saroh-refund:${provider}:${paymentId}`;

@@ -185,6 +185,11 @@ export class DoubleChargeRefundHandler {
                 organizationId,
                 providerPaymentId,
                 amountPaise,
+                // A Saroh bill paid after it was replaced or closed (U9).
+                ...(p.customerReason === "BILL_REPLACED" ||
+                p.customerReason === "BILL_ENDED"
+                    ? { customerReason: p.customerReason }
+                    : {}),
             });
             await addBillingNoteInTx(tx, {
                 organizationId,

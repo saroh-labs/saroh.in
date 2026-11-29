@@ -228,12 +228,21 @@ export function paymentFailedEmail(input: {
 export function doubleChargeRefundedEmail(input: {
     businessName: string;
     amount: string | null;
+    /** A Saroh bill paid after it was replaced or closed (billing map U9). */
+    reason?: "SAME_PERIOD" | "BILL_REPLACED" | "BILL_ENDED";
 }): RenderedEmail {
     const what = input.amount ? `the ${input.amount}` : "the payment";
+    const amount = input.amount ?? "the payment";
+    const first =
+        input.reason === "BILL_REPLACED"
+            ? `${input.businessName} paid a bill that had already been replaced by your plan change, so we've refunded ${amount} in full. Your plan is as you changed it.`
+            : input.reason === "BILL_ENDED"
+              ? `${input.businessName} paid a bill after it had closed, so we've refunded ${amount} in full. Nothing else changes.`
+              : `${input.businessName} was charged twice for the same period of its Saroh plan, so we've refunded ${what} in full. Nothing else changes: your plan stays as it is.`;
     return {
         subject: `We've refunded a payment for ${input.businessName}`,
         html: wrap("We've refunded a payment", [
-            `${input.businessName} was charged twice for the same period of its Saroh plan, so we've refunded ${what} in full. Nothing else changes: your plan stays as it is.`,
+            first,
             "The money goes back to the card, bank account or UPI app it came from, usually within 5 to 7 working days. If it hasn't arrived by then, reply to this email and we'll look into it.",
         ]),
     };

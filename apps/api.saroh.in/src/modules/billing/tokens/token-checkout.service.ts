@@ -87,6 +87,7 @@ import {
     START_FAILED,
 } from "./token-checkout-rules";
 import { afterBillCaptured, confirmTokenCheckout } from "./token-confirm";
+import { enqueueTokenSettleInTx } from "./token-job-queue";
 import {
     cancelPendingInTx,
     dropUnbilledAddonsInTx,
@@ -585,6 +586,11 @@ export class TokenCheckoutService {
                     setupExpiresAt: new Date(now.getTime() + DAY_MS),
                 },
             });
+            await enqueueTokenSettleInTx(
+                tx,
+                mandate.id,
+                mandate.setupExpiresAt,
+            );
             const charge = await tx.sarohCharge.update({
                 where: { id: frozen.charge.id },
                 data: { mandateId: mandate.id },

@@ -51,6 +51,12 @@ export const BILLING_ACTION_CODES = [
     // and a year-end merged bill collected without its packs' credit.
     "saroh_charge_outcome_unknown",
     "saroh_merge_credit_missed",
+    // Saroh's webhooks and tokens (billing map U9): notes naming another
+    // bill, an old token Razorpay won't cancel, a dispute lost in part.
+    "saroh_bill_order_mismatch",
+    "saroh_token_cancel_stuck",
+    "saroh_token_cancel_given_up",
+    "saroh_dispute_lost_partial",
 ] as const;
 
 export type BillingActionCode = (typeof BILLING_ACTION_CODES)[number];

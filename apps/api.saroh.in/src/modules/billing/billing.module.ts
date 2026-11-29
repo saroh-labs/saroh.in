@@ -81,6 +81,13 @@ import {
     BILLING_RENEWAL_SWEEP_TYPE,
     RenewalSweepHandler,
 } from "./tokens/renewal.job";
+import {
+    BILLING_TOKEN_CANCEL_TYPE,
+    BILLING_TOKEN_EXPIRE_TYPE,
+    catchUpTokenJobs,
+    TokenCancelHandler,
+    TokenSettleHandler,
+} from "./tokens/token-cancel.job";
 import { TokenCheckoutService } from "./tokens/token-checkout.service";
 import { UpgradePromptsService } from "./upgrade-prompts";
 import { UpgradePromptsController } from "./upgrade-prompts.controller";
@@ -176,6 +183,9 @@ const CHAIN_CHECK_MS = 6 * 60 * 60 * 1000;
         RenewalSweepHandler,
         RenewalChargeHandler,
         RenewalWarningsHandler,
+        // Tokens cancelled at Razorpay, and setups settled (billing map U9).
+        TokenCancelHandler,
+        TokenSettleHandler,
         BillPayService,
         CheckoutConfirmService,
         ProviderPlanSyncService,
@@ -239,6 +249,8 @@ export class BillingModule implements OnModuleInit, OnModuleDestroy {
         private readonly renewals: RenewalSweepHandler,
         private readonly renewalCharge: RenewalChargeHandler,
         private readonly renewalWarnings: RenewalWarningsHandler,
+        private readonly tokenCancel: TokenCancelHandler,
+        private readonly tokenSettle: TokenSettleHandler,
     ) {}
 
     /**
@@ -288,8 +300,18 @@ export class BillingModule implements OnModuleInit, OnModuleDestroy {
             BILLING_RENEWAL_WARNINGS_TYPE,
             this.renewalWarnings.handle,
         );
+        this.registry.register(
+            BILLING_TOKEN_CANCEL_TYPE,
+            this.tokenCancel.handle,
+        );
+        this.registry.register(
+            BILLING_TOKEN_EXPIRE_TYPE,
+            this.tokenSettle.handle,
+        );
         if (env.NODE_ENV === "test") return;
         await this.sweep.schedule(new Date());
+        // Tokens marked or set up before their chains existed (U9), once.
+        await catchUpTokenJobs(new Date());
         await this.reconcile.ensureScheduled();
         // The token renewal chains start only once a business is on tokens.
         await this.renewals.ensureScheduled();

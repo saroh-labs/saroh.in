@@ -1,8 +1,9 @@
-import { Inject, Injectable, Logger } from "@nestjs/common";
+import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 import type { Job } from "@saroh/database";
 import { prisma } from "@saroh/database";
 
 import { prismaErrorCode } from "../../common/prisma-errors";
+import { CommissionQueue } from "../commission/commission-queue";
 import { raiseBillingActionInTx } from "./billing-actions";
 import { isOneTime } from "./billing-term";
 import { providerName, refundClaimKey, rupees } from "./double-charge";
@@ -12,6 +13,10 @@ import type {
     ProviderPaidCharge,
 } from "./providers/billing-provider.port";
 import { BILLING_PROVIDER_FACTORY } from "./providers/billing-provider.port";
+import { SarohInvoicesService } from "./saroh-invoices.service";
+import { reconcileBills } from "./tokens/bill-reconcile";
+import { RenewalChargeHandler } from "./tokens/renewal-charge.job";
+import { TOKEN_PROVIDER } from "./tokens/tokens";
 
 /**
  * `billing.reconcile` (DEC-166, owner 17 Oct 2026: "store the data so that
@@ -70,6 +75,10 @@ export class BillingReconcileHandler {
     constructor(
         @Inject(BILLING_PROVIDER_FACTORY)
         private readonly providers: BillingProviderFactory,
+        /** Saroh's own bills (billing map U9); a spec without them reads only the old refs. */
+        @Optional() private readonly invoices?: SarohInvoicesService,
+        @Optional() private readonly renewalCharge?: RenewalChargeHandler,
+        @Optional() private readonly commission?: CommissionQueue,
     ) {}
 
     readonly handle = async (_job: Job): Promise<void> => {
@@ -126,7 +135,36 @@ export class BillingReconcileHandler {
                 if (outcome === "mismatched") report.mismatched += 1;
             }
         }
+        // Switch point 7 (billing map U9): Saroh's own bills and tokens.
+        await this.tokenBills(now);
         return report;
+    }
+
+    /** Saroh's bills on tokens (`reconcileBills`); its own line. Never throws. */
+    private async tokenBills(now: Date): Promise<void> {
+        if (!this.invoices) return;
+        let tokens;
+        try {
+            tokens = this.providers.get(TOKEN_PROVIDER).tokens;
+        } catch {
+            return;
+        }
+        if (!tokens) return;
+        const charges =
+            this.renewalCharge ??
+            new RenewalChargeHandler(this.providers, this.invoices);
+        try {
+            await reconcileBills(now, {
+                tokens,
+                invoices: this.invoices,
+                commission: this.commission,
+                look: (chargeId, at) => charges.lookChargeOnce(chargeId, at),
+            });
+        } catch (error) {
+            this.logger.error(
+                `saroh_reconcile failed before it finished: ${error instanceof Error ? error.name : "unknown"}`,
+            );
+        }
     }
 
     /** One payment the provider took, against Saroh's invoices. */

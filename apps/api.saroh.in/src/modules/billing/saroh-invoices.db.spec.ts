@@ -66,6 +66,11 @@ import type { SarohInvoiceSource } from "./saroh-invoice-terms";
 import { taxSarohBill } from "./saroh-invoice-terms";
 import { SarohInvoicesService } from "./saroh-invoices.service";
 import type { SarohSeller } from "./saroh-seller";
+import {
+    paymentPayload,
+    SarohWebhookFake,
+    signedFakeWebhook,
+} from "./tokens/fake-webhooks";
 
 const SECRET = "whsec_fake_platform_secret";
 const DAY = 24 * 60 * 60 * 1000;
@@ -1268,6 +1273,58 @@ describe("a Saroh bill's invoice (billing map U4)", () => {
         expect(
             await prisma.job.count({ where: { type: BILLING_EMAIL_TYPE } }),
         ).toBe(1);
+    });
+
+    it("written through the webhook (U9): its paper prints the credit line and the invoice it credits", async () => {
+        const { bill } = await paidBill();
+        const order = `order_u9_paper_${bill.id}`;
+        await prisma.sarohCharge.create({
+            data: {
+                organizationId: bill.organizationId,
+                billId: bill.id,
+                kind: "ONE_TIME",
+                key: `sb_${bill.id}_1`,
+                attempt: 1,
+                amountPaise: bill.totalPaise,
+                currency: "INR",
+                status: "ORDERED",
+                providerOrderId: order,
+            },
+        });
+        const service = new BillingWebhookService(
+            new FakeBillingProviderFactory(new SarohWebhookFake()),
+            undefined,
+            invoices,
+        );
+        const { rawBody, headers } = signedFakeWebhook(
+            "payment.captured",
+            paymentPayload({
+                id: `pay_${bill.id}`,
+                orderId: order,
+                amount: bill.totalPaise,
+            }),
+        );
+        await service.handle(
+            "razorpay",
+            rawBody,
+            headers,
+            new Date("2030-06-16T06:00:00Z"),
+        );
+        const invoice = await prisma.sarohInvoice.findFirstOrThrow({
+            where: { billId: bill.id },
+            include: { lines: { orderBy: { position: "asc" } } },
+        });
+        expect(invoice).toMatchObject({
+            totalPaise: 7_832,
+            creditPaise: 4_163,
+            providerPaymentId: `pay_${bill.id}`,
+        });
+        const view = sarohInvoicePaper(invoice);
+        const credit = view.lines.find((l) =>
+            l.description.includes("TST/30-31/0001"),
+        );
+        expect(credit?.amount.startsWith("−")).toBe(true);
+        expect(view.sums.map(([k]) => k)).toContain("Credit");
     });
 
     it("a second call writes nothing", async () => {

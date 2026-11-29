@@ -492,7 +492,35 @@ export interface ParsedBillingEvent {
     refund?: ProviderRefundEvent;
     /** A `payment.dispute.*` event's dispute (DEC-166). */
     dispute?: ProviderDisputeEvent;
+    // Saroh's own bills on tokens (billing map U9): what routes the event
+    // to a charge or a token. Notes are a cross-check, never the key.
+    /** The order a payment, order or notice event is about. */
+    providerOrderId?: string;
+    /** The token a setup payment made (token events name no order). */
+    paymentTokenId?: string;
+    /** The payment's method, lower case (upi, card, ...). */
+    paymentMethod?: string;
+    /** A failed payment's reason, as a short code only. */
+    paymentFailureReason?: string;
+    /** Saroh's ids from the payment's notes, only when cuid-shaped. */
+    sarohRef?: { billId?: string; mandateId?: string };
+    /** A `token.*` event's token: a masked hint or last four only. */
+    token?: TokenChange;
+    /** An `order.notification.*` event: the pre-debit notice's fate. */
+    notification?: { providerOrderId: string; status: "DELIVERED" | "FAILED" };
 }
+
+/** A token's state from an event or a read (billing map U9). */
+export type TokenChange = Pick<
+    ProviderToken,
+    | "status"
+    | "providerTokenId"
+    | "method"
+    | "maxAmountPaise"
+    | "expiresAt"
+    | "displayHint"
+    | "failureReason"
+>;
 
 /**
  * A refund on a payment, as the provider's `refund.*` webhook reports it
@@ -709,6 +737,8 @@ export interface BillingProvider {
      * `false` so the caller rejects with 401 BEFORE parsing or any DB write.
      */
     verifyWebhook(rawBody: Buffer, headers: WebhookHeaders): boolean;
+    /** True when the webhook secret is unset, so every webhook fails (U9). */
+    webhookSecretMissing?(): boolean;
     /**
      * Normalize an ALREADY-VERIFIED payload into a {@link ParsedBillingEvent}.
      * `providerEventId` must be unique per DELIVERY, not per event type: the

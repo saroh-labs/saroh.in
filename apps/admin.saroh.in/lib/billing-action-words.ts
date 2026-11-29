@@ -155,6 +155,10 @@ export const BILLING_ACTION_CODES = [
     "saroh_bill_supply_changed",
     "saroh_charge_outcome_unknown",
     "saroh_merge_credit_missed",
+    "saroh_bill_order_mismatch",
+    "saroh_token_cancel_stuck",
+    "saroh_token_cancel_given_up",
+    "saroh_dispute_lost_partial",
 ] as const;
 export type BillingActionCode = (typeof BILLING_ACTION_CODES)[number];
 
@@ -393,6 +397,44 @@ const ACTION_WORDS: Record<BillingActionCode, ActionWords> = {
         fix: {
             kind: "resolve",
             label: "Add the credit as an adjustment, then mark resolved",
+        },
+    },
+    saroh_bill_order_mismatch: {
+        label: "Payment notes point at another bill",
+        what: "A payment's notes point at a different business's bill. It was not applied. Read the order in Razorpay. Apply it to the right bill only through reconcile, never by hand. Report it as a security finding if the notes were altered.",
+        tone: "danger",
+        fix: {
+            kind: "razorpay",
+            label: "Open the order in Razorpay",
+            ref: "order",
+        },
+    },
+    saroh_token_cancel_stuck: {
+        label: "Old autopay won't cancel",
+        what: "The old autopay won't cancel at Razorpay. Cancel the token in the Razorpay dashboard (Customers → Tokens). Until then a second autopay exists; Saroh never charges it (it is not the current one).",
+        tone: "warning",
+        fix: {
+            kind: "resolve",
+            label: "Cancel the token in Razorpay, then mark resolved",
+        },
+    },
+    saroh_token_cancel_given_up: {
+        label: "Old autopay never cancelled",
+        what: "The old autopay won't cancel at Razorpay. Cancel the token in the Razorpay dashboard (Customers → Tokens). Until then a second autopay exists; Saroh never charges it (it is not the current one).",
+        tone: "danger",
+        fix: {
+            kind: "resolve",
+            label: "Cancel the token in Razorpay, then mark resolved",
+        },
+    },
+    saroh_dispute_lost_partial: {
+        label: "Dispute lost for part of a payment",
+        what: "The bank took back part of a payment after a dispute. Saroh didn't bill it again. Decide with the owner: an admin charge for the difference, or nothing. A credit note may be needed (ask the CA).",
+        tone: "warning",
+        fix: {
+            kind: "razorpay",
+            label: "Open the payment in Razorpay",
+            ref: "payment",
         },
     },
 };

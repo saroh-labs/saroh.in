@@ -15,6 +15,7 @@ import { validateCatalog } from "@saroh/pricing-catalog";
 
 import { istStartOf, offerEndFor } from "../bill-dates";
 import { raiseBillingActionInTx } from "../billing-actions";
+import type { DoubleChargeReason } from "../double-charge";
 import { recordDoubleChargeInTx } from "../double-charge";
 import { holdPayerOffersInTx } from "../offers";
 import { periodBillSchema } from "../period-bill";
@@ -69,6 +70,20 @@ async function lockForPaymentInTx(
     await holdXactLock(tx, billingCycleLock(bill.organizationId));
     await tx.$queryRaw`SELECT "id" FROM "Subscription" WHERE "organizationId" = ${bill.organizationId} FOR UPDATE`;
     await tx.$queryRaw`SELECT "id" FROM "SarohBill" WHERE "id" = ${bill.id} FOR UPDATE`;
+}
+
+/** What the business is told about a refunded capture (billing map U9). */
+function refundWords(
+    bill: Pick<SarohBill, "status" | "voidReason">,
+): DoubleChargeReason {
+    if (bill.status === "PAID") return "SAME_PERIOD";
+    if (
+        bill.status === "VOID" &&
+        (bill.voidReason === "CHANGE_OPENED" || bill.voidReason === "REFROZEN")
+    ) {
+        return "BILL_REPLACED";
+    }
+    return "BILL_ENDED";
 }
 
 /** Apply one captured payment to the bill its order was made for. */
@@ -149,6 +164,7 @@ export async function applyBillCaptureInTx(
             providerPaymentId: payment.providerPaymentId,
             amountPaise: payment.amountPaise,
             reason: `a payment for Saroh bill ${bill.id}, which is ${bill.status.toLowerCase()}`,
+            customerReason: refundWords(bill),
         });
         return { outcome: "REFUND_CLAIMED", billId: bill.id };
     }
@@ -295,8 +311,18 @@ async function applyPaidInTx(
     // The subscription: on tokens, active, and on this bill's cycle.
     const sub = await tx.subscription.findUniqueOrThrow({
         where: { id: bill.subscriptionId },
-        select: { status: true, collection: true },
+        select: {
+            status: true,
+            collection: true,
+            currentPeriodEnd: true,
+            addonPeriodEnd: true,
+        },
     });
+    // A REBILL of an older cycle (a lost dispute, U9) never moves the paid-to date back.
+    const paidTo = (was: Date | null) => {
+        const end = istStartOf(cycleEnd);
+        return bill.kind === "REBILL" && was && was > end ? was : end;
+    };
     const from = sub.status as SubscriptionStatus;
     // A payment taken is the one way back from CANCELLED (DEC-164); never refused after money.
     if (from !== "CANCELLED") assertSubscriptionTransition(from, "ACTIVE");
@@ -309,7 +335,7 @@ async function applyPaidInTx(
     };
     if (bill.stream === "PLAN") {
         Object.assign(data, {
-            currentPeriodEnd: istStartOf(cycleEnd),
+            currentPeriodEnd: paidTo(sub.currentPeriodEnd),
             anchorDay,
             paymentDueUntil: null,
         });
@@ -325,7 +351,7 @@ async function applyPaidInTx(
         }
     } else {
         Object.assign(data, {
-            addonPeriodEnd: istStartOf(cycleEnd),
+            addonPeriodEnd: paidTo(sub.addonPeriodEnd),
             addonAnchorDay: anchorDay,
             addonPaymentDueUntil: null,
         });

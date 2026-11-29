@@ -183,6 +183,7 @@ export class BillingEmailHandler {
                     businessName: org?.name ?? "your business",
                     amount:
                         p.amountPaise !== null ? money(p.amountPaise) : null,
+                    reason: p.customerReason,
                 });
             });
         }

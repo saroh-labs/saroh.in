@@ -112,6 +112,8 @@ export type BillingEmailPayload =
           providerPaymentId: string;
           /** What was refunded, in paise, when the provider said. */
           amountPaise: number | null;
+          /** Which words (billing map U9); absent: charged twice for one period. */
+          customerReason?: "SAME_PERIOD" | "BILL_REPLACED" | "BILL_ENDED";
       }
     | {
           /**
@@ -288,6 +290,11 @@ export function parseBillingEmailPayload(
             ...(p as object),
             amountPaise:
                 typeof p.amountPaise === "number" ? p.amountPaise : null,
+            customerReason:
+                p.customerReason === "BILL_REPLACED" ||
+                p.customerReason === "BILL_ENDED"
+                    ? p.customerReason
+                    : undefined,
         } as never;
     }
     if (

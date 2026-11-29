@@ -531,6 +531,29 @@ t=…,v1=…`, each `v1` the hex HMAC-SHA256 of `<t>.<raw body>` keyed by the
 - **Adopted** — **No fallback that can produce a plausible wrong answer.** When a
   wrong result is costly, fail loudly. Not audited across adapters.
 
+## Saroh billing on tokens: webhooks (billing map U9) — **Current**
+
+- The billing webhook verifies the signature first; a refusal logs
+  `billing_webhook_signature_failed provider=… reason=bad|missing_secret`
+  (no header value, no body) and counts it in 15-minute buckets
+  (`billing-webhook-health.ts`) before the 401.
+- Before any checkout or subscription lookup, `tokenRouteInTx`
+  (`billing/tokens/token-events.ts`) routes an event to a Saroh token (by
+  its id), a charge (by its order), a ₹1 check (by its setup order) or a
+  token-path invoice (a refund's or dispute's payment), with no lock; the
+  inbox row is then written under that business. Notes (`saroh_bill`,
+  `saroh_mandate`) are a cross-check only: notes naming another bill or
+  business are `saroh_bill_order_mismatch`, nothing applied. Anything
+  unrouted takes the old path unchanged, and every new event reads
+  IGNORED there.
+- Money moves once through `applyBillCaptureInTx`, whichever of confirm,
+  webhook, LOOK or reconcile comes first. Token events apply once and in
+  order (`providerEventAt`); the old token is cancelled only after the new
+  one's `token.confirmed`. A lock wait run out in the token branch is a 503,
+  so Razorpay retries it and the rolled-back inbox row is no duplicate.
+- Neither `SAROH_BILLING_TOKENS` nor `SAROH_BILLING_TOKEN_CHARGES` is read:
+  events follow the rows.
+
 ## Saroh billing on Razorpay Subscriptions (U15) — **Current**, unverified
 
 Saroh charging a business for its plan goes through `BillingProvider`

@@ -160,6 +160,7 @@ waits while holding one.
 | `billing-cycle:<organizationId>`          | Every write of one business's Saroh bills on the token path (billing map U4): a freeze, a capture, a void, expiry, lapse or re-freeze. Taken after `offer-payer:*` and the coupon's lock, before the Subscription and bill rows; bounded wait                                                                                            | `billing/tokens/bills.ts` (`billingCycleLock`, `freezeBillInTx`), `billing/tokens/bill-capture.ts` |
 | `job-chain:billing.renewal.sweep`         | Leaving one waiting run of the token renewal sweep (billing map U8), as the manager link sweep does                                                                                                                                                                                                                                      | `billing/tokens/renewal.job.ts`                                                                    |
 | `job-chain:billing.renewal.warnings`      | Leaving one waiting run of the daily renewal warnings (billing map U8), as the manager link sweep does                                                                                                                                                                                                                                   | `billing/tokens/renewal-warnings.job.ts`                                                           |
+| `job-chain:billing.token.catch-up`        | The boot catch-up of the token chains (billing map U9), so two instances booting at once queue one job per token; bounded wait                                                                                                                                                                                                           | `billing/tokens/token-cancel.job.ts` (`catchUpTokenJobs`)                                          |
 
 Race tests wait on an advisory lock with `waitUntilAdvisoryBlockedBy`
 (`test/lock-wait.ts`).
@@ -1169,6 +1170,26 @@ step, tries }`): PREPARE (the order and its notice; the flag and the
       and re-read when sent; a bill-to-pay email mints the bill's public pay
       link as it is sent. `SAROH_BILLING_TOKEN_CHARGES` off makes every
       renewal a bill to pay (`KILL_SWITCH`) and stops PREPARE and DEBIT.
+      Before it lapses a bill or opens its payment due, the sweep asks
+      Razorpay about a one-time or pay-link order still ORDERED
+      (`reconcileBillOnce`, U9).
+- **Saroh's token chains** (billing map U9, `billing/tokens/token-cancel.job.ts`,
+  `{ mandateId }`, the business's `organizationId` on the job):
+    - **`billing.token.cancel`**, queued by `markTokenForCancelInTx` in the
+      same transaction: cancels the token at Razorpay (read first, so
+      "already cancelled" is success), then CANCELLED on its row. A refusal
+      or no answer is asked again on `billing.provider.cancel`'s delays;
+      `saroh_token_cancel_stuck` at try 8, `saroh_token_cancel_given_up` at
+      14, when it stops.
+    - **`billing.token.expire`**, queued at each setup write for its
+      `setupExpiresAt` and a minute after a setup's token is linked: reads
+      the token and settles it (confirmed, rejected), or fails it
+      `setup_expired` once unconfirmed past its day
+      (`saroh_token_unconfirmed_off`). The old token stays current.
+    - Once on boot, under `job-chain:billing.token.catch-up`, every PENDING
+      setup and every marked token with no job of its kind gets one. The
+      daily `billing.reconcile` then runs `reconcileBills` (lost captures,
+      lost token changes) after its own references.
 - **`billing.addons.sync`** (U16) puts a subscription's QUEUED add-on
   charges (`SubscriptionAddonCharge`) on its provider subscription's next
   charge, queued with the rows (a purchase, a renewal, a change of
