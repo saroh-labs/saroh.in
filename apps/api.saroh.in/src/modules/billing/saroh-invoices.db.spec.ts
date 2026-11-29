@@ -39,7 +39,13 @@ import {
 } from "@saroh/database";
 import { gstPaise, planRows, withGstPaise } from "@saroh/pricing-catalog";
 
+import { sampleIndiaCatalog } from "../../../test/fixtures/bill-catalog";
 import { fakeCatalog } from "../../../test/fixtures/pricing-catalog";
+import {
+    installCatalogue,
+    storeBill,
+    tokenBusiness,
+} from "../../../test/fixtures/token-bills";
 import { isRlsTestMode } from "../../../test/rls-mode";
 import type { SarohBillingEmail } from "../../common/email";
 import type { OrganizationContext } from "../../common/types/organization-context";
@@ -48,6 +54,7 @@ import { BILLING_EMAIL_TYPE, BillingEmailHandler } from "./billing-email.job";
 import { BillingWebhookService } from "./billing-webhook.service";
 import { CheckoutService } from "./checkout.service";
 import { closeOverduePayments } from "./payment-due";
+import { periodBill } from "./period-bill";
 import { PlansService } from "./plans.service";
 import type { BillingEventPhase } from "./providers/billing-provider.port";
 import {
@@ -1143,5 +1150,150 @@ describe("credit lines (U17)", () => {
             expect(rows).toHaveLength(6);
             expect(rows.every((r) => r.convalidated)).toBe(true);
         });
+    });
+});
+
+describe("a Saroh bill's invoice (billing map U4)", () => {
+    async function paidBill(over: { gstState?: string } = {}) {
+        const rows = await installCatalogue(50);
+        const planRowId = rows.get("b:month")!;
+        const b = await tokenBusiness({ planRowId, gstState: "29" });
+        const pb = periodBill({
+            kind: "CHANGE",
+            stream: "PLAN",
+            edition: "INDIA",
+            catalog: sampleIndiaCatalog(),
+            catalogueVersion: 50,
+            planId: "b",
+            cycle: "month",
+            priceOverridePaise: null,
+            addons: [{ addonId: "more-things", quantity: 1 }],
+            offer: { offerId: "sample-launch", endsOn: "2030-08-01" },
+            coupon: null,
+            cycleStart: "2030-06-16",
+            anchorDay: 16,
+            credited: {
+                billId: "bill-june",
+                invoiceId: "inv-june",
+                invoiceNumber: "TST/30-31/0001",
+                stream: "PLAN",
+                cycle: "month",
+                cycleStart: "2030-06-01",
+                cycleEnd: "2030-07-01",
+                creditBasis: {
+                    lines: [{ ref: "plan", taxablePaise: 8_325 }],
+                    totalPaise: 8_325,
+                },
+                supply: {
+                    taxType: "INTRA",
+                    placeOfSupply: "29",
+                    billToState: "29",
+                    billToGstin: null,
+                },
+            },
+            adjustments: [],
+            supply: {
+                taxType: "INTRA",
+                placeOfSupply: "29",
+                billToState: "29",
+                billToGstin: null,
+            },
+            sac: SELLER.sac,
+            names: { plan: "Plan B", addons: { "more-things": "More things" } },
+        });
+        // The credited bill, so the CHANGE's CHECK holds.
+        const june = await storeBill(
+            b,
+            planRowId,
+            { ...pb, kind: "FIRST" },
+            { status: "PAID", paidAt: new Date(), invoiceId: "inv-june" },
+        );
+        const bill = await storeBill(b, planRowId, pb, {
+            creditedBillId: june.id,
+        });
+        if (over.gstState) {
+            await prisma.billingProfile.update({
+                where: { id: b.billingProfileId },
+                data: { gstState: over.gstState },
+            });
+        }
+        return { b, bill, pb };
+    }
+
+    const issue = (billId: string) =>
+        prisma.$transaction((tx) =>
+            invoices.invoiceFromBillInTx(tx, billId, {
+                providerPaymentId: "pay_u4_1",
+                providerAmountPaise: 7_832,
+                paidAt: new Date("2030-06-16T06:00:00Z"),
+            }),
+        );
+
+    it("writes exactly the frozen lines and totals, and marks the bill paid", async () => {
+        const { bill, pb } = await paidBill();
+        const id = await issue(bill.id);
+        const invoice = await prisma.sarohInvoice.findUniqueOrThrow({
+            where: { id: id! },
+            include: { lines: { orderBy: { position: "asc" } } },
+        });
+        expect(invoice).toMatchObject({
+            billId: bill.id,
+            chargeKey: `bill:${bill.id}`,
+            source: "CHANGE",
+            totalPaise: 7_832,
+            creditPaise: 4_163,
+            taxType: "INTRA",
+            placeOfSupply: "29",
+            providerPaymentId: "pay_u4_1",
+            providerSubscriptionId: null,
+            periodStart: new Date("2030-06-15T18:30:00.000Z"),
+            periodEnd: new Date("2030-07-15T18:30:00.000Z"),
+        });
+        expect(
+            invoice.lines.map(
+                ({
+                    id: _i,
+                    invoiceId: _v,
+                    organizationId: _o,
+                    position: _p,
+                    ...l
+                }) => l,
+            ),
+        ).toEqual(pb.lines.map(({ ref: _r, ...l }) => l));
+        expect(
+            await prisma.sarohBill.findUniqueOrThrow({
+                where: { id: bill.id },
+            }),
+        ).toMatchObject({ status: "PAID", invoiceId: id });
+        expect(
+            await prisma.job.count({ where: { type: BILLING_EMAIL_TYPE } }),
+        ).toBe(1);
+    });
+
+    it("a second call writes nothing", async () => {
+        const { bill } = await paidBill();
+        const first = await issue(bill.id);
+        expect(await issue(bill.id)).toBe(first);
+        expect(await prisma.sarohInvoice.count()).toBe(1);
+        expect(await prisma.sarohInvoiceSequence.findFirst()).toMatchObject({
+            last: 1,
+        });
+    });
+
+    it("issues as frozen after the profile's state moved, and raises it once", async () => {
+        const { bill } = await paidBill({ gstState: "27" });
+        const id = await issue(bill.id);
+        expect(
+            await prisma.sarohInvoice.findUniqueOrThrow({ where: { id: id! } }),
+        ).toMatchObject({
+            billToState: "29",
+            placeOfSupply: "29",
+            taxType: "INTRA",
+        });
+        expect(
+            await prisma.billingAction.findMany({
+                where: { code: "saroh_bill_supply_changed" },
+            }),
+        ).toHaveLength(1);
     });
 });

@@ -42,6 +42,11 @@ export const BILLING_ACTION_CODES = [
     // per coupon and Offer.
     "billing_coupon_offer_refused",
     "billing_coupon_offer_mismatch",
+    // Saroh's own bills (billing map U4): a capture whose amount or currency
+    // isn't the frozen bill's (the bill stays open, no invoice), and a bill
+    // invoiced, or a credit dropped, after the payer's GSTIN or state moved.
+    "saroh_bill_amount_mismatch",
+    "saroh_bill_supply_changed",
 ] as const;
 
 export type BillingActionCode = (typeof BILLING_ACTION_CODES)[number];

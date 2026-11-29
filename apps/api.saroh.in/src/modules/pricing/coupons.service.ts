@@ -21,7 +21,12 @@ import {
 import { AdminPermission } from "../admin/admin-permissions";
 import { autopayTakes } from "../billing/autopay-currency";
 import { couponMonthPaise } from "../billing/checkout-quote";
-import { offerHeld, samePayer } from "../billing/same-payer";
+import {
+    offerHeld,
+    openBillHolds,
+    samePayer,
+    tokenOfferHolders,
+} from "../billing/same-payer";
 import { RAZORPAY_OFFER_ID } from "./dto";
 import type { PublicOffer } from "./public-catalog";
 
@@ -640,7 +645,7 @@ export async function couponPlacesTaken(
     exceptOrgId: string | null,
     now: Date,
 ): Promise<number> {
-    const [redeemed, held] = await outsideOrgContext(() =>
+    const [redeemed, held, billed] = await outsideOrgContext(() =>
         Promise.all([
             prisma.pricingCouponRedemption.findMany({
                 where: { couponId },
@@ -657,9 +662,17 @@ export async function couponPlacesTaken(
                 select: { organizationId: true },
                 distinct: ["organizationId"],
             }),
+            // The token path (billing map U4): an open bill holds its coupon's place.
+            prisma.sarohBill.findMany({
+                where: { couponId, ...openBillHolds(now) },
+                select: { organizationId: true },
+                distinct: ["organizationId"],
+            }),
         ]),
     );
-    const orgs = new Set([...redeemed, ...held].map((r) => r.organizationId));
+    const orgs = new Set(
+        [...redeemed, ...held, ...billed].map((r) => r.organizationId),
+    );
     if (exceptOrgId) orgs.delete(exceptOrgId);
     return orgs.size;
 }
@@ -691,7 +704,7 @@ export async function hadPaidPlanOrLaunchOffer(
     organizationId: string,
 ): Promise<"this" | "other" | null> {
     const had = async (ids: string[]) => {
-        const [invoice, paid, launch] = await Promise.all([
+        const [invoice, paid, launch, tokenOffer] = await Promise.all([
             prisma.sarohInvoice.findFirst({
                 // A messaging top-up is no plan.
                 where: {
@@ -714,8 +727,15 @@ export async function hadPaidPlanOrLaunchOffer(
                 },
                 select: { id: true },
             }),
+            // The token path's launch offer, stamped or held (billing map U4).
+            tokenOfferHolders(prisma, ids, new Date()),
         ]);
-        return invoice !== null || paid !== null || launch !== null;
+        return (
+            invoice !== null ||
+            paid !== null ||
+            launch !== null ||
+            tokenOffer.length > 0
+        );
     };
     if (await had([organizationId])) return "this";
     // Other businesses' rows: outside this one's row-level security.
@@ -740,7 +760,7 @@ export async function couponUsedByPayer(
     return outsideOrgContext(async () => {
         const ids = await samePayer(prisma, organizationId);
         const others = ids.filter((id) => id !== organizationId);
-        const [redeemed, held] = await Promise.all([
+        const [redeemed, held, billed] = await Promise.all([
             prisma.pricingCouponRedemption.findFirst({
                 where: { couponId, organizationId: { in: ids } },
                 select: { id: true },
@@ -755,8 +775,18 @@ export async function couponUsedByPayer(
                       select: { id: true },
                   })
                 : null,
+            others.length > 0
+                ? prisma.sarohBill.findFirst({
+                      where: {
+                          couponId,
+                          organizationId: { in: others },
+                          ...openBillHolds(now),
+                      },
+                      select: { id: true },
+                  })
+                : null,
         ]);
-        return redeemed !== null || held !== null;
+        return redeemed !== null || held !== null || billed !== null;
     });
 }
 

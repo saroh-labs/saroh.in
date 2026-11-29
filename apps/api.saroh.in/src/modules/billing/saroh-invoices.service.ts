@@ -14,6 +14,7 @@ import { stateCode } from "../invoices/gst-states";
 import { formatSellerAddress } from "../invoices/order-invoice";
 import { authorize } from "../organizations/organization-policy";
 import { chargedAddonRowsInTx } from "./addon-charges";
+import { istStartOf } from "./bill-dates";
 import type { BillingActionCode } from "./billing-actions";
 import { raiseBillingActionInTx } from "./billing-actions";
 import { nonEmpty } from "./billing-details";
@@ -21,12 +22,15 @@ import { enqueueBillingEmail } from "./billing-email.job";
 import { periodStart as periodStartOf } from "./checkout-quote";
 import { keepProviderAmountInTx } from "./invoice-amount";
 import { enqueuePaymentNotes } from "./payment-notes.job";
+import { periodBillSchema } from "./period-bill";
 import type { ParsedBillingEvent } from "./providers/billing-provider.port";
 import { renderSarohInvoicePdf } from "./saroh-invoice-paper";
 import type {
     SarohInvoiceSource,
+    SarohLine,
     SarohLineInput,
     SarohTaxType,
+    SarohTotals,
 } from "./saroh-invoice-terms";
 import {
     FIRST_MONTH_KEY,
@@ -668,6 +672,51 @@ export class SarohInvoicesService {
                   });
         const { lines, totals } = taxSarohLines(charge.lines, supply.taxType);
 
+        return this.writeInvoiceInTx(tx, {
+            charge,
+            currency: money.currency,
+            exporting,
+            seller,
+            buyer,
+            providerCustomerId,
+            billToState: exporting
+                ? null
+                : (stateCode(billToState) ??
+                  stateCode(billToGstin?.slice(0, 2)) ??
+                  stateCode(buyer.state) ??
+                  null),
+            billToGstin: exporting ? null : billToGstin,
+            placeOfSupply: supply.placeOfSupply,
+            taxType: supply.taxType,
+            lines,
+            totals,
+            billId: null,
+        });
+    }
+
+    /**
+     * The number and the insert of one invoice whose lines, totals and
+     * supply are settled (the tail of {@link recordInTx}, shared with
+     * {@link invoiceFromBillInTx}): the series' next number on this
+     * transaction, the row and its lines, the provider's amount kept, and
+     * the email and payment notes queued. The caller has checked the charge
+     * key and `refuseChargeInTx` first.
+     */
+    private async writeInvoiceInTx(
+        tx: Tx,
+        frozen: FrozenInvoice,
+    ): Promise<string> {
+        const {
+            charge,
+            currency,
+            exporting,
+            seller,
+            buyer,
+            providerCustomerId,
+            lines,
+            totals,
+        } = frozen;
+
         const series = sarohSeries(
             // Refused above when an export has no prefix of its own.
             exporting ? (seller.exportPrefix ?? seller.prefix) : seller.prefix,
@@ -701,7 +750,7 @@ export class SarohInvoicesService {
                 periodStart: charge.periodStart,
                 periodEnd: charge.periodEnd,
                 issuedAt: charge.issuedAt,
-                currency: money.currency,
+                currency,
                 providerBaseAmount: exporting
                     ? (charge.payment?.baseAmount ?? null)
                     : null,
@@ -723,16 +772,12 @@ export class SarohInvoicesService {
                 // The address only: the paper adds the state from the
                 // place of supply, so the two never disagree (Rule 46(e)).
                 billToAddress: buyer.address,
-                billToState: exporting
-                    ? null
-                    : (stateCode(billToState) ??
-                      stateCode(billToGstin?.slice(0, 2)) ??
-                      stateCode(buyer.state) ??
-                      null),
-                billToGstin: exporting ? null : billToGstin,
-                placeOfSupply: supply.placeOfSupply,
-                taxType: supply.taxType,
+                billToState: frozen.billToState,
+                billToGstin: frozen.billToGstin,
+                placeOfSupply: frozen.placeOfSupply,
+                taxType: frozen.taxType,
                 ...totals,
+                billId: frozen.billId,
                 lines: {
                     // The invoice's key carries its organizationId too.
                     create: lines.map((l, position) => ({ position, ...l })),
@@ -836,6 +881,119 @@ export class SarohInvoicesService {
         }
     }
 
+    // ── The token path (billing map U4) ─────────────────────────────────
+
+    /**
+     * The invoice of a Saroh bill being paid, called last by
+     * `applyBillCaptureInTx` / `applyFreeBillInTx` on their transaction:
+     * the frozen lines (credits included), totals and place of supply
+     * copied exactly; the billing profile read only for who it is
+     * addressed to. A profile whose GSTIN or state moved since the freeze
+     * still gets the invoice as frozen, and `saroh_bill_supply_changed` is
+     * raised. Marks the bill PAID with the invoice in one write (the bill's
+     * `SarohBill_paid` CHECK holds the two together). A second call for the
+     * same bill returns its invoice and writes nothing. Null only when
+     * `refuseChargeInTx` refused it (raised in Needs action; the bill stays
+     * OPEN).
+     */
+    async invoiceFromBillInTx(
+        tx: Tx,
+        billId: string,
+        payment: {
+            providerPaymentId: string | null;
+            providerAmountPaise?: number | null;
+            paidAt: Date;
+            facts?: PaymentFacts;
+        },
+    ): Promise<string | null> {
+        const bill = await tx.sarohBill.findUniqueOrThrow({
+            where: { id: billId },
+            include: { plan: { select: { name: true } } },
+        });
+        if (bill.invoiceId) return bill.invoiceId;
+        const chargeKey = `bill:${bill.id}`;
+        const existing = await tx.sarohInvoice.findUnique({
+            where: { chargeKey },
+            select: { id: true },
+        });
+        if (existing) return existing.id;
+        const frozen = periodBillSchema.parse(bill.bill);
+        const seller = this.sellerNow();
+        const exporting = bill.taxType === "EXPORT";
+        const charge: ChargeToInvoice = {
+            organizationId: bill.organizationId,
+            source:
+                bill.stream === "ADDONS"
+                    ? "ADDON_CYCLE"
+                    : bill.kind === "FIRST"
+                      ? "NEW"
+                      : bill.kind === "CHANGE"
+                        ? "CHANGE"
+                        : "RENEWAL",
+            chargeKey,
+            provider: "RAZORPAY",
+            providerSubscriptionId: null,
+            providerEventId: payment.providerPaymentId ?? chargeKey,
+            providerPaymentId: payment.providerPaymentId,
+            providerAmountPaise: payment.providerAmountPaise ?? null,
+            payment: payment.facts,
+            checkoutId: null,
+            planId: bill.planId,
+            planName: bill.plan.name,
+            cycle: frozen.cycle,
+            periodStart: istStartOf(frozen.period.cycleStart),
+            periodEnd: istStartOf(frozen.period.cycleEnd),
+            lines: [],
+            billTo: null,
+            issuedAt: payment.paidAt,
+        };
+        if (
+            await refuseChargeInTx(tx, charge, bill.currency, exporting, seller)
+        ) {
+            return null;
+        }
+        const buyer = await buyerInTx(tx, bill.organizationId, null);
+        const moved =
+            !exporting &&
+            ((buyer.gstin ?? null) !== (bill.billToGstin ?? null) ||
+                (stateCode(buyer.state) ?? null) !==
+                    (stateCode(bill.billToState) ?? null));
+        if (moved) {
+            await raiseBillingActionInTx(tx, {
+                organizationId: bill.organizationId,
+                code: "saroh_bill_supply_changed",
+                refs: { bill: bill.id },
+                note: `The billing profile's GSTIN or state changed after bill ${bill.id} was worked out, so its invoice was issued with the details the bill was frozen with. Check whether the invoice needs correcting.`,
+                dedupeKey: `saroh_bill_supply_changed:bill:${bill.id}`,
+            });
+        }
+        const id = await this.writeInvoiceInTx(tx, {
+            charge,
+            currency: bill.currency,
+            exporting,
+            seller,
+            buyer,
+            providerCustomerId: buyer.providerCustomerId,
+            billToState: exporting ? null : bill.billToState,
+            billToGstin: exporting ? null : bill.billToGstin,
+            placeOfSupply: bill.placeOfSupply,
+            taxType: frozen.supply.taxType,
+            lines: frozen.lines.map(({ ref: _ref, ...line }) => line),
+            totals: frozen.totals,
+            billId: bill.id,
+        });
+        const marked = await tx.sarohBill.updateMany({
+            where: { id: bill.id, status: "OPEN" },
+            data: { status: "PAID", paidAt: payment.paidAt, invoiceId: id },
+        });
+        if (marked.count !== 1) {
+            throw new Error(
+                `Bill ${bill.id} is not OPEN; its invoice is not written`,
+            );
+        }
+        return id;
+    }
+
     // ── Reading them ────────────────────────────────────────────────────
 
     /** The business's invoices from Saroh, newest first. `billing:read`. */
@@ -915,6 +1073,29 @@ interface Buyer {
     gstin: string | null;
     /** The profile's customer at the provider. */
     providerCustomerId: string | null;
+}
+
+/** One invoice ready to number: everything {@link SarohInvoicesService.writeInvoiceInTx} stores. */
+interface FrozenInvoice {
+    charge: Omit<ChargeToInvoice, "lines" | "billTo">;
+    currency: string;
+    exporting: boolean;
+    seller: SarohSeller;
+    buyer: Buyer;
+    providerCustomerId: string | null;
+    /** As stored: null on an export. */
+    billToState: string | null;
+    billToGstin: string | null;
+    placeOfSupply: string | null;
+    taxType: SarohTaxType;
+    /** Each line's columns; `kind` and `creditedInvoiceId` default as the table does. */
+    lines: (SarohLine & {
+        kind?: string;
+        creditedInvoiceId?: string | null;
+    })[];
+    totals: SarohTotals & { creditPaise?: number };
+    /** The Saroh bill it invoices (token path); null on the old path. */
+    billId: string | null;
 }
 
 /**

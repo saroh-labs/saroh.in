@@ -151,6 +151,8 @@ export const BILLING_ACTION_CODES = [
     "merchant_webhook_failed",
     "billing_coupon_offer_refused",
     "billing_coupon_offer_mismatch",
+    "saroh_bill_amount_mismatch",
+    "saroh_bill_supply_changed",
 ] as const;
 export type BillingActionCode = (typeof BILLING_ACTION_CODES)[number];
 
@@ -351,6 +353,25 @@ const ACTION_WORDS: Record<BillingActionCode, ActionWords> = {
         fix: {
             kind: "resolve",
             label: "Pause the coupon and fix its Offer, then mark resolved",
+        },
+    },
+    saroh_bill_amount_mismatch: {
+        label: "Payment doesn't match its bill",
+        what: "Razorpay took a different amount or currency from the bill Saroh worked out, so the bill stays open and no invoice was written.",
+        tone: "danger",
+        fix: {
+            kind: "razorpay",
+            label: "Open the payment in Razorpay",
+            ref: "payment",
+        },
+    },
+    saroh_bill_supply_changed: {
+        label: "Billing details changed after the bill",
+        what: "The payer's GSTIN or state changed after a bill was worked out: its invoice keeps the details it was frozen with, or a credit for unused days was left off.",
+        tone: "warning",
+        fix: {
+            kind: "resolve",
+            label: "Check the invoice with the business, then mark resolved",
         },
     },
 };
