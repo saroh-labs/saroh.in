@@ -215,6 +215,7 @@ export async function profileMoveInTx(
             status: true,
             provider: true,
             providerSubscriptionId: true,
+            collection: true,
             currentPeriodEnd: true,
             cancelAtPeriodEnd: true,
             billingCycle: true,

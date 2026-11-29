@@ -355,6 +355,7 @@ const SUB_SELECT = {
     status: true,
     provider: true,
     providerSubscriptionId: true,
+    collection: true,
     currentPeriodEnd: true,
     cancelAtPeriodEnd: true,
     pendingPlanId: true,

@@ -23,6 +23,7 @@ function sub(over: Partial<TimedSubscription> = {}): TimedSubscription {
         status: "ACTIVE",
         provider: "RAZORPAY",
         providerSubscriptionId: "sub_1",
+        collection: null,
         currentPeriodEnd: END,
         plan: { priceCents: 22_200 },
         ...over,
@@ -54,6 +55,47 @@ describe("paidUntil", () => {
         expect(billedByProvider(sub())).toBe(true);
         expect(billedByProvider(sub({ status: "CANCELLED" }))).toBe(false);
         expect(billedByProvider(null)).toBe(false);
+    });
+});
+
+describe("billedByProvider on tokens (billing map U5)", () => {
+    const tokens = (over: Partial<TimedSubscription> = {}) =>
+        sub({ providerSubscriptionId: null, collection: "TOKENS", ...over });
+
+    it("is true for a live TOKENS subscription with a renewal date", () => {
+        expect(billedByProvider(tokens())).toBe(true);
+        expect(paidUntil(tokens(), NOW)).toEqual(END);
+    });
+
+    it("is false for TOKENS cancelled, or without a renewal date", () => {
+        expect(billedByProvider(tokens({ status: "CANCELLED" }))).toBe(false);
+        expect(billedByProvider(tokens({ currentPeriodEnd: null }))).toBe(
+            false,
+        );
+    });
+
+    it("is false for TOKENS on a free plan or with no provider", () => {
+        expect(billedByProvider(tokens({ plan: { priceCents: 0 } }))).toBe(
+            false,
+        );
+        expect(billedByProvider(tokens({ provider: null }))).toBe(false);
+    });
+
+    it("leaves the old path as it was: SUBSCRIPTIONS or null both need the provider subscription", () => {
+        expect(billedByProvider(sub({ collection: "SUBSCRIPTIONS" }))).toBe(
+            true,
+        );
+        expect(
+            billedByProvider(
+                sub({
+                    collection: "SUBSCRIPTIONS",
+                    providerSubscriptionId: null,
+                }),
+            ),
+        ).toBe(false);
+        expect(billedByProvider(sub({ providerSubscriptionId: null }))).toBe(
+            false,
+        );
     });
 });
 
