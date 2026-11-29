@@ -523,9 +523,9 @@ export const CAPTURED: Record<
     "help-share-image-3": {
         src: "/shots/help/help-share-image-3.webp",
         alt: "Search at Northwind Supply (demo store): a description being written, and the preview of how it reads",
-        width: 1392,
-        height: 680,
-        mark: { x: 0.2859, y: 0.3882, w: 0.471, h: 0.2706 },
+        width: 928,
+        height: 1156,
+        mark: { x: 0.0754, y: 0.2301, w: 0.8858, h: 0.1903 },
     },
     "help-share-image-4": {
         src: "/shots/help/help-share-image-4.webp",
@@ -544,9 +544,9 @@ export const CAPTURED: Record<
     "help-verify-analytics-2": {
         src: "/shots/help/help-verify-analytics-2.webp",
         alt: "The Google Search Console field at Northwind Supply (demo store), with Google's HTML tag pasted and the code found in it",
-        width: 1388,
-        height: 390,
-        mark: { x: 0.8571, y: 0.5077, w: 0.1112, h: 0.2564 },
+        width: 896,
+        height: 1280,
+        mark: { x: 0.7321, y: 0.8938, w: 0.2277, h: 0.0781 },
     },
     "help-verify-analytics-3": {
         src: "/shots/help/help-verify-analytics-3.webp",
@@ -615,8 +615,8 @@ export const CAPTURED: Record<
         src: "/shots/help/help-add-gstin-1.webp",
         alt: "Settings, Business, Tax and invoices at Northwind Supply (demo shop): not GST-registered yet, with the Change button on the GST row",
         width: 2048,
-        height: 1120,
-        mark: { x: 0.9011, y: 0.651, w: 0.0608, h: 0.0786 },
+        height: 1800,
+        mark: { x: 0.876, y: 0.9169, w: 0.0879, h: 0.0489 },
     },
     "help-add-gstin-2": {
         src: "/shots/help/help-add-gstin-2.webp",
@@ -629,8 +629,8 @@ export const CAPTURED: Record<
         src: "/shots/help/help-add-gstin-3.webp",
         alt: "The Registered address tab at Northwind Supply (demo shop): the address, city, PIN and state printed under the legal name",
         width: 2048,
-        height: 1120,
-        mark: { x: 0.6804, y: 0.509, w: 0.1663, h: 0.0946 },
+        height: 1800,
+        mark: { x: 0.8076, y: 0.7647, w: 0.1729, h: 0.0589 },
     },
     "help-add-gstin-4": {
         src: "/shots/help/help-add-gstin-4.webp",
@@ -713,15 +713,15 @@ export const CAPTURED: Record<
         src: "/shots/help/help-connect-razorpay-4.webp",
         alt: "Connecting Razorpay at Northwind Supply (demo shop): a webhook signing secret generated, and the Connect Razorpay button",
         width: 974,
-        height: 1800,
-        mark: { x: 0.6283, y: 0.9378, w: 0.3593, h: 0.0555 },
+        height: 600,
+        mark: { x: 0.6283, y: 0.8139, w: 0.3593, h: 0.1661 },
     },
     "help-connect-cashfree-1": {
         src: "/shots/help/help-connect-cashfree-1.webp",
         alt: "Settings, Integrations at Rye & Co. (demo bakery): Cashfree under Available, with its Connect button",
         width: 2048,
-        height: 1120,
-        mark: { x: 0.8735, y: 0.7467, w: 0.0884, h: 0.0786 },
+        height: 1800,
+        mark: { x: 0.8701, y: 0.6701, w: 0.0918, h: 0.0489 },
     },
     "help-connect-cashfree-2": {
         src: "/shots/help/help-connect-cashfree-2.webp",
