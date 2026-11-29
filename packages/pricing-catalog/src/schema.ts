@@ -1,7 +1,6 @@
 import { z } from "zod";
 
 import { MODULE_MAP, RETIRED_MODULE_IDS } from "./module-map";
-import { planYearlySold } from "./offer";
 
 /**
  * The pricing catalogue: one snapshot of plans, the module-by-plan matrix and
@@ -488,7 +487,8 @@ export const catalogSchema = catalogShape.superRefine((c, ctx) => {
                 );
             }
             if (o.yearlyPaise === undefined) continue;
-            if (!planYearlySold(c, planId)) {
+            // planYearlySold (offer.ts) inlined: offer.ts imports this file.
+            if (!(c.yearly.on && !p.yearlyOff && !p.retired)) {
                 issue(
                     `${p.name} has no yearly price, so it can't have a yearly offer`,
                     [...path, "yearlyPaise"],
