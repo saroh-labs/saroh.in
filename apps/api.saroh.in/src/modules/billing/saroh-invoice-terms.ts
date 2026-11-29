@@ -20,8 +20,9 @@ import { financialYear } from "../invoices/numbering";
  */
 
 /**
- * What was charged: the checkout kinds, a renewal, a messaging top-up, and a
- * month's add-on bought on its own order (stage 9).
+ * What was charged: the checkout kinds, a renewal, a messaging top-up, a
+ * month's add-on bought on its own order (stage 9), a plan change and an
+ * add-on's own cycle (U17, written from U4).
  */
 export const SAROH_INVOICE_SOURCES = [
     "NEW",
@@ -30,6 +31,8 @@ export const SAROH_INVOICE_SOURCES = [
     "RENEWAL",
     "TOPUP",
     "ADDON",
+    "CHANGE",
+    "ADDON_CYCLE",
 ] as const;
 export type SarohInvoiceSource = (typeof SAROH_INVOICE_SOURCES)[number];
 
@@ -129,6 +132,192 @@ export function taxSarohLines(
         totals: {
             subtotalPaise: sum((l) => l.quantity * l.unitPaise),
             discountPaise: sum((l) => l.discountPaise),
+            taxablePaise: sum((l) => l.taxablePaise),
+            cgstPaise: sum((l) => l.cgstPaise),
+            sgstPaise: sum((l) => l.sgstPaise),
+            igstPaise: sum((l) => l.igstPaise),
+            taxPaise: sum((l) => l.taxPaise),
+            totalPaise: sum((l) => l.amountPaise),
+        },
+    };
+}
+
+/**
+ * A line's kind (U17). CHARGE and ADJUSTMENT_CHARGE are charges; CREDIT
+ * (unused days of an earlier invoice) and ADJUSTMENT_CREDIT (an admin's)
+ * take money off, and are stored negative.
+ */
+export const SAROH_LINE_KINDS = [
+    "CHARGE",
+    "CREDIT",
+    "ADJUSTMENT_CREDIT",
+    "ADJUSTMENT_CHARGE",
+] as const;
+export type SarohLineKind = (typeof SAROH_LINE_KINDS)[number];
+
+const CREDIT_KINDS: ReadonlySet<SarohLineKind> = new Set([
+    "CREDIT",
+    "ADJUSTMENT_CREDIT",
+]);
+
+/** Whether a line of `kind` takes money off the bill. */
+export const isCreditKind = (kind: string): boolean =>
+    CREDIT_KINDS.has(kind as SarohLineKind);
+
+export interface SarohBillLineInput {
+    kind: SarohLineKind;
+    /** "plan", an add-on id, "credit" or an adjustment id; carried through. */
+    ref: string;
+    description: string;
+    sac: string | null;
+    /** Charge kinds only; a credit is 1. */
+    quantity?: number;
+    /** Before GST, in paise: a magnitude, so a credit's is given positive. */
+    unitPaise: number;
+    /** Charge kinds only. */
+    discountPaise?: number;
+    /** CREDIT only: the invoice it credits. */
+    creditedInvoiceId?: string | null;
+}
+
+/** A credit-kind line comes out negative in every amount. */
+export interface SarohBillLine extends SarohLine {
+    kind: SarohLineKind;
+    ref: string;
+    creditedInvoiceId: string | null;
+}
+
+export interface SarohBillTotals extends SarohTotals {
+    /** The credit lines' taxable value, as a positive number. */
+    creditPaise: number;
+}
+
+function paise(n: number | undefined, what: string): number {
+    if (!(typeof n === "number" && Number.isSafeInteger(n) && n >= 0)) {
+        throw new RangeError(
+            `${what} must be a whole number of paise, 0 or more`,
+        );
+    }
+    return n;
+}
+
+/** A credit's tax of `taxPaise` (≥ 0), split on its magnitude, negated. */
+function creditLine(
+    input: SarohBillLineInput,
+    magnitude: number,
+    taxPaise: number,
+    taxType: SarohTaxType,
+): SarohBillLine {
+    const sgst = taxType === "INTRA" ? Math.floor(taxPaise / 2) : 0;
+    const neg = (n: number) => (n === 0 ? 0 : -n);
+    return {
+        kind: input.kind,
+        ref: input.ref,
+        creditedInvoiceId: input.creditedInvoiceId ?? null,
+        description: input.description,
+        sac: input.sac,
+        quantity: 1,
+        unitPaise: -magnitude,
+        discountPaise: 0,
+        taxablePaise: -magnitude,
+        gstRateBps: taxType === "EXPORT" ? 0 : SAROH_GST_RATE_BPS,
+        cgstPaise: neg(taxType === "INTRA" ? taxPaise - sgst : 0),
+        sgstPaise: neg(sgst),
+        igstPaise: neg(taxType === "INTER" ? taxPaise : 0),
+        taxPaise: neg(taxPaise),
+        amountPaise: neg(magnitude + taxPaise),
+    };
+}
+
+/**
+ * The bill the token path writes (U17): charge lines taxed as
+ * `taxSarohLine` taxes them, and GST on the net when there are credits
+ * (R4): the bill's tax is `gstPaise(charges − credits)`, and the credits
+ * carry the difference from the charges' tax, in order, the last taking
+ * what is left. Never above the charges' tax. Pure; throws on a bad input
+ * rather than reading it as 0.
+ */
+export function taxSarohBill(
+    inputs: readonly SarohBillLineInput[],
+    taxType: SarohTaxType,
+): { lines: SarohBillLine[]; totals: SarohBillTotals } {
+    // In display order; the credits' slots are filled once the charges' tax is known.
+    const out: SarohBillLine[] = [];
+    const credits: {
+        i: number;
+        input: SarohBillLineInput;
+        magnitude: number;
+    }[] = [];
+    inputs.forEach((input, i) => {
+        const unitPaise = paise(input.unitPaise, "A line's amount");
+        const discountPaise = paise(
+            input.discountPaise ?? 0,
+            "A line's discount",
+        );
+        if (input.creditedInvoiceId != null && input.kind !== "CREDIT") {
+            throw new RangeError("Only a CREDIT line credits an invoice");
+        }
+        if (isCreditKind(input.kind)) {
+            if ((input.quantity ?? 1) !== 1 || discountPaise !== 0) {
+                throw new RangeError(
+                    "A credit is one line of quantity 1, with no discount",
+                );
+            }
+            if (unitPaise === 0) throw new RangeError("A credit is above 0");
+            credits.push({ i, input, magnitude: unitPaise });
+            return;
+        }
+        const quantity = paise(input.quantity ?? 1, "A line's quantity");
+        if (quantity < 1)
+            throw new RangeError("A line's quantity is 1 or more");
+        if (discountPaise > quantity * unitPaise) {
+            throw new RangeError("A line's discount is above its amount");
+        }
+        out[i] = {
+            ...taxSarohLine(
+                { ...input, quantity, unitPaise, discountPaise },
+                taxType,
+            ),
+            kind: input.kind,
+            ref: input.ref,
+            creditedInvoiceId: null,
+        };
+    });
+
+    const chargeLines = out.filter(Boolean); // holes skipped: charges only
+    const chargeTaxable = chargeLines.reduce((s, l) => s + l.taxablePaise, 0);
+    const chargeTax = chargeLines.reduce((s, l) => s + l.taxPaise, 0);
+    const credit = credits.reduce((s, c) => s + c.magnitude, 0);
+    if (credit > chargeTaxable) {
+        throw new RangeError("The credits are above what is charged");
+    }
+    if (credits.length > 0) {
+        const tax = taxType === "EXPORT" ? 0 : gstPaise(chargeTaxable - credit);
+        // A residual above 0 is a paisa of rounding: the bill never pays more tax than its charges.
+        let left = Math.max(0, chargeTax - tax);
+        credits.forEach((c, n) => {
+            const take =
+                n === credits.length - 1
+                    ? left
+                    : Math.min(gstPaise(c.magnitude), left);
+            left -= take;
+            out[c.i] = creditLine(c.input, c.magnitude, take, taxType);
+        });
+    }
+
+    const lines = out;
+    const sum = (pick: (l: SarohBillLine) => number) =>
+        lines.reduce((s, l) => s + pick(l), 0);
+    const charged = lines.filter((l) => !isCreditKind(l.kind));
+    return {
+        lines,
+        totals: {
+            subtotalPaise: charged.reduce(
+                (s, l) => s + l.quantity * l.unitPaise,
+                0,
+            ),
+            discountPaise: charged.reduce((s, l) => s + l.discountPaise, 0),
+            creditPaise: credit,
             taxablePaise: sum((l) => l.taxablePaise),
             cgstPaise: sum((l) => l.cgstPaise),
             sgstPaise: sum((l) => l.sgstPaise),

@@ -16,6 +16,7 @@ import {
     sarohPaymentStatus,
     sarohTaxRows,
 } from "./saroh-invoice-paper";
+import type { SarohBillLineInput } from "./saroh-invoice-terms";
 import {
     MAX_INVOICE_NUMBER_LENGTH,
     paiseToRupees,
@@ -23,6 +24,7 @@ import {
     sarohInvoiceNumber,
     sarohSeries,
     sarohSupply,
+    taxSarohBill,
     taxSarohLine,
     taxSarohLines,
 } from "./saroh-invoice-terms";
@@ -95,6 +97,207 @@ describe("taxSarohLine", () => {
         expect(totals.taxPaise).toBe(lines[0]!.taxPaise * 2);
         expect(totals.totalPaise).toBe(totals.taxablePaise + totals.taxPaise);
         expect(totals.cgstPaise + totals.sgstPaise).toBe(totals.taxPaise);
+    });
+});
+
+describe("taxSarohBill (U17: GST on the net)", () => {
+    const charge = (
+        unitPaise: number,
+        over: Partial<SarohBillLineInput> = {},
+    ): SarohBillLineInput => ({
+        kind: "CHARGE",
+        ref: "plan",
+        description: "Plan B",
+        sac: "999999",
+        unitPaise,
+        ...over,
+    });
+    const credit = (
+        unitPaise: number,
+        over: Partial<SarohBillLineInput> = {},
+    ): SarohBillLineInput => ({
+        kind: "CREDIT",
+        ref: "credit",
+        description: "Credit for unused days",
+        sac: "999999",
+        unitPaise,
+        creditedInvoiceId: "inv_1",
+        ...over,
+    });
+
+    it.each(["INTRA", "INTER", "EXPORT"] as const)(
+        "with no credit, equals taxSarohLines on the same lines (%s)",
+        (taxType) => {
+            const inputs = [
+                charge(22200, { quantity: 2, discountPaise: 333 }),
+                charge(1111, { kind: "ADJUSTMENT_CHARGE", ref: "adj_1" }),
+                charge(999),
+            ];
+            const bill = taxSarohBill(inputs, taxType);
+            const old = taxSarohLines(inputs, taxType);
+            expect(bill.totals).toEqual({ ...old.totals, creditPaise: 0 });
+            expect(
+                bill.lines.map(({ kind, ref, creditedInvoiceId, ...l }) => l),
+            ).toEqual(old.lines);
+            expect(bill.lines.map((l) => [l.kind, l.ref])).toEqual([
+                ["CHARGE", "plan"],
+                ["ADJUSTMENT_CHARGE", "adj_1"],
+                ["CHARGE", "plan"],
+            ]);
+        },
+    );
+
+    it("two charges and a credit (AE2's shape): the credit carries the tax the net saves", () => {
+        const { lines, totals } = taxSarohBill(
+            [charge(8325), charge(2475, { ref: "addon_1" }), credit(4163)],
+            "INTRA",
+        );
+        expect(lines.map((l) => l.taxPaise)).toEqual([1499, 446, -750]);
+        expect(totals).toMatchObject({
+            subtotalPaise: 10800,
+            discountPaise: 0,
+            creditPaise: 4163,
+            taxablePaise: 6637,
+            taxPaise: 1195,
+            totalPaise: 7832,
+        });
+        expect(lines[2]).toMatchObject({
+            kind: "CREDIT",
+            ref: "credit",
+            creditedInvoiceId: "inv_1",
+            quantity: 1,
+            unitPaise: -4163,
+            taxablePaise: -4163,
+            cgstPaise: -375,
+            sgstPaise: -375,
+            igstPaise: 0,
+            amountPaise: -4913,
+        });
+    });
+
+    it("one charge and a credit (AE4's shape)", () => {
+        const { lines, totals } = taxSarohBill(
+            [charge(16650), credit(4163)],
+            "INTRA",
+        );
+        expect(lines[1]!.taxPaise).toBe(-749);
+        expect(totals).toMatchObject({ taxPaise: 2248, totalPaise: 14735 });
+    });
+
+    it("a residual above 0 is dropped: the bill's tax is never above its charges'", () => {
+        const { lines, totals } = taxSarohBill(
+            [charge(102), charge(102), credit(1)],
+            "INTRA",
+        );
+        expect(gstPaise(203)).toBe(37);
+        expect(lines[2]).toMatchObject({
+            taxPaise: 0,
+            cgstPaise: 0,
+            sgstPaise: 0,
+        });
+        expect(totals.taxPaise).toBe(36);
+        expect(totals.totalPaise).toBe(203 + 36);
+    });
+
+    it("two credits: the residual spreads in order, the last taking what is left", () => {
+        // Charges' tax 2997; net 16650 − 1001 − 1003 = 14646 → 2636; 361 to carry.
+        const { lines, totals } = taxSarohBill(
+            [
+                charge(16650),
+                credit(1001),
+                credit(1003, {
+                    kind: "ADJUSTMENT_CREDIT",
+                    ref: "adj_2",
+                    creditedInvoiceId: undefined,
+                }),
+            ],
+            "INTER",
+        );
+        expect(lines[1]!.taxPaise).toBe(-gstPaise(1001));
+        expect(lines[2]!.taxPaise).toBe(-(361 - gstPaise(1001)));
+        expect(lines[2]).toMatchObject({
+            igstPaise: lines[2]!.taxPaise,
+            creditedInvoiceId: null,
+        });
+        expect(totals.taxPaise).toBe(2636);
+        expect(totals.creditPaise).toBe(2004);
+    });
+
+    it("a credit of the whole charge leaves no tax anywhere", () => {
+        const { totals } = taxSarohBill(
+            [charge(22200, { discountPaise: 200 }), credit(22000)],
+            "INTRA",
+        );
+        expect(totals).toMatchObject({
+            taxablePaise: 0,
+            cgstPaise: 0,
+            sgstPaise: 0,
+            igstPaise: 0,
+            taxPaise: 0,
+            totalPaise: 0,
+            creditPaise: 22000,
+        });
+    });
+
+    it("an export with a credit: no tax, the credit only lowers the taxable value", () => {
+        const { lines, totals } = taxSarohBill(
+            [charge(16650), credit(4163)],
+            "EXPORT",
+        );
+        expect(lines[1]).toMatchObject({ taxPaise: 0, gstRateBps: 0 });
+        expect(totals).toMatchObject({
+            taxablePaise: 12487,
+            taxPaise: 0,
+            totalPaise: 12487,
+        });
+    });
+
+    it("splits a credit's INTRA tax on its magnitude, the odd paisa to CGST, then negates", () => {
+        // Charges' tax 2997; net 16650 − 4163 → 2248; the credit carries 749.
+        const [, line] = taxSarohBill(
+            [charge(16650), credit(4163)],
+            "INTRA",
+        ).lines;
+        expect(line).toMatchObject({
+            cgstPaise: -375,
+            sgstPaise: -374,
+            taxPaise: -749,
+        });
+    });
+
+    it("throws on a negative or fractional amount, never reading it as 0", () => {
+        expect(() => taxSarohBill([charge(-1)], "INTRA")).toThrow(RangeError);
+        expect(() => taxSarohBill([charge(10.5)], "INTRA")).toThrow(RangeError);
+        expect(() =>
+            taxSarohBill([charge(100, { quantity: 0 })], "INTRA"),
+        ).toThrow(RangeError);
+        expect(() =>
+            taxSarohBill([charge(100, { discountPaise: -1 })], "INTRA"),
+        ).toThrow(RangeError);
+        expect(() => taxSarohBill([charge(100), credit(-5)], "INTRA")).toThrow(
+            RangeError,
+        );
+    });
+
+    it("throws on a credit of another shape, a reference off a CREDIT, or credits above the charges", () => {
+        expect(() =>
+            taxSarohBill([charge(100), credit(10, { quantity: 2 })], "INTRA"),
+        ).toThrow(RangeError);
+        expect(() =>
+            taxSarohBill(
+                [charge(100), credit(10, { discountPaise: 1 })],
+                "INTRA",
+            ),
+        ).toThrow(RangeError);
+        expect(() =>
+            taxSarohBill(
+                [charge(100, { creditedInvoiceId: "inv_1" })],
+                "INTRA",
+            ),
+        ).toThrow(RangeError);
+        expect(() => taxSarohBill([charge(100), credit(101)], "INTRA")).toThrow(
+            /above what is charged/,
+        );
     });
 });
 
