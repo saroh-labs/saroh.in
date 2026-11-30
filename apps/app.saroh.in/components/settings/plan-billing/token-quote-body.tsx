@@ -1,4 +1,5 @@
 import { cn } from "@saroh/ui/lib/utils";
+import { Notice } from "@saroh/ui/notice";
 import { ArrowUp, Info, RefreshCw } from "lucide-react";
 
 import type { TokenQuoteSummary } from "@/lib/saroh-billing/quote-words-tokens";
@@ -65,13 +66,11 @@ export function TokenQuoteBody({ summary }: { summary: TokenQuoteSummary }) {
                 </div>
             ) : null}
             {summary.autopay && Mark ? (
-                <p
-                    role="note"
-                    className="m-0 flex items-start gap-2.5 text-pretty rounded-lg bg-muted px-3.5 py-2.5 text-[13px]"
-                >
-                    <Mark aria-hidden className="mt-0.5 size-4 shrink-0" />
-                    {summary.autopay.text}
-                </p>
+                <Notice tone="neutral" role="note" icon={<Mark />}>
+                    <p className="text-pretty text-[13px]">
+                        {summary.autopay.text}
+                    </p>
+                </Notice>
             ) : null}
             {summary.notice ? (
                 <p

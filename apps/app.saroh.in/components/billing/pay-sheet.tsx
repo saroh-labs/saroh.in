@@ -143,7 +143,7 @@ export function PaySheet({
                 title={sheet.title}
                 // Board 6 draws no line under the title: said to a screen reader only.
                 description={
-                    <span className="sr-only">
+                    <span data-ph-unmask="" className="sr-only">
                         Paid now in Razorpay&apos;s window. Anyone with the
                         emailed link can pay this one bill too.
                     </span>

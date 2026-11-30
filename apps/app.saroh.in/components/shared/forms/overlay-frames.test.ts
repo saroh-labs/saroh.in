@@ -128,6 +128,8 @@ const NOT_FORMS: Record<string, string> = {
         "a notice with the way up, not a form",
     "components/settings/plan-billing/change-plan-dialog.tsx":
         "a payment flow with its own waiting states",
+    "components/settings/plan-billing/addons-card.tsx":
+        "a pack's checkout (board 2): the bill said, then Pay opens Razorpay's window",
     "components/commerce/orders/order-row-menu.tsx":
         "a payment link shown once, to copy",
 };
