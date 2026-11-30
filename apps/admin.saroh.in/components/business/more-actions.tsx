@@ -111,9 +111,9 @@ export function MoreActions({
                             Take away a module…
                         </DropdownMenuItem>
                     )}
-                    {(choices.length > 0 || note || showcaseRow) && (
-                        <DropdownMenuSeparator />
-                    )}
+                    {(choices.length > 0 ||
+                        note !== null ||
+                        showcaseRow !== null) && <DropdownMenuSeparator />}
                     {choices.map((choice) => (
                         <DropdownMenuItem
                             key={choice}
