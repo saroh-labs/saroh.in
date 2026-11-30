@@ -455,7 +455,9 @@ e2e_stack() {
     export STRIPE_FAKE=1
     # Saroh's own bills on the fake token provider, as CI (test only). Run
     # the token journeys with E2E_SAROH_TOKENS=1 in the environment.
-    export SAROH_TOKENS_FAKE=1
+    export SAROH_TOKENS_FAKE=1 E2E_SAROH_TOKENS=1
+    # saroh.in launched, as CI: /pricing is the page, not the waitlist.
+    export NEXT_PUBLIC_LAUNCH_MODE=open
     # Email keys connect without asking Resend, as CI (test only).
     export COMMS_KEYS_FAKE=1
     export PAYMENTS_ENC_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef # gitleaks:allow (test key, as in the API specs)
@@ -774,7 +776,7 @@ e2e_start() {
             sed -n '2,60p' "$W/e2e-why.log"
             [ "$(wc -l <"$W/e2e-why.log")" -gt 60 ] && echo "      … (full list: $W/e2e-why.log)"
         fi
-        specs=$(echo $specs)
+        specs=$(echo ${PREPUSH_E2E_SPECS:-$specs})  # PREPUSH_E2E_SPECS: run just these (tests/x.spec.ts …)
         e2e_db=$(echo "${E2E_DATABASE_URL:-}" | sed -E 's#^.*/([^/?]+)(\?.*)?$#\1#')
         if [ -z "$specs" ]; then E2E_STATUS=none
         elif [ -z "${E2E_DATABASE_URL:-}" ] || ! echo "$e2e_db" | grep -q test; then E2E_STATUS=nodb
