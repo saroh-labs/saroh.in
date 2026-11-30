@@ -1635,6 +1635,46 @@ describe("token checkout: a yearly plan's packs and monthly → yearly (billing 
         ).toMatchObject({ cancelReason: "PLAN_ENDED" });
     });
 
+    it("Y3 after a pack the same day as the plan: the yearly CHANGE credits the pack's CHANGE bill once (not the FIRST bill it credited); quote and bill agree", async () => {
+        const b = await freeBusiness();
+        await payAndConfirm(b, await change(b, "b"));
+        const pack = await addonsAt(b, NOW, 1);
+        await payPack(b, pack.payment!.providerOrderId, NOW);
+        const packBill = (
+            await prisma.sarohCharge.findUniqueOrThrow({
+                where: { providerOrderId: pack.payment!.providerOrderId },
+                include: { bill: true },
+            })
+        ).bill;
+        expect(packBill).toMatchObject({ kind: "CHANGE", status: "PAID" });
+        const basis = (packBill.bill as { creditBasis: { totalPaise: number } })
+            .creditBasis.totalPaise;
+
+        const quote = await quoteAt(b, NOW, "b", "year");
+        const result = await changeAt(b, NOW, "b", { cycle: "year" });
+        const bill = await billOf(result.billId!);
+        // The pack's bill starts today too: every unused day is credited.
+        expect(bill).toMatchObject({
+            kind: "CHANGE",
+            cycle: "year",
+            creditedBillId: packBill.id,
+            creditPaise: basis,
+        });
+        expect(quote.bill?.totals.creditPaise).toBe(basis);
+        expect(
+            (bill.bill as { lines: { ref: string }[] }).lines.filter(
+                (l) => l.ref === "credit",
+            ),
+        ).toHaveLength(1);
+
+        await payAt(b, result, NOW);
+        expect(
+            await prisma.sarohBill.count({
+                where: { creditedBillId: packBill.id, status: "PAID" },
+            }),
+        ).toBe(1);
+    });
+
     it("Y3 then no A1 by its expiry: the held quantities go to 0 (U8's expiry step, Rules for U8)", async () => {
         const { b } = await paidYear("b");
         await prisma.subscriptionAddon.create({
