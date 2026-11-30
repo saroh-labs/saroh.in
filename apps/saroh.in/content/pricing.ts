@@ -8,7 +8,10 @@
 export const PRICING_COPY = {
     eyebrow: "Pricing",
     title: "Start free. Move up when you need more.",
-    intro: "Put your site up for nothing, and move to a paid plan when you need more. Each plan below says what it includes.",
+    /** The hero's lead: this, how prices are billed (the switch's), then `introEnd` (board PRP). */
+    intro: "Put your site up for nothing, and move to a paid plan when you need more.",
+    introMonthly: "Every price below is a month, billed monthly.",
+    introEnd: "Each plan says what it includes.",
     closer: "Start your site for free.",
     /** Below the plan cards, after Vercel's usage table (owner, 14 Oct 2026; retitled by the 22 Nov boards). */
     usageTitle: "Past your allowance",

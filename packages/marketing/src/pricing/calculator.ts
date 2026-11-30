@@ -1,3 +1,5 @@
+import { sentenceList } from "../sentence-list";
+
 /**
  * The pricing page's cost calculator (board PRO, "What would Saroh cost
  * you?"): from four numbers (places, people, orders and bookings a month)
@@ -136,12 +138,6 @@ const NOUN: Record<PackDim | "places", [string, string]> = {
 const MONTHLY: ReadonlySet<string> = new Set(["orders", "bookings"]);
 
 const noun = (d: PackDim | "places", n: number) => NOUN[d][n === 1 ? 0 : 1];
-
-/** "a, b and c" (or "or"). */
-export function joinWords(items: string[], and = "and"): string {
-    if (items.length < 2) return items.join("");
-    return `${items.slice(0, -1).join(", ")} ${and} ${items[items.length - 1]}`;
-}
 
 const firstMonths = (m: number) =>
     m === 1 ? "your first month" : `your first ${m} months`;
@@ -751,21 +747,21 @@ export function crossoverView(model: CalcModel, inp: CalcInputs) {
     }
     const facts = [...byPrice].map(
         ([price, ws]) =>
-            `Each pack is ${M(price)} on ${low.name}: ${joinWords(ws, "or")}.`,
+            `Each pack is ${M(price)} on ${low.name}: ${sentenceList(ws, "or")}.`,
     );
     const lim = high.limits;
     const monthly = (["orders", "bookings"] as const)
         .filter((d) => lim[d] !== null && (lim[d] ?? 0) > 0)
         .map((d) => `${count(lim[d] ?? 0)} ${noun(d, lim[d] ?? 0)}`);
     const has = [
-        monthly.length ? `${joinWords(monthly)} a month` : "",
+        monthly.length ? `${sentenceList(monthly)} a month` : "",
         ...(["people", "products"] as const).map((d) =>
             lim[d] !== null && (lim[d] ?? 0) > 0
                 ? `${count(lim[d] ?? 0)} ${noun(d, lim[d] ?? 0)}`
                 : "",
         ),
     ].filter(Boolean);
-    if (has.length) facts.push(`${high.name} includes ${joinWords(has)}.`);
+    if (has.length) facts.push(`${high.name} includes ${sentenceList(has)}.`);
     const also: string[] = [];
     const lp = low.limits.places;
     if (
@@ -787,7 +783,7 @@ export function crossoverView(model: CalcModel, inp: CalcInputs) {
     }
     if (also.length) {
         facts.push(
-            `${high.name} is also the plan for ${joinWords(also, "or")}.`,
+            `${high.name} is also the plan for ${sentenceList(also, "or")}.`,
         );
     }
     const o = model.offer;

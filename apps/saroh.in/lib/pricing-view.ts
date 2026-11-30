@@ -49,7 +49,7 @@ export const PRICING_SITE: PricingSite = {
         subIncl: "Incl. GST",
         afterExcl: " + GST",
         afterIncl: " incl. GST",
-        footnoteExcl: `Prices before GST (${GST_PERCENT}%).`,
+        footnoteExcl: `Prices are before GST. ${GST_PERCENT}% GST is added at checkout and shown on your tax invoice.`,
         footnoteIncl: `Prices include ${GST_PERCENT}% GST.`,
         noteExcl: `Prices are before GST. ${GST_PERCENT}% GST is added to your bill.`,
         noteIncl: `Prices include ${GST_PERCENT}% GST.`,

@@ -36,7 +36,7 @@ describe("pricingPageModel", () => {
         });
         expect(m.plans[0].sub).toBe("Free with no end date. No card needed.");
         expect(m.footnote).toBe(
-            `Billed monthly. Prices before GST (${GST_PERCENT}%).`,
+            `Prices are before GST. ${GST_PERCENT}% GST is added at checkout and shown on your tax invoice.`,
         );
     });
 
@@ -52,6 +52,7 @@ describe("pricingPageModel", () => {
         expect(model.yearly).toEqual({
             freeMonths: 2,
             label: "Yearly · 2 months free",
+            intro: "Plan B and Plan C can be paid once for the year.",
         });
         const y = model.views["year-excl"];
         expect(y.plans[1]).toMatchObject({

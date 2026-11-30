@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { Container } from "../layout/container";
 import { CompareTable } from "./compare-table";
 import type { PricingPageModel, PricingSwitches } from "./pricing-model";
-import { UsageTable } from "./usage-table";
+import { PacksTable, UsageTable } from "./usage-table";
 
 /**
  * Everything on a pricing page the two switches change: the site's plan cards
@@ -19,7 +19,10 @@ export function PricingPlans({
     placeholderNote,
     talk,
     faq,
+    packs = false,
 }: {
+    /** "Past your allowance" as packs, one row each (board PRP), not a plan matrix. */
+    packs?: boolean;
     model: PricingPageModel;
     switches: PricingSwitches;
     cards: ReactNode;
@@ -53,12 +56,16 @@ export function PricingPlans({
                 placeholder={model.placeholder}
                 placeholderNote={placeholderNote}
             />
-            <UsageTable
-                plans={switches.view.plans}
-                usage={switches.view.usage}
-                title={usageTitle}
-                lead={usageLead}
-            />
+            {packs ? (
+                <PacksTable packs={switches.view.packs} title={usageTitle} />
+            ) : (
+                <UsageTable
+                    plans={switches.view.plans}
+                    usage={switches.view.usage}
+                    title={usageTitle}
+                    lead={usageLead}
+                />
+            )}
             {faq}
         </>
     );
