@@ -3169,7 +3169,7 @@ async function writeDocuments(prisma: Db, orgId: string, docs: DocSpec[]) {
         if (n <= (last.get(key) ?? 0)) {
             throw new Error(
                 `${NAME} has an invoice issued by hand (${number}) that holds a number ` +
-                    `the showcase needs. Run db:seed:reset, then seed again.`,
+                    `the showcase needs. Clear it with db:showcase-businesses --clear-test-data (or db:seed:reset on this machine), then seed again.`,
             );
         }
         handLast.set(key, Math.max(n, handLast.get(key) ?? 0));

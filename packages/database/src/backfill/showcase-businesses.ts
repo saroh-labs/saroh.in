@@ -32,6 +32,14 @@
  * live India or Global catalogue (the seed would otherwise install its
  * sample one). A second run adds no row; `--dry-run` does the same work and
  * rolls it back. Runbook: docs/architecture/runbooks/SHOWCASE_BUSINESSES.md.
+ *
+ * On a database the product runs on, these businesses gather rows the seed
+ * didn't write. Analytics aggregates the API computed for them are cleared
+ * every run (the seed writes its own for the same days). A sale made in
+ * one, by hand or by the membership renewal job, can block the seed (an
+ * invoice holding a number it needs, an order on a customer it rewrites);
+ * `clearTestData` deletes the sales in them the seed didn't write, and the
+ * dry run counts them first.
  */
 import type { PrismaClient } from "@prisma/client";
 
@@ -82,8 +90,24 @@ const TIMEOUT_MS = 60 * 60_000;
 
 export interface ShowcaseReport {
     businesses: { id: string; name: string; slug: string; edition: string }[];
-    /** Rows added (net): 0 on a second run. */
+    /**
+     * Rows the seed added (net), not counting what was cleared or what the
+     * running API wrote meanwhile: 0 on a second run.
+     */
     created: number;
+    /** Per table, where `created` is not 0. */
+    changes: Record<string, number>;
+    /**
+     * Rows of theirs the seed didn't write: aggregates cleared before it
+     * ran; sales cleared with `clearTestData`, else only counted.
+     */
+    cleared: {
+        aggregates: number;
+        invoices: number;
+        orders: number;
+        packs: number;
+        memberships: number;
+    };
     dryRun: boolean;
 }
 
@@ -95,6 +119,8 @@ export interface ShowcaseOptions {
     seed?: (now: Date, tx: TransactionClient) => Promise<void>;
     /** better-auth's hasher; replaced where its ESM build can't load (Jest). */
     hash?: (password: string) => Promise<string>;
+    /** Delete the invoices in them the seed didn't write (`--clear-test-data`). */
+    clearTestData?: boolean;
 }
 
 /** The seed's two showcase writers, India's then Global's. */
@@ -125,7 +151,11 @@ export async function makeShowcaseBusinesses(
         // the seed has just written, and a nested loop over them runs for
         // minutes. This transaction only.
         await tx.$executeRaw`SELECT set_config('enable_nestloop', 'off', true)`;
-        const started = new Date();
+        const cleared = await clearTheirRows(
+            tx,
+            options.clearTestData ?? false,
+        );
+        // Counted after the clearing: what went is reported apart.
         const before = await countRows(tx);
         await ensureOwner(tx, await (options.hash ?? hashPassword)(password));
         await ensureFlags(tx);
@@ -139,10 +169,13 @@ export async function makeShowcaseBusinesses(
         });
         await planByOverride(tx, ids, now);
         await assertNothingReal(tx);
-        await assertNothingStarts(tx, ids, started, local);
+        await assertNothingStarts(tx, ids, local);
+        const changes = await seedChanges(tx, before);
         return {
             businesses,
-            created: (await countRows(tx)) - before,
+            created: Object.values(changes).reduce((a, n) => a + n, 0),
+            changes,
+            cleared,
             dryRun,
         };
     };
@@ -365,12 +398,14 @@ async function assertNothingReal(tx: TransactionClient) {
 async function assertNothingStarts(
     tx: TransactionClient,
     orgIds: string[],
-    started: Date,
     local: boolean,
 ) {
-    const jobs = await tx.job.count({
-        where: { organizationId: { in: orgIds }, createdAt: { gte: started } },
-    });
+    // Only this transaction's: on a live database the API queues jobs for
+    // these businesses while the run goes on (a crawler's visit to a site).
+    const [{ jobs }] = await tx.$queryRaw<{ jobs: number }[]>`
+        SELECT count(*)::int AS jobs FROM "Job"
+        WHERE "organizationId" = ANY(${orgIds})
+          AND xmin = pg_current_xact_id()::xid`;
     if (jobs > 0) {
         throw new Error(
             `The showcase queued ${jobs} job(s); it must queue none. Nothing was written.`,
@@ -388,15 +423,55 @@ async function assertNothingStarts(
     }
 }
 
+/** Every showcase business, by id: India's, Global's and Northwind. */
+const IN_SHOWCASE = {
+    OR: [
+        { organizationId: { startsWith: SHOWCASE_PREFIX } },
+        { organizationId: { startsWith: GLOBAL_PREFIX } },
+        { organizationId: NORTHWIND.orgId },
+    ],
+};
+const NOT_SEEDED = { NOT: { id: { startsWith: "seed_" } } };
+
 /**
- * Every row the seed owns: its `seed_` ids, and every row of its
- * businesses, in every table. Before and after, in the same transaction.
- *
- * shortcut: a child row with neither a seed id nor its own organizationId
- * is not counted; the seed writes every row it makes on a seed id.
+ * Before the seed runs: the analytics aggregates the API computed for these
+ * businesses (it recomputes them; the seed writes its own for the same
+ * days, on the same unique key), always. With `clearTestData`, the sales
+ * in them the seed didn't write, made by hand or by the running product
+ * (the membership renewal job's invoices): an invoice can hold a number
+ * the seed needs, and an order, pack sold or membership holds on
+ * (`Restrict`) to the seeded customer, product, pack or plan the seed
+ * rewrites. Without it they are only counted. What hangs off them goes
+ * with them (Cascade) or lets go (SetNull); the order's discount use and
+ * legacy payment are `Restrict`, so they go first.
  */
-async function countRows(tx: TransactionClient): Promise<number> {
-    const tables = await tx.$queryRaw<{ table: string; org: boolean }[]>`
+async function clearTheirRows(tx: TransactionClient, clearTestData: boolean) {
+    const theirs = { ...IN_SHOWCASE, ...NOT_SEEDED };
+    const aggregates = (
+        await tx.analyticsDailyAggregate.deleteMany({ where: theirs })
+    ).count;
+    const sales = {
+        invoices: await tx.invoice.count({ where: theirs }),
+        orders: await tx.order.count({ where: theirs }),
+        packs: await tx.packPurchase.count({ where: theirs }),
+        memberships: await tx.customerSubscription.count({ where: theirs }),
+    };
+    if (clearTestData) {
+        await tx.invoice.deleteMany({ where: theirs });
+        const order = { order: theirs };
+        await tx.discountRedemption.deleteMany({ where: order });
+        await tx.refund.deleteMany({ where: { transaction: order } });
+        await tx.transaction.deleteMany({ where: order });
+        await tx.order.deleteMany({ where: theirs });
+        await tx.packPurchase.deleteMany({ where: theirs });
+        await tx.customerSubscription.deleteMany({ where: theirs });
+    }
+    return { aggregates, ...sales };
+}
+
+/** Every table with an `id`, and whether it has an `organizationId`. */
+async function seedTables(tx: TransactionClient) {
+    return tx.$queryRaw<{ table: string; org: boolean }[]>`
         SELECT c.table_name AS "table",
                bool_or(c.column_name = 'organizationId') AS org
         FROM information_schema.columns c
@@ -409,17 +484,58 @@ async function countRows(tx: TransactionClient): Promise<number> {
         GROUP BY c.table_name
         HAVING bool_or(c.column_name = 'id')
         ORDER BY 1`;
-    let total = 0;
-    for (const { table, org } of tables) {
-        const name = `"${table.replace(/"/g, '""')}"`;
-        const where = org
-            ? `id::text LIKE $1 OR "organizationId"::text LIKE $1`
-            : `id::text LIKE $1`;
+}
+
+/** The rows of one table the seed owns: its ids, and its businesses' rows. */
+function ownedWhere(org: boolean) {
+    return org
+        ? `(id::text LIKE $1 OR "organizationId"::text LIKE $1)`
+        : `id::text LIKE $1`;
+}
+const quoted = (table: string) => `"${table.replace(/"/g, '""')}"`;
+
+/**
+ * Every row the seed owns, per table: its `seed_` ids, and every row of its
+ * businesses. Before and after, in the same transaction.
+ *
+ * shortcut: a child row with neither a seed id nor its own organizationId
+ * is not counted; the seed writes every row it makes on a seed id.
+ */
+async function countRows(tx: TransactionClient): Promise<Map<string, number>> {
+    const counts = new Map<string, number>();
+    for (const { table, org } of await seedTables(tx)) {
         const rows = await tx.$queryRawUnsafe<{ n: bigint }[]>(
-            `SELECT count(*) AS n FROM ${name} WHERE ${where}`,
+            `SELECT count(*) AS n FROM ${quoted(table)} WHERE ${ownedWhere(org)}`,
             SEED_ID,
         );
-        total += Number(rows[0].n);
+        counts.set(table, Number(rows[0].n));
     }
-    return total;
+    return counts;
+}
+
+/**
+ * Per table, the rows the seed added since `before`. A table this
+ * transaction wrote no row of is left out: what changed there is the
+ * running API's doing (a job queued for one of these businesses, a visit
+ * to its site) or went with a business the seed made anew (Global's),
+ * never a row the seed added.
+ */
+async function seedChanges(
+    tx: TransactionClient,
+    before: Map<string, number>,
+): Promise<Record<string, number>> {
+    const changes: Record<string, number> = {};
+    for (const { table, org } of await seedTables(tx)) {
+        const [{ n, ours }] = await tx.$queryRawUnsafe<
+            { n: bigint; ours: boolean }[]
+        >(
+            `SELECT count(*) AS n,
+                    bool_or(xmin = pg_current_xact_id()::xid) AS ours
+             FROM ${quoted(table)} WHERE ${ownedWhere(org)}`,
+            SEED_ID,
+        );
+        const diff = Number(n) - (before.get(table) ?? 0);
+        if (diff !== 0 && ours) changes[table] = diff;
+    }
+    return changes;
 }

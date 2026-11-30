@@ -518,7 +518,7 @@ async function writeInvoices(
         if (n <= (planned.get(m[1]) ?? 0)) {
             throw new Error(
                 `${KAVI_NAME} has an invoice issued by hand (${number}) that holds a number ` +
-                    `the showcase needs. Run db:seed:reset, then seed again.`,
+                    `the showcase needs. Clear it with db:showcase-businesses --clear-test-data (or db:seed:reset on this machine), then seed again.`,
             );
         }
         handLast.set(m[1], Math.max(n, handLast.get(m[1]) ?? 0));
