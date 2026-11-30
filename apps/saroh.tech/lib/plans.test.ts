@@ -319,6 +319,19 @@ describe("Global's paid plans, at their prices (owner, 15 Nov 2026: shown before
         expect(model.tax.toggle).toBe(false);
     });
 
+    it("blanks a row's description this site may not claim on /pricing (Stripe, who can change); the row and a harmless one stay", () => {
+        const input = fakeInput();
+        input.currency = "USD";
+        input.tax = "none";
+        input.modules[0].what = "Things you sell.";
+        input.modules[1].what = "People who can change things.";
+        input.modules[6].what = "Paid into your own Stripe account.";
+        const rows = JSON.stringify(pricingModel(parseCatalog(input)));
+        expect(rows).toContain("Things you sell.");
+        expect(rows).not.toMatch(/who can change|Stripe/i);
+        expect(rows).toContain("Storage");
+    });
+
     it("leaves out rows and words that only mean something in India (owner, 8 Nov 2026)", () => {
         const input = fakeInput();
         input.modules.push(

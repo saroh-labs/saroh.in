@@ -7484,3 +7484,11 @@ object doesn't prove the read carries the field.
 **Fix**: the test spawns git and the check with an env that drops every `GIT_*` variable; it now passes with `GIT_DIR` set, and the real config is untouched.
 **Rule**: any script or test that makes its own git repo strips inherited `GIT_*` variables from the child env; prepush steps run inside the pre-push hook, so "passes by hand" is not enough.
 **Category**: tooling · `scripts`
+
+## saroh.tech's Global deploy failed on claims the local gate never built (30 Nov 2026)
+
+**Symptom**: the Global development deploy of `apps/saroh.tech` failed its postbuild `check-claims` with `/pricing: "Stripe"` and `/pricing: "who can change"`, after the local gate's `tech-claims` step had passed.
+**Cause**: the billing batch (#1533) made Compare the plans draw each catalogue row's description (`m.what`). The Global catalogue's descriptions are shared words ("…your Stripe account.", "People who can change things…") that saroh.tech may not say on /pricing. The deploy builds with `API_URL` and `cf-global-dev.mjs`'s vars, so /pricing draws the live catalogue; the gate built with neither, drew the placeholder, and had nothing to find.
+**Fix**: `withoutIndiaWords` (`apps/saroh.tech/lib/plans.ts`) blanks a row description that `findClaims("/pricing", …)` refuses; the rules moved into `scripts/claims.mjs` (no file access) so the page can read them and `check-claims.mjs` still runs them over the HTML, unchanged. The gate step is now `scripts/tech-claims-build.mjs`: the deploy's vars, and a stand-in `/public/pricing` serving the local live Global catalogue (`TECH_CLAIMS_DATABASE_URL`, else `apps/api.saroh.in/.env`'s `DATABASE_URL`). It failed with the same two hits before the fix and passes after.
+**Rule**: a check that runs over a build is only as good as the build's env: build it the way the deploy does, data included. Words that come from the catalogue (admin-written) pass the site's own claim rules before a page draws them.
+**Category**: tooling · `saroh.tech`

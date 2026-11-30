@@ -28,6 +28,8 @@ import { planWords } from "@/content/plan-words";
 import { PRICING } from "@/content/pricing";
 import { featuresOff } from "@/lib/feature-switches";
 
+import { findClaims } from "../scripts/claims.mjs";
+
 /** Words of India's catalogue that mean nothing on this edition (`indiaOnlyWord`). */
 const indiaOnly = (text: string) => indiaOnlyWord(text) !== null;
 
@@ -43,6 +45,10 @@ const NOT_ON_GLOBAL_YET: ReadonlySet<string> = new Set(["subscriptions"]);
  * 2026: "filter and flag"): a row whose name says something India-only is
  * hidden, and a plan's words that do are left blank, so the page never
  * prints them. The admin console flags the same words on the draft.
+ * A row's description (`what`, under its name in Compare) that says what
+ * this site may not claim on /pricing (`check-claims`: Stripe, "who can
+ * change") is left blank too: the catalogue is shared words, the claims are
+ * this site's.
  */
 export function withoutIndiaWords(catalog: Catalog): Catalog {
     return {
@@ -52,6 +58,7 @@ export function withoutIndiaWords(catalog: Catalog): Catalog {
                 ? { ...m, pricing: "hidden" }
                 : {
                       ...m,
+                      what: findClaims("/pricing", m.what).length ? "" : m.what,
                       cells: Object.fromEntries(
                           Object.entries(m.cells).map(([plan, cell]) => [
                               plan,
