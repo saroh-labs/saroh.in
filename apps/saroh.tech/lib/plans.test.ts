@@ -354,7 +354,10 @@ describe("Global's paid plans, at their prices (owner, 15 Nov 2026: shown before
                 cells: { grow: { inc: true, text: "3" } },
             },
         );
-        input.addons![0].name = "Razorpay packs";
+        input.addons = (input.addons ?? []).map((a) => ({
+            ...a,
+            name: "Razorpay packs",
+        }));
         const model = pricingModel(parseCatalog(input));
         const printed = JSON.stringify(model);
         expect(findClaims("/pricing", printed)).toEqual([]);
