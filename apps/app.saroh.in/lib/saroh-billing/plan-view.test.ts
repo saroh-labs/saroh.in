@@ -1513,6 +1513,12 @@ describe("tokens: Saroh's own bills (U11)", () => {
         ]);
     });
 
+    it("Free chosen: the token path's header without 'renews', never the old path's price and end (board 12)", () => {
+        const { input, v } = view({ cancelAtPeriodEnd: true });
+        const t = onTokens(v, { ...input, next: tokens(), now: NOW });
+        expect(t.status).toEqual([{ lead: "Monthly" }]);
+    });
+
     it("a move down says when, with Undo back to the plan it's on (board 13)", () => {
         const { input, v } = view(
             {},

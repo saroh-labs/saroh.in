@@ -319,6 +319,35 @@ describe("token checkout: start (billing map U7)", () => {
         ).toBe("PENDING");
     });
 
+    it("board 11: a change while the bank confirms autopay is paid once, said as being set up (never 'stays off'); with no setup, it is off", async () => {
+        const b = await freeBusiness();
+        await payAndConfirm(b, await change(b, "b"));
+        const quote = (await checkout.routeQuote(
+            ctxOf(b),
+            { plan: "c", cycle: "month" },
+            NOW,
+        )) as TokenQuoteView;
+        expect(quote.collect).toMatchObject({
+            by: "ONE_TIME",
+            reason: "AUTOPAY_OFF",
+            settingUp: true,
+        });
+        expect(quote.message).toBe(
+            "Paid once now. Your bank is confirming autopay. This can take up to a day.",
+        );
+
+        const { b: off } = await paidJune("b", { tokenMax: null });
+        const plain = (await checkout.routeQuote(
+            ctxOf(off),
+            { plan: "c", cycle: "month" },
+            NOW,
+        )) as TokenQuoteView;
+        expect(plain.collect).toMatchObject({
+            reason: "AUTOPAY_OFF",
+            settingUp: false,
+        });
+    });
+
     it("covers AE2: a pack mid-cycle within the 20,000 token is paid once (7,832, its credit line); no setup; the token untouched", async () => {
         const { b, token } = await paidJune("b");
         const view = await addons.set(ctxOf(b), PACK, 1, NOW);
@@ -1633,6 +1662,46 @@ describe("token checkout: a yearly plan's packs and monthly → yearly (billing 
                 where: { id: token!.id },
             }),
         ).toMatchObject({ cancelReason: "PLAN_ENDED" });
+    });
+
+    it("Y3 after a pack the same day as the plan: the yearly CHANGE credits the pack's CHANGE bill once (not the FIRST bill it credited); quote and bill agree", async () => {
+        const b = await freeBusiness();
+        await payAndConfirm(b, await change(b, "b"));
+        const pack = await addonsAt(b, NOW, 1);
+        await payPack(b, pack.payment!.providerOrderId, NOW);
+        const packBill = (
+            await prisma.sarohCharge.findUniqueOrThrow({
+                where: { providerOrderId: pack.payment!.providerOrderId },
+                include: { bill: true },
+            })
+        ).bill;
+        expect(packBill).toMatchObject({ kind: "CHANGE", status: "PAID" });
+        const basis = (packBill.bill as { creditBasis: { totalPaise: number } })
+            .creditBasis.totalPaise;
+
+        const quote = await quoteAt(b, NOW, "b", "year");
+        const result = await changeAt(b, NOW, "b", { cycle: "year" });
+        const bill = await billOf(result.billId!);
+        // The pack's bill starts today too: every unused day is credited.
+        expect(bill).toMatchObject({
+            kind: "CHANGE",
+            cycle: "year",
+            creditedBillId: packBill.id,
+            creditPaise: basis,
+        });
+        expect(quote.bill?.totals.creditPaise).toBe(basis);
+        expect(
+            (bill.bill as { lines: { ref: string }[] }).lines.filter(
+                (l) => l.ref === "credit",
+            ),
+        ).toHaveLength(1);
+
+        await payAt(b, result, NOW);
+        expect(
+            await prisma.sarohBill.count({
+                where: { creditedBillId: packBill.id, status: "PAID" },
+            }),
+        ).toBe(1);
     });
 
     it("Y3 then no A1 by its expiry: the held quantities go to 0 (U8's expiry step, Rules for U8)", async () => {

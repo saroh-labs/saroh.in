@@ -93,7 +93,7 @@ describe("PaySheet (U11, board 6 frame 2)", () => {
     it("the bill's lines and Pay ‹total›", () => {
         openSheet();
         const text = String(document.body.textContent);
-        expect(text).toContain("Plan B plan, 16 Jul to 15 Aug 2030");
+        expect(text).toContain("Plan B, 16 Jul to 15 Aug");
         expect(text).toContain("₹98.24");
         expect(submit().textContent).toContain("Pay ₹98.24");
     });

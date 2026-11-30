@@ -140,6 +140,8 @@ export interface Preview {
     offerEndsOn: IstDay | null;
     refusal: string | null;
     current: SarohMandate | null;
+    /** No current token and a setup PENDING: autopay is being set up (`autopayState`). */
+    settingUp: boolean;
     hasPhone: boolean;
     steps: number[];
 }
@@ -258,7 +260,7 @@ export function preview(
                   }
                 : {};
         const pb = priced(() => periodBill({ ...input, ...plan, offer }));
-        const { current } = await currentTokenInTx(tx, organizationId);
+        const { current, pending } = await currentTokenInTx(tx, organizationId);
         const party = await readBillingParty(tx, organizationId);
         const catalog = await catalogueOfVersion(tx, pb.catalogueVersion);
         return {
@@ -266,11 +268,16 @@ export function preview(
             offerEndsOn: offer?.endsOn ?? null,
             refusal: taken ? OFFER_REFUSED : null,
             current,
+            settingUp: !current && pending !== null,
             hasPhone: Boolean(nonEmpty(party.profile?.phone)),
             steps: catalog ? autopayStepsOf(catalog) : [],
         };
     });
 }
+
+/** Board 11's words while the bank confirms autopay, as the app says them. */
+export const SETTING_UP_WORDS =
+    "Paid once now. Your bank is confirming autopay. This can take up to a day.";
 
 export async function quoteOf(
     ctx: OrganizationContext,
@@ -415,14 +422,16 @@ export async function quoteOf(
             stepPaise: c.stepPaise,
             reason: c.reason,
             problem: null,
+            settingUp: c.reason === "AUTOPAY_OFF" && p.settingUp,
         };
-        view.message =
-            oneTimeWords(
-                c,
-                pb,
-                was,
-                view.then?.bill?.totals.totalPaise ?? null,
-            ) ?? collectWords(c, pb, p.steps[p.steps.length - 1] ?? null);
+        view.message = view.collect.settingUp
+            ? SETTING_UP_WORDS
+            : (oneTimeWords(
+                  c,
+                  pb,
+                  was,
+                  view.then?.bill?.totals.totalPaise ?? null,
+              ) ?? collectWords(c, pb, p.steps[p.steps.length - 1] ?? null));
     } catch (error) {
         if (!(error instanceof CheckoutRefused)) throw error;
         view.collect = {
@@ -430,6 +439,7 @@ export async function quoteOf(
             stepPaise: null,
             reason: null,
             problem: CARD_NEEDS_PHONE,
+            settingUp: false,
         };
     }
     return view;

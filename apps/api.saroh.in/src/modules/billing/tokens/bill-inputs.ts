@@ -158,7 +158,14 @@ const sameSupply = (a: BillSupply, b: BillSupply) =>
     a.billToState === b.billToState &&
     a.billToGstin === b.billToGstin;
 
-/** The PAID bill of `stream` whose cycle contains `day`, as `periodBill` credits it. */
+/**
+ * The latest PAID bill of `stream` whose cycle contains `day` and that no
+ * live bill credits yet, as `periodBill` credits it. A pack's CHANGE bill
+ * can start the same day as the FIRST bill it credits, so `cycleStart`
+ * alone can pick the FIRST bill, already credited (SarohBill_credited_once).
+ * An OPEN bill's credit doesn't count: a freeze voids the open one first,
+ * and a quote must read the same bill the freeze will.
+ */
 async function creditedInTx(
     tx: Tx,
     organizationId: string,
@@ -173,8 +180,13 @@ async function creditedInTx(
             status: "PAID",
             cycleStart: { lte: at },
             cycleEnd: { gt: at },
+            creditedBy: { none: { status: "PAID" } },
         },
-        orderBy: { cycleStart: "desc" },
+        orderBy: [
+            { cycleStart: "desc" },
+            { paidAt: "desc" },
+            { createdAt: "desc" },
+        ],
         include: { sarohInvoice: { select: { id: true, number: true } } },
     });
     if (!bill?.sarohInvoice) return null;

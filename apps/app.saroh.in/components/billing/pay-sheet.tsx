@@ -141,7 +141,13 @@ export function PaySheet({
             <FormSheet
                 open={open}
                 title={sheet.title}
-                description="Paid now in Razorpay's window. Anyone with the emailed link can pay this one bill too."
+                // Board 6 draws no line under the title: said to a screen reader only.
+                description={
+                    <span data-ph-unmask="" className="sr-only">
+                        Paid now in Razorpay&apos;s window. Anyone with the
+                        emailed link can pay this one bill too.
+                    </span>
+                }
                 pending={pending}
                 bottomOnPhone
                 onClose={close}

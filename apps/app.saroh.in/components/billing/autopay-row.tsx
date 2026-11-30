@@ -110,32 +110,35 @@ export function AutopayRow({
                 Autopay
             </h3>
             <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2.5 px-[18px] py-3.5 max-sm:px-3.5">
-                <span
-                    aria-hidden
-                    className="inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-muted text-foreground/80"
-                >
-                    <Icon className="size-[18px]" />
-                </span>
-                <div className="grid min-w-0 flex-[1_1_220px] gap-0.5 text-[13px]">
-                    <p className="m-0 text-pretty font-semibold text-foreground">
-                        {row.lead}
-                        {row.hint ? (
-                            <span className="font-mono text-[12.5px]">
-                                {row.hint}
-                            </span>
+                {/* The mark stays beside the words at 320 (board 1); only the badge and button wrap. */}
+                <div className="flex min-w-0 flex-[1_1_220px] items-start gap-3.5">
+                    <span
+                        aria-hidden
+                        className="inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-muted text-foreground/80"
+                    >
+                        <Icon className="size-[18px]" />
+                    </span>
+                    <div className="grid min-w-0 flex-1 gap-0.5 text-[13px]">
+                        <p className="m-0 text-pretty font-semibold text-foreground">
+                            {row.lead}
+                            {row.hint ? (
+                                <span className="font-mono text-[12.5px]">
+                                    {row.hint}
+                                </span>
+                            ) : null}
+                            {row.tail}
+                        </p>
+                        {row.sub ? (
+                            <p className="m-0 text-pretty text-foreground/80">
+                                {row.sub}
+                            </p>
                         ) : null}
-                        {row.tail}
-                    </p>
-                    {row.sub ? (
-                        <p className="m-0 text-pretty text-foreground/80">
-                            {row.sub}
-                        </p>
-                    ) : null}
-                    {row.replacing ? (
-                        <p className="m-0 text-pretty text-foreground/80">
-                            {row.replacing}
-                        </p>
-                    ) : null}
+                        {row.replacing ? (
+                            <p className="m-0 text-pretty text-foreground/80">
+                                {row.replacing}
+                            </p>
+                        ) : null}
+                    </div>
                 </div>
                 {row.kind === "on" ? (
                     <Badge variant="success" size="sm">

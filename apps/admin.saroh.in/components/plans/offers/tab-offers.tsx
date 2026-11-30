@@ -31,8 +31,9 @@ export function TabOffers() {
                 {planTaxed() ? <OfferGst /> : null}
                 <OfferTrials />
                 <OfferAutopay />
-                <OfferLaunch />
             </div>
+            {/* Full width, its prices a table by plan (board BT9). */}
+            <OfferLaunch />
             <AddonsPanel />
             <CouponsPanel />
         </section>

@@ -811,14 +811,16 @@ export function onTokens(
         ...view,
         method: null,
         notes,
-        status:
-            next && !sub?.cancelAtPeriodEnd
-                ? tokenStatus(next, {
-                      yearly: cycle === "year",
-                      paidTo: sub?.currentPeriodEnd ?? null,
-                      now: input.now,
-                  })
-                : view.status,
+        // The token path's header always (board 1, 13); a plan set to end
+        // doesn't renew, and its note says when it moves (board 12).
+        status: next
+            ? tokenStatus(next, {
+                  yearly: cycle === "year",
+                  paidTo: sub?.currentPeriodEnd ?? null,
+                  now: input.now,
+                  ending: Boolean(sub?.cancelAtPeriodEnd),
+              })
+            : view.status,
     };
 }
 

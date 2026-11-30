@@ -72,7 +72,15 @@ export function CancelPlan({ offer }: { offer: CancelOffer }) {
             });
             setWords({
                 title: "Choose Free",
-                lead: [said.lead, ...said.notes].join(" "),
+                lead: [
+                    said.lead,
+                    ...said.notes,
+                    said.pauses
+                        ? `These pause on ${said.pauses.on}: ${said.pauses.items.join(", ")}.`
+                        : null,
+                ]
+                    .filter(Boolean)
+                    .join(" "),
                 iso: null,
                 tail: "",
                 confirm: "Choose Free",

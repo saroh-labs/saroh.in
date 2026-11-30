@@ -239,12 +239,17 @@ const MONTHS = [
     "Dec",
 ];
 
-/** "16 Jun to 15 Jul 2030": `end` exclusive, so the last day printed is the day before. */
-function spanWords(from: IstDay, end: IstDay): string {
+/**
+ * "16 Jun to 15 Jul", "30 Dec to 29 Jan 2027"; `bothYears`: "1 Apr 2030 to
+ * 31 Mar 2031" (a yearly plan). A year only when the span crosses one (the
+ * boards). `end` exclusive, so the last day printed is the day before.
+ */
+function spanWords(from: IstDay, end: IstDay, bothYears = false): string {
     const last = addDays(end, -1);
+    const crosses = from.slice(0, 4) !== last.slice(0, 4);
     const words = (d: IstDay, year: boolean) =>
         `${Number(d.slice(8, 10))} ${MONTHS[Number(d.slice(5, 7)) - 1]}${year ? ` ${d.slice(0, 4)}` : ""}`;
-    return `${words(from, from.slice(0, 4) !== last.slice(0, 4))} to ${words(last, true)}`;
+    return `${words(from, crosses && bothYears)} to ${words(last, crosses)}`;
 }
 
 /**
@@ -373,7 +378,10 @@ function charges(input: PeriodBillInput): Charged {
         inputs.push({
             kind: "CHARGE",
             ref: "plan",
-            description: `${input.names.plan} plan, ${input.cycle === "year" ? "yearly, " : ""}${span}`,
+            description:
+                input.cycle === "year"
+                    ? `${input.names.plan} yearly, ${spanWords(input.cycleStart, cycleEnd, true)}`
+                    : `${input.names.plan}, ${span}`,
             sac: input.sac,
             quantity: 1,
             unitPaise,
