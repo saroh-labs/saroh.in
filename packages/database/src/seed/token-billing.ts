@@ -209,6 +209,10 @@ async function seedOne(
         where: { organizationId: orgId },
     });
     await prisma.sarohCharge.deleteMany({ where: { organizationId: orgId } });
+    // A bill paid by hand since the last seed has an invoice holding it (no cascade).
+    const paid = { organizationId: orgId, billId: { not: null } };
+    await prisma.sarohInvoiceLine.deleteMany({ where: { invoice: paid } });
+    await prisma.sarohInvoice.deleteMany({ where: paid });
     await prisma.sarohBill.deleteMany({ where: { organizationId: orgId } });
     await prisma.sarohMandate.deleteMany({ where: { organizationId: orgId } });
 

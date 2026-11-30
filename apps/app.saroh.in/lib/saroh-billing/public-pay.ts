@@ -61,7 +61,11 @@ export function stateOfRefusal(
     reason: string | null,
 ): PayState {
     if (status === 404 || status === 410) return "expired";
-    if (reason === "renewal-in-flight") return "collecting";
-    if (reason === "bill-closed") return "paid";
+    // Autopay takes this bill, or is taking it now: nothing to pay here.
+    if (reason === "renewal-in-flight" || reason === "autopay-pays") {
+        return "collecting";
+    }
+    // Not OPEN: paid, cancelled or lapsed. The API doesn't say which, so never "paid".
+    if (reason === "bill-closed") return "expired";
     return "failed";
 }

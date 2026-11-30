@@ -37,14 +37,14 @@ import {
 } from "../providers/billing-provider.port";
 import { BillingTokenError } from "../providers/razorpay-tokens";
 import { SarohInvoicesService } from "../saroh-invoices.service";
-import { applyBillCaptureInTx } from "./bill-capture";
+import { applyBillCaptureInTx, capturedFactsOf } from "./bill-capture";
 import {
     renewalAtOf,
     settleChargeFailureInTx,
     toPayLinkInTx,
 } from "./bill-to-pay";
 import { tokenChargesOn } from "./renewal-chooser";
-import { afterBillCaptured, queueCommission } from "./token-confirm";
+import { afterBillCapturedOrRaise, queueCommission } from "./token-confirm";
 import { lockSubInTx } from "./token-moves";
 import { TOKEN_PROVIDER } from "./tokens";
 import type { PayLinkReason } from "./values";
@@ -79,6 +79,12 @@ export const TOKEN_RAZORPAY_RETRIES: Record<TokenMethod, boolean> = {
     UPI: false,
     CARD: false,
 };
+
+/**
+ * A debit Razorpay holds no payment for this long after the renewal (all
+ * of DEBIT's waits, then a day) was never taken: the bill goes to a pay link.
+ */
+export const DEBIT_UNANSWERED_MS = DEBIT_TRIES * DEBIT_RETRY_MS + 24 * HOUR_MS;
 
 export type RenewalChargeStep = "PREPARE" | "DEBIT" | "LOOK";
 
@@ -536,7 +542,12 @@ export class RenewalChargeHandler {
 
     /** LOOK, rescheduled: again later while nothing is known, Needs action after the last. */
     async look(chargeId: string, now: Date, tries = 0): Promise<LookOutcome> {
-        const outcome = await this.lookChargeOnce(chargeId, now);
+        // The last LOOK settles an order with no payment at all (a debit never taken).
+        const outcome = await this.lookChargeOnce(
+            chargeId,
+            now,
+            tries + 1 >= LOOK_TRIES,
+        );
         if (outcome !== "WAITING") return outcome;
         const charge = await prisma.sarohCharge.findUnique({
             where: { id: chargeId },
@@ -568,9 +579,15 @@ export class RenewalChargeHandler {
      * LOOK's body, not rescheduled (U9's webhook and reconcile call it): a
      * DEBITING or UNKNOWN charge read from Razorpay and settled when it
      * says so. A capture is applied as any other (U4); a failure is final
-     * unless Razorpay retries it before the renewal instant.
+     * unless Razorpay retries it before the renewal instant. An order with
+     * no payment at all is a debit never taken once `lastLook` or
+     * `DEBIT_UNANSWERED_MS` past the renewal: FAILED, and a pay link.
      */
-    async lookChargeOnce(chargeId: string, now: Date): Promise<LookOutcome> {
+    async lookChargeOnce(
+        chargeId: string,
+        now: Date,
+        lastLook = false,
+    ): Promise<LookOutcome> {
         const charge = await prisma.$transaction(async (tx) => {
             const locked = await lockChargeInTx(tx, chargeId);
             if (
@@ -603,6 +620,17 @@ export class RenewalChargeHandler {
             const providerOrderId = charge.providerOrderId;
             const providerPaymentId = found.providerPaymentId;
             const amountPaise = found.amountPaise;
+            // The payment's facts, outside the transaction, as the webhook brings them.
+            let read: Awaited<ReturnType<typeof capturedFactsOf>>;
+            try {
+                read = await capturedFactsOf(
+                    this.tokens(),
+                    charge.organizationId,
+                    providerPaymentId,
+                );
+            } catch {
+                return "WAITING";
+            }
             const applied = await prisma.$transaction((tx) =>
                 applyBillCaptureInTx(
                     tx,
@@ -612,8 +640,9 @@ export class RenewalChargeHandler {
                         amountPaise,
                         currency: found.currency ?? charge.currency,
                         capturedAt: now,
-                        method: charge.method,
+                        method: read.method ?? charge.method,
                         via: "RECONCILE",
+                        facts: read.facts,
                     },
                     this.invoices,
                 ),
@@ -625,7 +654,7 @@ export class RenewalChargeHandler {
                 applied.outcome === "APPLIED" ||
                 applied.outcome === "ALREADY_APPLIED"
             ) {
-                await afterBillCaptured(charge.billId, now);
+                await afterBillCapturedOrRaise(charge.billId, now);
             }
             return "CAPTURED";
         }
@@ -638,6 +667,20 @@ export class RenewalChargeHandler {
                 settleChargeFailureInTx(tx, chargeId, now, "debit_failed"),
             );
             return "FAILED";
+        }
+        if (
+            found.status === "NONE" &&
+            (lastLook ||
+                now.getTime() - renewalAtOf(charge.bill).getTime() >=
+                    DEBIT_UNANSWERED_MS)
+        ) {
+            this.logger.warn(
+                `saroh_charge_debit_unanswered charge=${chargeId}`,
+            );
+            const settled = await prisma.$transaction((tx) =>
+                settleChargeFailureInTx(tx, chargeId, now, "debit_unanswered"),
+            );
+            return settled ? "FAILED" : "NONE";
         }
         return "WAITING";
     }
@@ -663,7 +706,7 @@ export async function outcomeUnknownInTx(
             bill: charge.billId,
             order: charge.providerOrderId,
         },
-        note: `Saroh asked Razorpay to charge bill ${charge.billId} (${(charge.amountPaise / 100).toFixed(2)} ${charge.currency}) and never heard back. Check the payment in Razorpay. Captured: Check again, or reconcile invoices it next run. Failed: nothing to do; the bill and pay link go out. Never charge by hand.`,
+        note: `Saroh asked Razorpay to charge bill ${charge.billId} (${(charge.amountPaise / 100).toFixed(2)} ${charge.currency}) and never heard back. Check the payment in Razorpay. Captured: Check again, or reconcile invoices it next run. Failed: nothing to do; the bill and pay link go out. No payment at all: nothing to do; a few days after the renewal Saroh treats the debit as not taken and sends the pay link. Never charge by hand.`,
         dedupeKey: `saroh_charge_outcome_unknown:charge:${charge.id}`,
     });
 }

@@ -9,9 +9,15 @@
 import { Logger } from "@nestjs/common";
 import { prisma } from "@saroh/database";
 
-import { sampleIndiaCatalog } from "../../../../test/fixtures/bill-catalog";
+import {
+    sampleGlobalCatalog,
+    sampleIndiaCatalog,
+} from "../../../../test/fixtures/bill-catalog";
 import type { TokenBusiness } from "../../../../test/fixtures/token-bills";
-import { installCatalogue } from "../../../../test/fixtures/token-bills";
+import {
+    installCatalogue,
+    tokenBusiness,
+} from "../../../../test/fixtures/token-bills";
 import type { RenewalWorld } from "../../../../test/fixtures/token-renewals";
 import {
     ist,
@@ -31,6 +37,7 @@ import { failPendingSetupInTx } from "./tokens";
 const VERSION = 811;
 const DAY = 24 * 60 * 60 * 1000;
 let rows: Map<string, string>;
+let globalRows: Map<string, string>;
 let w: RenewalWorld;
 let pay: BillPayService;
 
@@ -38,6 +45,7 @@ const open = { take: () => Promise.resolve(true) };
 
 beforeAll(async () => {
     rows = await installCatalogue(VERSION, sampleIndiaCatalog());
+    globalRows = await installCatalogue(812, sampleGlobalCatalog(), "GLOBAL");
 });
 
 beforeEach(() => {
@@ -121,6 +129,30 @@ describe("a Saroh bill's public pay link (billing map U8, R35)", () => {
         ).resolves.toMatchObject({
             status: "OPEN",
         });
+    });
+
+    it("asked again after 30 minutes: a new order, the old one abandoned (review 30 Nov)", async () => {
+        const { b, bill } = await billToPay();
+        const token = await mintedLink(
+            b.organizationId,
+            bill.id,
+            ist("2030-07-09", 2),
+        );
+        const now = ist("2030-07-12", 10);
+        const first = await pay.publicOrder(token, "caller", now);
+        const later = new Date(now.getTime() + 31 * 60 * 1000);
+        const second = await pay.publicOrder(token, "caller", later);
+        expect(second.orderId).not.toBe(first.orderId);
+        expect(
+            await prisma.sarohCharge.findUniqueOrThrow({
+                where: { providerOrderId: first.orderId },
+            }),
+        ).toMatchObject({ status: "ABANDONED" });
+        expect(
+            await prisma.sarohCharge.findUniqueOrThrow({
+                where: { providerOrderId: second.orderId },
+            }),
+        ).toMatchObject({ status: "ORDERED" });
     });
 
     it("pays: an order for the frozen total, then the confirm applies it; a paid bill's link has ended", async () => {
@@ -500,5 +532,92 @@ describe("Pay and set up autopay in one step (billing map U8 PayBillDto)", () =>
                 },
             }),
         ).toBe(1);
+    });
+});
+
+describe("a Global bill paid by link, confirm first (review 30 Nov)", () => {
+    /** A Global business's renewal by link, ordered and paid in dollars. */
+    async function paidGlobal(international: boolean) {
+        const b = await tokenBusiness({
+            planRowId: globalRows.get("c:month")!,
+            edition: "GLOBAL",
+            sub: {
+                collection: "TOKENS",
+                provider: "RAZORPAY",
+                status: "ACTIVE",
+                anchorDay: 16,
+                currentPeriodEnd: RENEWAL,
+            },
+        });
+        const opened = ist("2030-07-09", 1);
+        w.setNow(opened);
+        await w.sweep.sweep(opened);
+        const [bill] = await renewalBills(b.organizationId);
+        const token = await mintedLink(b.organizationId, bill!.id, opened);
+        const now = ist("2030-07-12", 10);
+        const handoff = await pay.publicOrder(token, "caller", now);
+        const paymentId = `pay_global_${international}_${bill!.id.slice(-8)}`;
+        w.fake.tokens.pay(
+            handoff.orderId,
+            paymentId,
+            bill!.totalPaise,
+            "SUCCEEDED",
+            "USD",
+        );
+        w.fake.tokens.setPaymentFacts(paymentId, {
+            currency: "USD",
+            international,
+            method: "card",
+        });
+        const said = await pay.publicConfirm(
+            token,
+            {
+                razorpay_order_id: handoff.orderId,
+                razorpay_payment_id: paymentId,
+                razorpay_signature: fakeReturnSignature(
+                    handoff.orderId,
+                    paymentId,
+                ),
+            },
+            "caller",
+            now,
+        );
+        return { b, bill: bill!, said };
+    }
+
+    it("a card issued in India: refused like a mismatch, nothing advanced, the row raised", async () => {
+        const { b, bill, said } = await paidGlobal(false);
+        expect(said).toEqual({ status: "WAITING" });
+        expect(
+            await prisma.sarohBill.findUniqueOrThrow({
+                where: { id: bill.id },
+            }),
+        ).toMatchObject({ status: "OPEN", invoiceId: null });
+        expect(
+            await prisma.subscription.findUniqueOrThrow({
+                where: { organizationId: b.organizationId },
+            }),
+        ).toMatchObject({ currentPeriodEnd: RENEWAL });
+        expect(
+            await prisma.billingAction.count({
+                where: {
+                    organizationId: b.organizationId,
+                    code: "billing_export_domestic_card",
+                },
+            }),
+        ).toBe(1);
+        expect(
+            w.fake.tokens.calls.filter((c) => c.op === "paymentFacts"),
+        ).toHaveLength(1);
+    });
+
+    it("a card issued abroad: paid and invoiced", async () => {
+        const { bill, said } = await paidGlobal(true);
+        expect(said).toEqual({ status: "PAID" });
+        expect(
+            await prisma.sarohBill.findUniqueOrThrow({
+                where: { id: bill.id },
+            }),
+        ).toMatchObject({ status: "PAID" });
     });
 });

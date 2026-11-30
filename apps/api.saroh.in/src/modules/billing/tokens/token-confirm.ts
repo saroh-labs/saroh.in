@@ -16,6 +16,8 @@ import type { OrganizationContext } from "../../../common/types/organization-con
 import type { CommissionQueue } from "../../commission/commission-queue";
 import type { IstDay } from "../bill-dates";
 import { addDays } from "../bill-dates";
+import { raiseBillingActionInTx } from "../billing-actions";
+import { billingAlerts } from "../billing-alert";
 import { rupees } from "../double-charge";
 import { periodBillSchema } from "../period-bill";
 import type {
@@ -25,7 +27,7 @@ import type {
 import type { SarohInvoicesService } from "../saroh-invoices.service";
 import { holdXactLock } from "../xact-lock";
 import type { CaptureOutcome } from "./bill-capture";
-import { applyBillCaptureInTx } from "./bill-capture";
+import { applyBillCaptureInTx, capturedFactsOf } from "./bill-capture";
 import { mergeAfterAddonPaidInTx } from "./bill-to-pay";
 import { billingCycleLock } from "./bills";
 import { applyMandateCheckCaptureInTx } from "./token-check";
@@ -193,10 +195,23 @@ export async function confirmTokenCheckout(
         );
     }
 
-    // 5.
+    // 5. The payment's facts first, outside the transaction, as the webhook brings them.
     const providerOrderId = charge.providerOrderId;
     const providerPaymentId = found.providerPaymentId;
     const amountPaise = found.amountPaise;
+    let read: Awaited<ReturnType<typeof capturedFactsOf>>;
+    try {
+        read = await capturedFactsOf(
+            deps.tokens,
+            ctx.organizationId,
+            providerPaymentId,
+        );
+    } catch (error) {
+        logger.warn(
+            `saroh_confirm_facts_failed org=${ctx.organizationId} bill=${bill.id}: ${error instanceof Error ? error.name : "unknown"}`,
+        );
+        return nothing("waiting", base);
+    }
     const outcome: CaptureOutcome = await prisma.$transaction((tx) =>
         applyBillCaptureInTx(
             tx,
@@ -206,8 +221,9 @@ export async function confirmTokenCheckout(
                 amountPaise,
                 currency: found.currency ?? bill.currency,
                 capturedAt: now,
-                method: null,
+                method: read.method,
                 via: "CONFIRM",
+                facts: read.facts,
             },
             deps.invoices,
         ),
@@ -379,6 +395,54 @@ export async function queueCommission(
  * 4. Otherwise nothing: a setup's token flips on `token.confirmed` (U9);
  *    a one-time bill within the step leaves the current token renewing.
  */
+/**
+ * `afterBillCaptured` for a path that won't run it again (webhook, LOOK,
+ * reconcile): never throws; a failure is one Needs-action row and one
+ * alert per bill, so a second bill failing is never hidden by the first.
+ */
+export async function afterBillCapturedOrRaise(
+    billId: string,
+    now: Date,
+): Promise<void> {
+    try {
+        await afterBillCaptured(billId, now);
+    } catch (error) {
+        logger.error(
+            `saroh_after_capture_failed bill=${billId}: ${error instanceof Error ? error.name : "unknown"}`,
+        );
+        try {
+            const bill = await prisma.sarohBill.findUnique({
+                where: { id: billId },
+                select: { organizationId: true },
+            });
+            await raiseBillingActionInTx(prisma, {
+                organizationId: bill?.organizationId ?? null,
+                code: "saroh_after_capture_failed",
+                refs: { bill: billId },
+                note: `Bill ${billId} was paid, but the step after its capture (the autopay rules) failed and won't run again by itself. Check the business's autopay and packs on its Billing tab.`,
+                dedupeKey: `saroh_after_capture_failed:bill:${billId}`,
+            });
+        } catch (raiseError) {
+            logger.error(
+                `saroh_after_capture_raise_failed bill=${billId}: ${raiseError instanceof Error ? raiseError.name : "unknown"}`,
+            );
+        }
+        await billingAlerts().send(
+            {
+                code: "saroh_after_capture_failed",
+                key: `saroh_after_capture_failed:${billId}`,
+                subject: "Saroh billing: a payment's follow-up step failed",
+                lines: [
+                    `Bill ${billId} was paid, but the step after its capture (the autopay rules) failed and won't run again by itself.`,
+                    "It is in Billing › Needs action. Check the business's autopay on its Billing tab, and the API's log line saroh_after_capture_failed.",
+                ],
+                path: "/billing",
+            },
+            now,
+        );
+    }
+}
+
 export async function afterBillCaptured(
     billId: string,
     now: Date,

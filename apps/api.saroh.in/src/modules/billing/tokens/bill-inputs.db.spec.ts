@@ -15,7 +15,8 @@ import {
     tokenBusiness,
 } from "../../../../test/fixtures/token-bills";
 import { LAUNCH_OFFER_REASON } from "../../waitlist/launch-offer";
-import { istStartOf } from "../bill-dates";
+import { cycleEndOf, istStartOf } from "../bill-dates";
+import { periodBill } from "../period-bill";
 import type { BillInputsRequest } from "./bill-inputs";
 import { billInputsInTx } from "./bill-inputs";
 
@@ -298,5 +299,103 @@ describe("billInputsInTx (billing map U4)", () => {
             cycle: "month",
             stream: "PLAN",
         });
+    });
+
+    it("yearly → dearer yearly inside a paid year keeps the year's anchor, so its renewal is at the old year end (review 30 Nov)", async () => {
+        const yearRow = v1.get("b:year")!;
+        const b = await tokenBusiness({
+            planRowId: yearRow,
+            sub: {
+                collection: "TOKENS",
+                billingCycle: "year",
+                anchorDay: 1,
+                currentPeriodEnd: istStartOf("2031-03-01"),
+            },
+        });
+        const year = await storeBill(
+            b,
+            yearRow,
+            sampleBill({
+                kind: "FIRST",
+                cycle: "year",
+                cycleStart: "2030-03-01",
+                anchorDay: 1,
+                catalogueVersion: 101,
+            }),
+        );
+        await payBillDirectly(year.id);
+        const { input } = await read({
+            organizationId: b.organizationId,
+            kind: "CHANGE",
+            stream: "PLAN",
+            target: { planId: "c", cycle: "year", addons: [] },
+            changeOn: "2030-09-15",
+        });
+        expect(input.credited).toMatchObject({
+            billId: year.id,
+            cycle: "year",
+        });
+        expect(input.anchorDay).toBe(1);
+        const pb = periodBill(input);
+        expect(pb.period).toMatchObject({
+            cycleStart: "2030-09-15",
+            cycleEnd: "2031-03-01",
+            anchorDay: 1,
+        });
+        expect(
+            cycleEndOf(pb.period.cycleEnd, "year", pb.period.anchorDay),
+        ).toBe("2032-03-01");
+    });
+
+    it("monthly → yearly starts its own anchor on the change day", async () => {
+        const { b } = await paidJune();
+        const { input } = await read({
+            organizationId: b.organizationId,
+            kind: "CHANGE",
+            stream: "PLAN",
+            target: { planId: "b", cycle: "year", addons: [] },
+            changeOn: "2030-06-16",
+        });
+        expect(input.anchorDay).toBe(16);
+    });
+
+    it("an automatic coupon's code typed on a first bill: refused for a business that has paid before, taken by a new one (review 30 Nov)", async () => {
+        const code = `AUTO${Date.now()}`;
+        await prisma.pricingCoupon.create({
+            data: {
+                code,
+                edition: "INDIA",
+                discountPaise: 0,
+                percentOff: 10,
+                months: 3,
+                planIds: ["b"],
+                automatic: true,
+                maxRedemptions: 100,
+            },
+        });
+        const target = { planId: "b", cycle: "month" as const, addons: [] };
+        const { b: paid } = await paidJune();
+        await expect(
+            read({
+                organizationId: paid.organizationId,
+                kind: "FIRST",
+                stream: "PLAN",
+                target,
+                couponCode: code,
+            }),
+        ).rejects.toMatchObject({
+            response: {
+                message: `Coupon ${code} is for businesses starting their first paid plan.`,
+            },
+        });
+        const fresh = await tokenBusiness({ planRowId: v1.get("a:month")! });
+        const { input } = await read({
+            organizationId: fresh.organizationId,
+            kind: "FIRST",
+            stream: "PLAN",
+            target,
+            couponCode: code,
+        });
+        expect(input.coupon).toMatchObject({ percentOff: 10 });
     });
 });

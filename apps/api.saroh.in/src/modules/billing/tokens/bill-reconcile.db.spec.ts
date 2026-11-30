@@ -107,6 +107,32 @@ describe("reconcileBills (billing map U9)", () => {
         ).toBe(1);
     });
 
+    it("charges in flight come first: 400 older settled orders never crowd out a lost capture (review 30 Nov)", async () => {
+        const { bill, charge } = await orderedRenewal();
+        const older = new Date(T2.getTime() - 24 * 60 * 60 * 1000);
+        await prisma.sarohCharge.createMany({
+            data: Array.from({ length: 401 }, (_, i) => ({
+                organizationId: bill.organizationId,
+                billId: bill.id,
+                kind: "PAY_LINK",
+                key: `sb_${bill.id}_${100 + i}`,
+                attempt: 100 + i,
+                amountPaise: bill.totalPaise,
+                currency: "INR",
+                status: "ABANDONED",
+                providerOrderId: `order_old_${bill.id}_${i}`,
+                createdAt: older,
+            })),
+        });
+        w.fake.tokens.pay(
+            charge.providerOrderId!,
+            `pay_crowd_${bill.id}`,
+            bill.totalPaise,
+        );
+        expect(await reconciled(RENEWAL)).toContain("applied=1");
+        expect((await billOf(bill.id)).status).toBe("PAID");
+    });
+
     it("a lost capture on a voided bill is refunded once", async () => {
         const { b, bill, charge } = await orderedRenewal();
         await prisma.sarohBill.update({

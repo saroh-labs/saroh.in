@@ -55,7 +55,7 @@ import {
 import { assertSarohKeeps } from "../saroh-bills";
 import { SAROH_TIMEZONE } from "../saroh-invoice-terms";
 import { SarohInvoicesService } from "../saroh-invoices.service";
-import { applyBillCaptureInTx } from "./bill-capture";
+import { applyBillCaptureInTx, capturedFactsOf } from "./bill-capture";
 import type { BillStanding } from "./bill-state";
 import { billStanding, chargeInFlight, heldCollecting } from "./bill-state";
 import { emailOnceInTx, renewalAtOf, toPayLinkInTx } from "./bill-to-pay";
@@ -422,6 +422,17 @@ export class BillPayService {
         }
         const providerOrderId = charge.providerOrderId;
         const amountPaise = found.amountPaise;
+        // The payment's facts, outside the transaction, as the webhook brings them.
+        let read: Awaited<ReturnType<typeof capturedFactsOf>>;
+        try {
+            read = await capturedFactsOf(
+                tokens,
+                bill.organizationId,
+                body.razorpay_payment_id,
+            );
+        } catch {
+            return { status: "WAITING" };
+        }
         const applied = await prisma.$transaction((tx) =>
             applyBillCaptureInTx(
                 tx,
@@ -431,8 +442,9 @@ export class BillPayService {
                     amountPaise,
                     currency: found.currency ?? bill.currency,
                     capturedAt: now,
-                    method: null,
+                    method: read.method,
                     via: "CONFIRM",
+                    facts: read.facts,
                 },
                 this.invoices,
             ),
@@ -529,8 +541,8 @@ export class BillPayService {
                 same &&
                 live.status === "ORDERED" &&
                 live.providerOrderId &&
-                // The order's real age: Razorpay's clock, not the caller's "now".
-                Date.now() - live.updatedAt.getTime() < REUSE_ORDER_MS
+                // The order's age, on the clock it was ordered by (`updatedAt` is written with `now`).
+                now.getTime() - live.updatedAt.getTime() < REUSE_ORDER_MS
             ) {
                 return { bill, charge: live };
             }
@@ -727,7 +739,11 @@ export class BillPayService {
         return prisma.$transaction(async (tx) => {
             await tx.sarohCharge.updateMany({
                 where: { id: charge.id, status: "CREATED" },
-                data: { status: "ORDERED", providerOrderId: orderId },
+                data: {
+                    status: "ORDERED",
+                    providerOrderId: orderId,
+                    updatedAt: now,
+                },
             });
             if (mandate) {
                 await tx.sarohMandate.updateMany({

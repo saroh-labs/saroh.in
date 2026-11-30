@@ -25,9 +25,13 @@ describe("shellBanner: one banner, in U2's order (U11)", () => {
             paymentDue: true,
             planEnding: true,
         };
-        expect(shellBanner({ ...all, token: token("billToPay") })).toBe(
-            "closing",
-        );
+        expect(
+            shellBanner({
+                ...all,
+                tokenBilling: true,
+                token: token("billToPay"),
+            }),
+        ).toBe("closing");
         expect(
             shellBanner({ ...all, closing: false, token: token("billToPay") }),
         ).toBe("paymentDue");
@@ -45,5 +49,15 @@ describe("shellBanner: one banner, in U2's order (U11)", () => {
         }
         expect(shellBanner({ ...none, planEnding: true })).toBe("planEnding");
         expect(shellBanner(none)).toBeNull();
+    });
+
+    it("switches off: closing hides nothing, the payment due banner shows as today", () => {
+        expect(shellBanner({ ...none, closing: true, paymentDue: true })).toBe(
+            "paymentDue",
+        );
+        expect(shellBanner({ ...none, closing: true, planEnding: true })).toBe(
+            "planEnding",
+        );
+        expect(shellBanner({ ...none, closing: true })).toBeNull();
     });
 });

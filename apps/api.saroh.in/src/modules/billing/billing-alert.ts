@@ -9,6 +9,8 @@ import { billingHealthStore } from "./billing-webhook-health";
 export interface BillingAlert {
     /** What it is about (a Health row's key, a log code); one email per code and window. */
     code: string;
+    /** Claimed instead of `code` when set, so one email per subject (a bill) and window. */
+    key?: string;
     subject: string;
     lines: string[];
     /** The admin console page the email links to. */
@@ -62,7 +64,7 @@ export class BillingAlertSender {
             }
             if (
                 !(await this.store.claim(
-                    `billing-alert:${alert.code}`,
+                    `billing-alert:${alert.key ?? alert.code}`,
                     windowMs,
                 ))
             ) {

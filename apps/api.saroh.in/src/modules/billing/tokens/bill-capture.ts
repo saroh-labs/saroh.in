@@ -19,7 +19,10 @@ import type { DoubleChargeReason } from "../double-charge";
 import { recordDoubleChargeInTx } from "../double-charge";
 import { holdPayerOffersInTx } from "../offers";
 import { periodBillSchema } from "../period-bill";
-import type { SubscriptionStatus } from "../providers/billing-provider.port";
+import type {
+    BillingTokenCapability,
+    SubscriptionStatus,
+} from "../providers/billing-provider.port";
 import type {
     PaymentFacts,
     SarohInvoicesService,
@@ -86,6 +89,24 @@ function refundWords(
     return "BILL_ENDED";
 }
 
+/**
+ * A captured payment's facts and method, read from Razorpay before the
+ * capture's transaction (never a provider call inside one), so confirm and
+ * reconcile decide its invoice as the webhook's facts do. Throws as the
+ * provider does; the caller then waits and asks again.
+ */
+export async function capturedFactsOf(
+    tokens: Pick<BillingTokenCapability, "paymentFacts">,
+    organizationId: string,
+    providerPaymentId: string,
+): Promise<{ facts: PaymentFacts; method: string | null }> {
+    const { method, ...facts } = await tokens.paymentFacts({
+        organizationId,
+        providerPaymentId,
+    });
+    return { facts, method };
+}
+
 /** Apply one captured payment to the bill its order was made for. */
 export async function applyBillCaptureInTx(
     tx: Tx,
@@ -144,6 +165,14 @@ export async function applyBillCaptureInTx(
                     data: { providerPaymentId: payment.providerPaymentId },
                 });
             }
+            // Applied earlier without the payment's facts (confirm, reconcile): a refusal the
+            // facts now show is still raised, so the order of deliveries changes no one's view.
+            if (payment.facts) {
+                await invoices.refuseBillPaymentInTx(tx, bill, {
+                    providerPaymentId: payment.providerPaymentId,
+                    facts: payment.facts,
+                });
+            }
             return {
                 outcome: "ALREADY_APPLIED",
                 billId: bill.id,
@@ -189,6 +218,24 @@ export async function applyBillCaptureInTx(
         });
         logger.error(
             `saroh_bill_amount_mismatch bill=${bill.id} payment=${payment.providerPaymentId} order=${payment.providerOrderId}`,
+        );
+        return { outcome: "MISMATCH", billId: bill.id };
+    }
+
+    // The invoice would be refused (another currency, an Indian card on an export, export
+    // settings unset): asked before any write, so the plan isn't moved for a bill left open.
+    if (
+        await invoices.refuseBillPaymentInTx(tx, bill, {
+            providerPaymentId: payment.providerPaymentId,
+            facts: payment.facts,
+        })
+    ) {
+        await tx.sarohCharge.update({
+            where: { id: charge.id },
+            data: captured,
+        });
+        logger.error(
+            `saroh_bill_invoice_refused bill=${bill.id} payment=${payment.providerPaymentId} order=${payment.providerOrderId} via=${payment.via.toLowerCase()}`,
         );
         return { outcome: "MISMATCH", billId: bill.id };
     }

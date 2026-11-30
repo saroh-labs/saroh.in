@@ -114,6 +114,36 @@ describe("tokenNotes: one note per true state (U11, board 7)", () => {
         for (const [next, kind] of cases) expect(kinds(next)).toEqual([kind]);
     });
 
+    it("a yearly plan's autopay notes read its packs bill, the one autopay pays", () => {
+        const yearly = bill({
+            payLinkReason: "YEARLY",
+            collectBy: "PAY_LINK_EXPECTED",
+        });
+        const packs = (
+            state: "BELOW_BILL" | "EXPIRES_BEFORE_RENEWAL" | "OFF",
+        ) =>
+            bill({
+                lines: [planLine({ ref: "more-things" })],
+                autopay: { state, canCharge: false, replacing: false },
+            });
+        expect(
+            kinds(tokens({ plan: yearly, addons: packs("BELOW_BILL") })),
+        ).toEqual(["raiseLimit"]);
+        expect(
+            kinds(
+                tokens({
+                    plan: yearly,
+                    addons: packs("EXPIRES_BEFORE_RENEWAL"),
+                }),
+            ),
+        ).toEqual(["cardExpiring"]);
+        expect(
+            kinds(tokens({ plan: yearly, addons: packs("OFF"), token: null })),
+        ).toEqual(["setUpAutopay"]);
+        // No packs: a yearly plan alone has no autopay note.
+        expect(kinds(tokens({ plan: yearly, addons: null }))).toEqual([]);
+    });
+
     it("the packs bill of a yearly plan says the packs, and Pay now", () => {
         const next = tokens({
             plan: bill({
@@ -393,7 +423,28 @@ describe("autopayRow (board 1, 4, 11, 12)", () => {
                     }),
                 }),
             ),
-        ).toMatchObject({ kind: "paused", action: "setUp" });
+        ).toMatchObject({
+            kind: "paused",
+            // Board 1: the note says paused; the row says when the bill comes.
+            lead: "Autopay is off. We'll email you a bill to pay on 16 Jul.",
+            action: "setUp",
+        });
+    });
+
+    it("a limit below the bill or a card expiring: Set up autopay, never 'Autopay on'", () => {
+        for (const state of ["BELOW_BILL", "EXPIRES_BEFORE_RENEWAL"] as const) {
+            const r = row(
+                tokens({
+                    plan: bill({
+                        autopay: { state, canCharge: false, replacing: false },
+                    }),
+                }),
+            );
+            // The banner and note open setup only when the row offers it (#set-up-autopay).
+            expect(r).toMatchObject({ kind: "off", action: "setUp" });
+            expect(r?.lead).not.toMatch(/Autopay on/);
+            expect(r?.sub).toContain("16 Jul");
+        }
     });
 
     it("being set up: never 'Autopay on'", () => {

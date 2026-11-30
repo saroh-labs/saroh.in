@@ -214,7 +214,19 @@ export async function tokenBusiness(
     const dialog = page.getByRole("dialog");
     await expect(dialog.getByText("Pay now", { exact: true })).toBeVisible();
     await dialog.getByRole("button", { name: /^Pay / }).click();
-    await page.waitForURL(/\/settings\/billing/);
-    await expect(page.getByText(/^Next bill · /).first()).toBeVisible();
+    // The confirm's own outcome first (it applies the payment), never a guess at its timing.
+    await expect(
+        page
+            .getByText(
+                /Autopay is being set up|^Done\.|You don't need to pay again/,
+            )
+            .first(),
+    ).toBeVisible({ timeout: 45_000 });
+    await expect(async () => {
+        await page.goto("/settings/billing");
+        await expect(page.getByText(/^Next bill · /).first()).toBeVisible({
+            timeout: 3_000,
+        });
+    }).toPass({ timeout: 45_000 });
     return b;
 }

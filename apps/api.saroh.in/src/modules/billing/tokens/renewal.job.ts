@@ -6,7 +6,9 @@
  *
  * 0. **Checkouts that ran out**: an OPEN FIRST or CHANGE bill past its
  *    `expiresAt` EXPIRED; a yearly plan's packs that no add-on bill ever
- *    paid for end with it (U16 Rules for U8).
+ *    paid for end with it (U16 Rules for U8). Packs kept by a move to a
+ *    yearly plan (Y3) that no add-on bill was ever made for end once the
+ *    move's checkout window has closed.
  * 1. **Cycle start**: a pending plan or removal frozen into the bill of a
  *    cycle that has begun goes live (the year-end merge too); Free chosen
  *    for the cycle's end ends the plan.
@@ -34,6 +36,7 @@ import {
 } from "../../audit/audit.service";
 import { FeatureFlagService } from "../../feature-flags/feature-flags.service";
 import { addDays, istDayOf } from "../bill-dates";
+import { raiseBillingActionInTx } from "../billing-actions";
 import { enqueueBillingEmail } from "../billing-email.job";
 import { periodBillSchema } from "../period-bill";
 import { planEndingStage } from "../plan-ending";
@@ -169,6 +172,7 @@ export class RenewalSweepHandler {
             skipped: 0,
         };
         await this.expireCheckouts(now, scope);
+        await this.unbilledPacks(now, scope);
         await this.cycleStarts(now, scope);
         await this.stuckCharges(now, scope);
         await this.lapses(now, scope);
@@ -280,6 +284,63 @@ export class RenewalSweepHandler {
                             null,
                         );
                     }
+                    return true;
+                }),
+        );
+    }
+
+    /**
+     * Y3: a move to a yearly plan keeps the packs held, to be paid by their
+     * own add-on bill. If that bill was never made, the packs end once the
+     * move's checkout window (its bill's `expiresAt`) has closed.
+     */
+    async unbilledPacks(now: Date, scope: Scope): Promise<number> {
+        return this.each(
+            "unbilled_packs",
+            (notIn) =>
+                prisma.subscription.findMany({
+                    where: {
+                        ...this.subWhere(scope),
+                        status: { not: "CANCELLED" },
+                        billingCycle: "year",
+                        addonPeriodEnd: null,
+                        addons: { some: {} },
+                        ...(notIn.length ? { id: { notIn } } : {}),
+                    },
+                    select: { id: true },
+                    orderBy: { id: "asc" },
+                    take: BATCH,
+                }),
+            (subscriptionId) =>
+                prisma.$transaction(async (tx) => {
+                    const { organizationId } =
+                        await tx.subscription.findUniqueOrThrow({
+                            where: { id: subscriptionId },
+                            select: { organizationId: true },
+                        });
+                    const sub = await lockSubInTx(tx, organizationId);
+                    if (sub.billingCycle !== "year" || sub.addonPeriodEnd) {
+                        return false;
+                    }
+                    const waiting = await tx.sarohBill.findFirst({
+                        where: {
+                            subscriptionId,
+                            OR: [
+                                { stream: "ADDONS", status: "OPEN" },
+                                {
+                                    kind: { in: ["FIRST", "CHANGE"] },
+                                    status: { in: ["OPEN", "PAID"] },
+                                    expiresAt: { gt: now },
+                                },
+                            ],
+                        },
+                        select: { id: true },
+                    });
+                    if (waiting) return false;
+                    await packsEndInTx(tx, sub.id, organizationId, now, null);
+                    this.logger.log(
+                        `saroh_unbilled_packs_ended org=${organizationId}`,
+                    );
                     return true;
                 }),
         );
@@ -528,9 +589,10 @@ export class RenewalSweepHandler {
         const charges = await prisma.sarohCharge.findMany({
             where: {
                 kind: "RENEWAL_DEBIT",
-                status: { in: ["ORDERED", "DEBITING", "UNKNOWN"] },
+                status: { in: ["CREATED", "ORDERED", "DEBITING", "UNKNOWN"] },
                 bill: { subscription: this.subWhere(scope) },
             },
+            include: { bill: { select: { cycleStart: true } } },
             take: 1000,
         });
         for (const c of charges) {
@@ -544,12 +606,75 @@ export class RenewalSweepHandler {
         }
     }
 
+    /** Whether a step of this charge is waiting in the queue. */
+    private async stepQueued(chargeId: string): Promise<boolean> {
+        const n = await prisma.job.count({
+            where: {
+                type: "billing.renewal.charge",
+                status: { in: ["PENDING", "PROCESSING"] },
+                payload: { path: ["chargeId"], equals: chargeId },
+            },
+        });
+        return n > 0;
+    }
+
+    /**
+     * A CREATED or ORDERED charge whose PREPARE or DEBIT job was lost (dead-
+     * lettered, or claimed by a build without the handler): queued again.
+     * The step re-checks the cutoff and sends a pay link when it's too late.
+     */
+    private async requeueLostStep(
+        c: {
+            id: string;
+            organizationId: string;
+            billId: string;
+            status: string;
+            debitAfter: Date | null;
+            createdAt: Date;
+            updatedAt: Date;
+            bill: { cycleStart: Date };
+        },
+        now: Date,
+    ): Promise<boolean> {
+        const renewalAt = renewalAtOf(c.bill);
+        const step = c.status === "CREATED" ? "PREPARE" : "DEBIT";
+        // Not yet due: a CREATED charge before T-2, an ORDERED one before its debit.
+        const dueAt =
+            step === "PREPARE"
+                ? renewalAt.getTime() - CHARGE_LEAD_MS
+                : Math.max(renewalAt.getTime(), c.debitAfter?.getTime() ?? 0);
+        const settledFor = c.updatedAt.getTime() + HOUR_MS < now.getTime();
+        if (dueAt + HOUR_MS > now.getTime() || !settledFor) return false;
+        if (await this.stepQueued(c.id)) return false;
+        this.logger.error(
+            `saroh_charge_stuck step=${step} charge=${c.id} requeued=true`,
+        );
+        await prisma.$transaction(async (tx) => {
+            await enqueueRenewalChargeInTx(tx, c, step, now);
+            await raiseBillingActionInTx(tx, {
+                organizationId: c.organizationId,
+                code: "saroh_charge_step_requeued",
+                refs: { charge: c.id, bill: c.billId },
+                note: `The ${step} step of bill ${c.billId}'s autopay charge was lost, so Saroh queued it again. If it's too late to charge, the bill goes out as a pay link by itself. Never charge by hand.`,
+                dedupeKey: `saroh_charge_step_requeued:charge:${c.id}:${step}`,
+            });
+        });
+        return true;
+    }
+
     private async stuckCharge(
-        c: Awaited<ReturnType<typeof prisma.sarohCharge.findMany>>[number],
+        c: Awaited<ReturnType<typeof prisma.sarohCharge.findMany>>[number] & {
+            bill: { cycleStart: Date };
+        },
         now: Date,
     ): Promise<void> {
         const method = (c.method ?? "").toLowerCase();
+        if (c.status === "CREATED") {
+            await this.requeueLostStep(c, now);
+            return;
+        }
         if (c.status === "ORDERED") {
+            if (await this.requeueLostStep(c, now)) return;
             if (
                 c.debitAfter &&
                 c.debitAfter.getTime() + HOUR_MS < now.getTime()
@@ -584,7 +709,11 @@ export class RenewalSweepHandler {
                 this.logger.error(
                     `saroh_charge_stuck step=DEBIT charge=${c.id}`,
                 );
-                await prisma.$transaction((tx) => outcomeUnknownInTx(tx, c));
+                // A LOOK settles it, a debit never taken included (`DEBIT_UNANSWERED_MS`).
+                await prisma.$transaction(async (tx) => {
+                    await enqueueRenewalChargeInTx(tx, c, "LOOK", now);
+                    await outcomeUnknownInTx(tx, c);
+                });
             }
         }
     }

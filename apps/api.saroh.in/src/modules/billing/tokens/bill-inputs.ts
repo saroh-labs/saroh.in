@@ -20,6 +20,10 @@ import {
 } from "@saroh/pricing-catalog";
 
 import { stateCode } from "../../invoices/gst-states";
+import {
+    hadPaidPlanOrLaunchOffer,
+    LAUNCH_OFFER_USED_ELSEWHERE,
+} from "../../pricing/coupons.service";
 import { LAUNCH_OFFER_REASON } from "../../waitlist/launch-offer";
 import type { IstDay } from "../bill-dates";
 import {
@@ -160,7 +164,7 @@ async function creditedInTx(
     organizationId: string,
     stream: BillStream,
     day: IstDay,
-): Promise<CreditedBill | null> {
+): Promise<(CreditedBill & { anchorDay: number }) | null> {
     const at = new Date(`${day}T00:00:00.000Z`);
     const bill = await tx.sarohBill.findFirst({
         where: {
@@ -185,6 +189,7 @@ async function creditedInTx(
         cycleEnd: dayColumn(bill.cycleEnd),
         creditBasis: frozen.creditBasis,
         supply: supplyOf(bill),
+        anchorDay: bill.anchorDay,
     };
 }
 
@@ -339,8 +344,25 @@ export async function billInputsInTx(
     let creditDropped: BillInputsContext["creditDropped"] = null;
     let supply = profileSupply;
     if (kind === "CHANGE") {
-        credited = await creditedInTx(tx, organizationId, stream, cycleStart);
-        if (credited) supply = credited.supply;
+        const found = await creditedInTx(
+            tx,
+            organizationId,
+            stream,
+            cycleStart,
+        );
+        if (found) {
+            const { anchorDay: creditedAnchor, ...rest } = found;
+            credited = rest;
+            supply = found.supply;
+            // Rule 1a keeps the paid year's end, so it keeps that year's anchor too.
+            if (
+                stream === "PLAN" &&
+                cycle === "year" &&
+                found.cycle === "year"
+            ) {
+                anchorDay = creditedAnchor;
+            }
+        }
     } else if (merge) {
         credited = await creditedInTx(tx, organizationId, "ADDONS", cycleStart);
         if (credited && !sameSupply(credited.supply, profileSupply)) {
@@ -386,6 +408,19 @@ export async function billInputsInTx(
                 message: `Coupon ${request.couponCode} can't be used.`,
                 details: { field: "coupon" },
             });
+        }
+        // An automatic coupon's code typed: the old path's rule, first paid plan only (F8).
+        if (typed.automatic && kind === "FIRST") {
+            const had = await hadPaidPlanOrLaunchOffer(organizationId);
+            if (had) {
+                throw new ConflictException({
+                    message:
+                        had === "other"
+                            ? LAUNCH_OFFER_USED_ELSEWHERE
+                            : `Coupon ${typed.code} is for businesses starting their first paid plan.`,
+                    details: { field: "coupon" },
+                });
+            }
         }
         coupon = {
             couponId: typed.id,

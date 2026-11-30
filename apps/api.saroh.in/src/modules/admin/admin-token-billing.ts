@@ -221,6 +221,7 @@ export async function tokenBillingOf(
             prisma.sarohBillAdjustment.findMany({
                 where: { organizationId },
                 orderBy: { createdAt: "desc" },
+                take: 50,
                 include: { bill: { select: { cycleStart: true } } },
             }),
             prisma.sarohCharge.findMany({

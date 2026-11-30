@@ -142,6 +142,7 @@ describe("/api/shell", () => {
             "sites",
             "stockTracked",
             "storefronts",
+            "tokenBilling",
             "websiteArea",
         ]);
         // A site is its name and id: no style, no publication.

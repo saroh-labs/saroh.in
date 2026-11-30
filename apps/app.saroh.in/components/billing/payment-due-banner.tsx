@@ -1,6 +1,7 @@
 import { Button } from "@saroh/ui/button";
 import { IntentLink } from "@saroh/ui/intent-link";
 import { Notice } from "@saroh/ui/notice";
+import { usePathname } from "next/navigation";
 
 import { ViewerDate } from "@/components/shared/dates/viewer-date";
 import type { BillingAccessView } from "@/lib/billing/access";
@@ -63,6 +64,9 @@ export function PaymentDueBanner(props: Props) {
  * how some businesses pay.
  */
 function BillBanner({ why, words, action }: TokenBanner) {
+    const href = action === "pay" ? PAY_DUE_HREF : SET_UP_HREF;
+    // On Plan and billing itself a plain hash link fires hashchange, which opens the sheet.
+    const here = usePathname() === href.split("#")[0];
     return (
         <Notice
             tone="warning"
@@ -80,11 +84,15 @@ function BillBanner({ why, words, action }: TokenBanner) {
                     size="sm"
                     className="shrink-0 max-sm:min-h-11 max-sm:w-full"
                 >
-                    <IntentLink
-                        href={action === "pay" ? PAY_DUE_HREF : SET_UP_HREF}
-                    >
-                        {action === "pay" ? "Pay now" : "Set up autopay"}
-                    </IntentLink>
+                    {here ? (
+                        <a href={`#${href.split("#")[1]}`}>
+                            {action === "pay" ? "Pay now" : "Set up autopay"}
+                        </a>
+                    ) : (
+                        <IntentLink href={href}>
+                            {action === "pay" ? "Pay now" : "Set up autopay"}
+                        </IntentLink>
+                    )}
                 </Button>
             </div>
         </Notice>

@@ -15,7 +15,10 @@ import {
 } from "@/lib/saroh-billing/token-fixtures.test-data";
 import { paySheet } from "@/lib/saroh-billing/token-view";
 
-import { CARD_NEEDS_PHONE_HERE, PaySheet } from "./pay-sheet";
+import { confirmCheckoutAction } from "@/lib/saroh-billing/billing-actions";
+import { showError, showInfo, showSuccess } from "@saroh/ui/toast";
+
+import { BILL_WAITING, CARD_NEEDS_PHONE_HERE, PaySheet } from "./pay-sheet";
 
 vi.mock("@/lib/query/invalidate", () => ({ afterSettingsSave: vi.fn() }));
 vi.mock("@/lib/saroh-billing/billing-actions", () => ({
@@ -148,6 +151,92 @@ describe("PaySheet (U11, board 6 frame 2)", () => {
         expect(radio("Pay and set up autopay")).toBeUndefined();
         expect(submit().textContent).toContain("Pay ₹98.24");
         expect(submit().textContent).not.toContain("set up autopay");
+    });
+
+    describe("after Razorpay's window says paid, only the confirm's answer is said", () => {
+        async function payOnce() {
+            pay.mockResolvedValue({
+                ok: true,
+                data: { provider: "RAZORPAY", keyId: "k", orderId: "o" },
+            });
+            openWindow.mockResolvedValue("paid");
+            openSheet();
+            await act(async () => {
+                submit().click();
+                await new Promise((r) => setTimeout(r, 0));
+            });
+        }
+        const said = () =>
+            [
+                ...vi.mocked(showSuccess).mock.calls,
+                ...vi.mocked(showError).mock.calls,
+                ...vi.mocked(showInfo).mock.calls,
+            ].map((c) => String(c[0]));
+
+        it("completed: the API's one message, no second 'Paid' toast", async () => {
+            vi.mocked(confirmCheckoutAction).mockResolvedValueOnce({
+                ok: true,
+                data: {
+                    state: "completed",
+                    plan: null,
+                    startAt: null,
+                    message: "Done. Next bill on 16 Aug.",
+                },
+            });
+            await payOnce();
+            expect(said()).toEqual(["Done. Next bill on 16 Aug."]);
+        });
+
+        it("failed (a refund): its words, never 'Paid'", async () => {
+            vi.mocked(confirmCheckoutAction).mockResolvedValueOnce({
+                ok: true,
+                data: {
+                    state: "failed",
+                    plan: null,
+                    startAt: null,
+                    message:
+                        "This checkout had closed before the payment arrived, so it will be refunded.",
+                },
+            });
+            await payOnce();
+            expect(said()).toEqual([
+                "This checkout had closed before the payment arrived, so it will be refunded.",
+            ]);
+        });
+
+        it("failed with no words: a bill's words, not 'choose the plan again'", async () => {
+            vi.mocked(confirmCheckoutAction).mockResolvedValueOnce({
+                ok: true,
+                data: { state: "failed", plan: null, startAt: null },
+            });
+            await payOnce();
+            expect(said()).toEqual([
+                "The payment didn't go through, so this bill is still open.",
+            ]);
+        });
+
+        it("still waiting: the waiting words, never 'Paid'", async () => {
+            vi.useFakeTimers({ shouldAdvanceTime: true });
+            try {
+                vi.mocked(confirmCheckoutAction).mockResolvedValue({
+                    ok: true,
+                    data: { state: "waiting", plan: null, startAt: null },
+                });
+                pay.mockResolvedValue({
+                    ok: true,
+                    data: { provider: "RAZORPAY", keyId: "k", orderId: "o" },
+                });
+                openWindow.mockResolvedValue("paid");
+                openSheet();
+                await act(async () => {
+                    submit().click();
+                    await vi.runAllTimersAsync();
+                });
+                expect(said()).toEqual([BILL_WAITING]);
+            } finally {
+                vi.useRealTimers();
+            }
+        });
     });
 
     it("only an India monthly bill under the top step offers autopay", () => {

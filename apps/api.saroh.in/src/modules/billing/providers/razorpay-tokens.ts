@@ -2,6 +2,7 @@ import { Logger } from "@nestjs/common";
 
 import type { FeatureFlagService } from "../../feature-flags/feature-flags.service";
 import { FlagKey } from "../../feature-flags/flags";
+import { providerCallSignal } from "../../payments/providers/provider-call";
 import type {
     MandateMethod,
     ProviderCredentials,
@@ -21,6 +22,7 @@ import type {
     TokenChargeInput,
     TokenChargeResult,
     TokenMethod,
+    TokenPaymentFacts,
     TokenSetupInput,
     TokenSetupResult,
 } from "./billing-provider.port";
@@ -70,6 +72,8 @@ export class BillingTokenError extends BillingProviderError {
 
 const SAROH_BILLING_TOKENS = FlagKey.SAROH_BILLING_TOKENS;
 
+const RAZORPAY_API = "https://api.razorpay.com/v1";
+
 /** Razorpay's reason when a debit is over the token's `max_amount`. */
 const ABOVE_MAX_REASON = "amount_exceeds_maximum_amount_allowed";
 
@@ -87,7 +91,83 @@ export class SarohRazorpayTokens implements BillingTokenCapability {
         private readonly flags: Pick<FeatureFlagService, "isEnabled">,
         private readonly rp: RazorpayMandates = new RazorpayMandates(),
         private readonly now: () => Date = () => new Date(),
+        private readonly baseUrl: string = RAZORPAY_API,
     ) {}
+
+    async paymentFacts(input: {
+        organizationId: string;
+        providerPaymentId: string;
+    }): Promise<TokenPaymentFacts> {
+        const credentials = keys();
+        return mapped("payment facts", async () => {
+            const p = await this.get(
+                "payment facts",
+                credentials,
+                `/payments/${encodeURIComponent(input.providerPaymentId)}`,
+            );
+            const text = (v: unknown) =>
+                typeof v === "string" && v ? v : null;
+            const method = text(p.method)?.toLowerCase() ?? null;
+            return {
+                currency: text(p.currency),
+                international:
+                    typeof p.international === "boolean"
+                        ? p.international
+                        : null,
+                baseAmount:
+                    typeof p.base_amount === "number" &&
+                    Number.isInteger(p.base_amount)
+                        ? p.base_amount
+                        : null,
+                baseCurrency: text(p.base_currency),
+                method: method && /^[a-z_]{1,30}$/.test(method) ? method : null,
+            };
+        });
+    }
+
+    /** One authenticated GET on Saroh's keys; never its body or a key in an error. */
+    private async get(
+        what: string,
+        credentials: ProviderCredentials,
+        path: string,
+    ): Promise<Record<string, unknown>> {
+        let res: Response;
+        try {
+            res = await fetch(`${this.baseUrl}${path}`, {
+                method: "GET",
+                headers: {
+                    Authorization: `Basic ${Buffer.from(`${credentials.keyId}:${credentials.keySecret}`).toString("base64")}`,
+                },
+                signal: providerCallSignal(),
+            });
+        } catch {
+            throw new MandateCallError(
+                `Razorpay ${what} failed: network error`,
+                "UNKNOWN",
+            );
+        }
+        let json: Record<string, unknown> | null = null;
+        try {
+            const parsed: unknown = await res.json();
+            if (parsed && typeof parsed === "object") {
+                json = parsed as Record<string, unknown>;
+            }
+        } catch {
+            json = null;
+        }
+        if (res.ok && json) return json;
+        if (res.ok) {
+            throw new MandateCallError(
+                `Razorpay ${what} failed: unreadable response`,
+                "UNKNOWN",
+            );
+        }
+        this.logger.warn(`Razorpay ${what} failed with HTTP ${res.status}`);
+        throw new MandateCallError(
+            `Razorpay ${what} failed (HTTP ${res.status})`,
+            res.status === 429 || res.status >= 500 ? "UNKNOWN" : "REFUSED",
+        );
+    }
 
     async createSetup(input: TokenSetupInput): Promise<TokenSetupResult> {
         await this.flagOn(input.organizationId);

@@ -211,8 +211,9 @@ export function tokenNotes(
             ),
         );
     }
-    const auto = (plan ?? packs)?.autopay;
-    const on = plan ?? packs;
+    // The bill autopay pays, as the Autopay row picks it: a yearly plan's packs.
+    const on = plan?.payLinkReason === "YEARLY" ? packs : (plan ?? packs);
+    const auto = on?.autopay;
     if (on && auto && !payable(on) && autopayApplies(on)) {
         const day = dayText(on.renewsOn, s.today);
         if (auto.state === "BELOW_BILL") {
@@ -478,7 +479,8 @@ export function autopayRow(
         return {
             kind: "paused",
             method: token?.method ?? null,
-            lead: "You paused autopay in your UPI app. Set it up again, or pay each bill when we email it.",
+            // Board 1: the note says it was paused; the row says when the bill comes.
+            lead: `Autopay is off. We'll email you a bill to pay on ${day}.`,
             hint: null,
             tail: "",
             sub: null,
@@ -512,6 +514,23 @@ export function autopayRow(
             sub: approveLine(token.limitPaise),
             replacing: null,
             action: null,
+            turnOff: null,
+        };
+    }
+    // A current token that can't pay this bill: the bill goes by email unless it's set up again.
+    if (state === "BELOW_BILL" || state === "EXPIRES_BEFORE_RENEWAL") {
+        return {
+            kind: "off",
+            method: token.method,
+            lead: `${method} `,
+            hint: token.hint,
+            tail: limit,
+            sub:
+                state === "BELOW_BILL"
+                    ? `Your next bill is above this limit, so we'll email it to pay on ${day} unless you approve a higher one.`
+                    : `This card expires before ${day}, so we'll email you the bill unless you set up autopay again.`,
+            replacing: null,
+            action: "setUp",
             turnOff: null,
         };
     }

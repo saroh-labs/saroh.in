@@ -220,6 +220,10 @@ describe("Cancel plan on Saroh's own bills (U11, board 12)", () => {
             },
         });
         const text = dialog()?.textContent ?? "";
+        // Board 12: "Choose Free", never "Cancel plan", beside Turn off autopay (R30).
+        expect(text).toContain("Choose Free");
+        expect(buttonNamed("Choose Free", dialog())).toBeTruthy();
+        expect(text).not.toContain("Cancel your plan?");
         expect(text).toContain(
             "Plan B stays until 12 Nov 2031, then Plan A. Autopay stops now and nothing more is charged. Packs end with the plan. Payments aren't refunded.",
         );

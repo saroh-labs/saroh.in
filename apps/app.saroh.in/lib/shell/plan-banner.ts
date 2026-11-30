@@ -22,12 +22,14 @@ const TOKEN_RANK: Record<TokenBanner["why"], number> = {
 
 export function shellBanner(input: {
     closing: boolean;
+    /** Saroh's own bills. Off, closing hides nothing: the old path's banners are drawn as before. */
+    tokenBilling?: boolean;
     token: TokenBanner | null;
     paymentDue: boolean;
     planEnding: boolean;
 }): ShellBanner {
     const shown: [ShellBanner, number][] = [
-        ["closing", input.closing ? 1 : Infinity],
+        ["closing", input.closing && input.tokenBilling ? 1 : Infinity],
         ["paymentDue", input.paymentDue ? 2 : Infinity],
         ["token", input.token ? TOKEN_RANK[input.token.why] : Infinity],
         ["planEnding", input.planEnding ? 12 : Infinity],

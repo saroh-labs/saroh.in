@@ -271,7 +271,9 @@ export async function lapseDueBillInTx(
         bill.collectBy !== "PAY_LINK" ||
         !bill.dueAt ||
         bill.dueAt > now ||
-        bill.charges.some(heldCollecting)
+        bill.charges.some(heldCollecting) ||
+        // A payment taken and left open in Needs action never ends the plan.
+        bill.charges.some((c) => c.status === "CAPTURED")
     ) {
         return false;
     }

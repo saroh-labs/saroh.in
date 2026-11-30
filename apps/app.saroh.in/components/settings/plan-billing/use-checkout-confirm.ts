@@ -22,7 +22,11 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * the plan now, starting on a date, or declined. Still waiting after the
  * last try is said on the page, never as a reason to pay again.
  */
-export function useCheckoutConfirm(planName: string) {
+export function useCheckoutConfirm(
+    planName: string,
+    /** What a declined payment says when the API gives no words (a bill isn't a plan to choose again). */
+    failedWords?: { lead: string; detail: string },
+) {
     const [phase, setPhase] = useState<ConfirmPhase>("idle");
     const busy = useRef(false);
     // The payment the API offers next (U16: a yearly plan's packs), read once.
@@ -72,10 +76,17 @@ export function useCheckoutConfirm(planName: string) {
                                     : `${name} is set up, as you approved.`,
                             );
                         } else if (state === "failed") {
-                            showError(
-                                `The payment for ${name} didn't go through, so nothing changed.`,
-                                "Choose the plan again to try once more.",
-                            );
+                            // The API's own words first (a refund it claimed).
+                            const said = res.ok ? res.data.message : null;
+                            if (said) showError(said);
+                            else if (failedWords) {
+                                showError(failedWords.lead, failedWords.detail);
+                            } else {
+                                showError(
+                                    `The payment for ${name} didn't go through, so nothing changed.`,
+                                    "Choose the plan again to try once more.",
+                                );
+                            }
                         }
                         return state;
                     }
@@ -87,7 +98,7 @@ export function useCheckoutConfirm(planName: string) {
                 busy.current = false;
             }
         },
-        [planName],
+        [planName, failedWords],
     );
 
     return { phase, confirm, takeNext };

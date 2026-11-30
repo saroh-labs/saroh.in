@@ -66,8 +66,7 @@ const input: CatalogInput = {
             autopayStepPaise: 1_00_000,
         },
         // Shown here so development sees it; production's catalogue has it
-        // hidden until the owner switches it in admin. Cells are Pro's with
-        // higher limits (added below), and no yearly price.
+        // hidden. Cells are Pro's with higher limits (added below).
         {
             id: "max",
             name: "Max",

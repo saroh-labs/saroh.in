@@ -141,6 +141,7 @@ export function ShellPlanBanners({ closing = false }: { closing?: boolean }) {
     // One plan banner at a time, in U2's order (U11); closing is drawn above.
     const shown = shellBanner({
         closing,
+        tokenBilling: settings.tokenBilling ?? false,
         token: settings.sarohBill ?? null,
         paymentDue: Boolean(settings.paymentDue),
         planEnding: Boolean(settings.planEnding),

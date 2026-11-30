@@ -149,6 +149,8 @@ export class AdminOverridesService {
         },
     ): Promise<WrittenOverride> {
         const reason = requireReason(command.reason);
+        // DEC-283: never on a business the staff member belongs to.
+        await assertNotOwnBusiness(command.staff, command.organizationId);
         const expiresAt = endDate(command.expiresAt, false);
         const access = await this.catalogueAccess(command.organizationId);
         const row = access.catalog.modules.find(
@@ -240,6 +242,8 @@ export class AdminOverridesService {
         },
     ): Promise<WrittenOverride & { startsAt: Date | null }> {
         const reason = requireReason(command.reason);
+        // DEC-283: never on a business the staff member belongs to.
+        await assertNotOwnBusiness(command.staff, command.organizationId);
         const expiresAt = endDate(command.expiresAt, false);
         if (!Number.isInteger(command.pricePaise) || command.pricePaise < 0) {
             throw new BadRequestException("A price is whole paise, 0 or more.");
@@ -279,7 +283,6 @@ export class AdminOverridesService {
             });
             return { ...written, startsAt: null };
         }
-        await assertNotOwnBusiness(command.staff, command.organizationId);
         const now = command.now ?? new Date();
         return prisma.$transaction(async (tx) => {
             const start = await tokenPriceStartInTx(tx, {
@@ -360,6 +363,8 @@ export class AdminOverridesService {
         command: OperatorCommand & { planKey: string; expiresAt: string },
     ): Promise<WrittenOverride> {
         const reason = requireReason(command.reason);
+        // DEC-283: never on a business the staff member belongs to.
+        await assertNotOwnBusiness(command.staff, command.organizationId);
         const expiresAt = endDate(command.expiresAt, true);
         const resolved = await this.access.resolve(command.organizationId);
         const catalog =
@@ -425,6 +430,8 @@ export class AdminOverridesService {
      */
     async removeOverride(command: OperatorCommand & { overrideId: string }) {
         const reason = requireReason(command.reason);
+        // DEC-283: never on a business the staff member belongs to.
+        await assertNotOwnBusiness(command.staff, command.organizationId);
         return prisma.$transaction(async (tx) => {
             await organizationOrThrow(tx, command.organizationId);
             const row = await tx.entitlementOverride.findFirst({

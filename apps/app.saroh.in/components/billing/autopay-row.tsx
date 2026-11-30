@@ -4,7 +4,7 @@ import { Badge } from "@saroh/ui/badge";
 import { Button } from "@saroh/ui/button";
 import { RadioCards } from "@saroh/ui/choice-group";
 import { ConfirmDialog } from "@saroh/ui/confirm-dialog";
-import { showError, showSuccess } from "@saroh/ui/toast";
+import { showError, showInfo } from "@saroh/ui/toast";
 import { CreditCard, LoaderCircle, Mail, Smartphone } from "lucide-react";
 import { useEffect, useState } from "react";
 
@@ -24,6 +24,16 @@ import type { AutopayRowView } from "@/lib/saroh-billing/token-view";
 import { SET_UP_HREF } from "@/lib/saroh-billing/token-view";
 
 export type AutopayMethod = "UPI" | "CARD";
+
+/** The check paid in Razorpay's window but not confirmed yet. */
+const SETUP_WAITING =
+    "We're checking with Razorpay. Autopay shows here once your bank or UPI app confirms it.";
+
+/** A setup's check declined: nothing to choose again. */
+const SETUP_FAILED = {
+    lead: "Autopay wasn't set up, so nothing changed.",
+    detail: "Set up autopay to try once more.",
+};
 
 /** UPI first (owner, 29 Nov). */
 export const METHOD_CHOICES = [
@@ -48,7 +58,7 @@ export function AutopayRow({
     const [turningOff, setTurningOff] = useState(false);
     const [settingUp, setSettingUp] = useState(false);
     const [method, setMethod] = useState<AutopayMethod>("UPI");
-    const { confirm } = useCheckoutConfirm("Autopay");
+    const { confirm } = useCheckoutConfirm("Autopay", SETUP_FAILED);
     const may = canChange && row.action !== null;
 
     useEffect(() => {
@@ -71,8 +81,9 @@ export function AutopayRow({
                 returned = r;
             }).then(async (outcome) => {
                 if (outcome === "paid") {
-                    await confirm(4, undefined, returned);
-                    if (res.data.message) showSuccess(res.data.message);
+                    // The confirm says the outcome once; still waiting is said here.
+                    const state = await confirm(4, undefined, returned);
+                    if (state === "waiting") showInfo(SETUP_WAITING);
                     afterSettingsSave();
                 } else if (outcome === "closed") {
                     showError(NOT_FINISHED);

@@ -341,7 +341,10 @@ export class AdminOrganizationOverviewService {
             : null;
 
         const effective = effectivePlan(access);
-        const price = rows.find((r) => r.kind === "price");
+        // The price charged now: a custom price not started yet isn't it.
+        const price = rows.find(
+            (r) => r.kind === "price" && (!r.startsAt || r.startsAt <= now),
+        );
         const catalogue = access.source === "catalogue" ? access : null;
 
         return {

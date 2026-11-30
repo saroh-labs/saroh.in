@@ -184,6 +184,7 @@ describe("the shell's plan banners (U11): one at a time", () => {
     it("a bill to pay beats the plan ending; closing beats both", async () => {
         const both = {
             planEnding: ending,
+            tokenBilling: true,
             sarohBill: {
                 why: "billToPay",
                 words: "Your Saroh bill is ready. Pay ₹98.24 by 16 Jul.",

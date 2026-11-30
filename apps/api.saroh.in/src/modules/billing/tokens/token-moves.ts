@@ -159,7 +159,14 @@ export async function cancelPendingInTx(
     }
     await tx.subscription.update({
         where: { id: sub.id },
-        data: { pendingPlanId: null, pendingFrom: null },
+        data: {
+            pendingPlanId: null,
+            pendingFrom: null,
+            // A move to Free called off too; its token stays ended (R30), so the
+            // next bill is one to pay until autopay is set up again.
+            cancelAtPeriodEnd: false,
+            freeChosenAt: null,
+        },
     });
     // Back to the yearly bill to pay, as the renewal freeze would choose (U8).
     await refreezeOpenBillsInTx(

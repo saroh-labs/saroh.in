@@ -896,6 +896,36 @@ export class SarohInvoicesService {
      * `refuseChargeInTx` refused it (raised in Needs action; the bill stays
      * OPEN).
      */
+    /**
+     * Whether a payment for this bill would have its invoice refused
+     * (`refuseChargeInTx`, raised in Needs action), asked before anything
+     * of the bill is applied (review 30 Nov). Writes only the action row.
+     */
+    async refuseBillPaymentInTx(
+        tx: Tx,
+        bill: {
+            id: string;
+            organizationId: string;
+            currency: string;
+            taxType: string;
+        },
+        payment: { providerPaymentId: string | null; facts?: PaymentFacts },
+    ): Promise<boolean> {
+        return refuseChargeInTx(
+            tx,
+            {
+                organizationId: bill.organizationId,
+                chargeKey: `bill:${bill.id}`,
+                providerPaymentId: payment.providerPaymentId,
+                providerSubscriptionId: null,
+                payment: payment.facts,
+            },
+            bill.currency,
+            bill.taxType === "EXPORT",
+            this.sellerNow(),
+        );
+    }
+
     async invoiceFromBillInTx(
         tx: Tx,
         billId: string,
@@ -1311,7 +1341,14 @@ export function paymentOf(event: ParsedBillingEvent): PaymentFacts {
  */
 async function refuseChargeInTx(
     tx: Tx,
-    charge: ChargeToInvoice,
+    charge: Pick<
+        ChargeToInvoice,
+        | "organizationId"
+        | "chargeKey"
+        | "providerPaymentId"
+        | "providerSubscriptionId"
+        | "payment"
+    >,
     currency: string,
     exporting: boolean,
     seller: SarohSeller,

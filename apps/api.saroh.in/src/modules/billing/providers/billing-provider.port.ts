@@ -672,7 +672,26 @@ export interface FoundTokenCharge {
     currency?: string | null;
 }
 
+/**
+ * A captured payment's money facts, read from Razorpay for the confirm and
+ * reconcile paths, so they decide an invoice as the webhook's facts do
+ * (review 30 Nov; stage 9, KTD5). Null where Razorpay doesn't say.
+ */
+export interface TokenPaymentFacts {
+    currency: string | null;
+    international: boolean | null;
+    baseAmount: number | null;
+    baseCurrency: string | null;
+    /** Lower case (upi, card, ...), only when code-shaped. */
+    method: string | null;
+}
+
 export interface BillingTokenCapability {
+    /** One payment's facts (`GET /payments/:id`); read-only. */
+    paymentFacts(input: {
+        organizationId: string;
+        providerPaymentId: string;
+    }): Promise<TokenPaymentFacts>;
     createSetup(input: TokenSetupInput): Promise<TokenSetupResult>;
     createBillOrder(
         input: BillOrderInput,

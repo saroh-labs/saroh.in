@@ -24,6 +24,7 @@ import { SarohInvoicesService } from "../saroh-invoices.service";
 import type { CapturedPayment } from "./bill-capture";
 import { applyBillCaptureInTx, applyFreeBillInTx } from "./bill-capture";
 import type { BillInputsRequest } from "./bill-inputs";
+import { lapseDueBillInTx } from "./bill-to-pay";
 import type { ChooseCollection, FreezeResult } from "./bills";
 import { freezeBillInTx } from "./bills";
 
@@ -295,6 +296,93 @@ describe("applyBillCaptureInTx (billing map U4)", () => {
                 where: { id: frozen.bill.id },
             }),
         ).toMatchObject({ status: "OPEN", invoiceId: null });
+    });
+
+    it("an invoice that would be refused moves nothing: the bill stays open, never lapses, the plan unmoved (review 30 Nov)", async () => {
+        const b = await juneInOffer();
+        const frozen = await freeze(
+            {
+                organizationId: b.organizationId,
+                kind: "RENEWAL",
+                stream: "PLAN",
+            },
+            payLink,
+        );
+        const order = await ordered(frozen);
+        const facts = {
+            currency: "USD",
+            international: true,
+            baseAmount: null,
+            baseCurrency: null,
+        };
+        expect(
+            await pay(order, {
+                amountPaise: await total(frozen.bill.id),
+                via: "WEBHOOK",
+                facts,
+            }),
+        ).toEqual({ outcome: "MISMATCH", billId: frozen.bill.id });
+        expect(
+            await prisma.subscription.findUniqueOrThrow({
+                where: { id: b.subscriptionId },
+            }),
+        ).toMatchObject({ currentPeriodEnd: istStartOf("2030-07-01") });
+        expect(
+            await prisma.billingAction.count({
+                where: {
+                    organizationId: b.organizationId,
+                    code: "billing_payment_currency_mismatch",
+                },
+            }),
+        ).toBe(1);
+        // Past its due date it never lapses: money was taken.
+        expect(
+            await prisma.$transaction((tx) =>
+                lapseDueBillInTx(tx, frozen.bill.id, istStartOf("2030-07-20")),
+            ),
+        ).toBe(false);
+        expect(
+            await prisma.sarohBill.findUniqueOrThrow({
+                where: { id: frozen.bill.id },
+            }),
+        ).toMatchObject({ status: "OPEN", invoiceId: null });
+    });
+
+    it("applied by confirm first, the webhook's facts still raise the refusal (review 30 Nov)", async () => {
+        const b = await juneInOffer();
+        const frozen = await freeze(
+            {
+                organizationId: b.organizationId,
+                kind: "RENEWAL",
+                stream: "PLAN",
+            },
+            payLink,
+        );
+        const order = await ordered(frozen);
+        const amountPaise = await total(frozen.bill.id);
+        expect((await pay(order, { amountPaise })).outcome).toBe("APPLIED");
+        expect(
+            (
+                await pay(order, {
+                    amountPaise,
+                    via: "WEBHOOK",
+                    facts: {
+                        currency: "USD",
+                        international: true,
+                        baseAmount: null,
+                        baseCurrency: null,
+                    },
+                })
+            ).outcome,
+        ).toBe("ALREADY_APPLIED");
+        expect(
+            await prisma.billingAction.count({
+                where: {
+                    organizationId: b.organizationId,
+                    code: "billing_payment_currency_mismatch",
+                },
+            }),
+        ).toBe(1);
     });
 
     it("a profile's state moved between freeze and capture: invoiced as frozen, raised", async () => {

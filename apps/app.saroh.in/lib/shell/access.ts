@@ -109,6 +109,7 @@ export async function readShellSettings(): Promise<ShellSettings> {
                       now: new Date(),
                   })
                 : null,
+        tokenBilling: nextBills?.collection === "TOKENS",
         planEnding: billing?.planEnding ?? null,
         paused,
         accountManager,

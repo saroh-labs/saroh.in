@@ -38,6 +38,8 @@ export interface ShellSettings {
     paymentDue: BillingAccessView["paymentDue"] | null;
     /** Saroh's own bills' banner (U11): the first true one, or null. */
     sarohBill: TokenBanner | null;
+    /** On Saroh's own bills (switch on): only then does closing hide the plan banners. */
+    tokenBilling?: boolean;
     planEnding: BillingAccessView["planEnding"] | null;
     paused: PausedView | null;
     accountManager: AccountManager | null;

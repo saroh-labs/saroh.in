@@ -71,11 +71,11 @@ export function CancelPlan({ offer }: { offer: CancelOffer }) {
                 today: localDateKey(new Date(), BILL_ZONE),
             });
             setWords({
-                title: "Cancel your plan?",
+                title: "Choose Free",
                 lead: [said.lead, ...said.notes].join(" "),
                 iso: null,
                 tail: "",
-                confirm: "Cancel plan",
+                confirm: "Choose Free",
                 keep: `Keep ${offer.planName}`,
             });
             return;
@@ -102,7 +102,7 @@ export function CancelPlan({ offer }: { offer: CancelOffer }) {
         if (res.data.kind === "TOKENS") {
             afterSettingsSave();
             showSuccess(
-                `Plan cancelled. ${tokenDoneWords(res.data.result, offer.freePlanName, formatDay)}`,
+                `Free chosen. ${tokenDoneWords(res.data.result, offer.freePlanName, formatDay)}`,
             );
             return { ok: true };
         }

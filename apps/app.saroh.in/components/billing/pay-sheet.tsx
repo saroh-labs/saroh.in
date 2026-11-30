@@ -4,7 +4,7 @@ import { Button } from "@saroh/ui/button";
 import { RadioCards } from "@saroh/ui/choice-group";
 import { FormSheet } from "@saroh/ui/form-sheet";
 import { Notice } from "@saroh/ui/notice";
-import { showError, showSuccess } from "@saroh/ui/toast";
+import { showError, showInfo } from "@saroh/ui/toast";
 import { useEffect, useState } from "react";
 
 import { useCheckoutConfirm } from "@/components/settings/plan-billing/use-checkout-confirm";
@@ -23,6 +23,16 @@ import { METHOD_CHOICES } from "./autopay-row";
 import { BillRows } from "./next-bill";
 
 type Way = "once" | "autopay";
+
+/** A bill's payment declined: never "choose the plan again". */
+const BILL_FAILED = {
+    lead: "The payment didn't go through, so this bill is still open.",
+    detail: "Pay now to try once more, or use another way to pay.",
+};
+
+/** Paid in Razorpay's window but not confirmed yet: said, never a reason to pay again. */
+export const BILL_WAITING =
+    "We're checking your payment with Razorpay. You don't need to pay again.";
 
 /** A card set up with no phone on who Saroh bills: said before the button. */
 export const CARD_NEEDS_PHONE_HERE =
@@ -49,7 +59,7 @@ export function PaySheet({
     const [way, setWay] = useState<Way>("once");
     const [method, setMethod] = useState<AutopayMethod>("UPI");
     const [refused, setRefused] = useState<string | null>(null);
-    const { confirm } = useCheckoutConfirm("Saroh bill");
+    const { confirm } = useCheckoutConfirm("Saroh bill", BILL_FAILED);
     const setUp = refused ? null : sheet.setUp;
     const step = way === "autopay" ? setUp : null;
     const withAutopay = step !== null;
@@ -100,12 +110,9 @@ export function PaySheet({
                 (r) => (returned = r),
             );
             if (outcome === "paid") {
-                await confirm(8, undefined, returned);
-                showSuccess(
-                    withAutopay
-                        ? "Paid. Autopay is being set up. It's on once your bank or UPI app confirms it."
-                        : "Paid. Its invoice is under Invoices from Saroh.",
-                );
+                // The confirm says completed or failed itself, in the API's words.
+                const state = await confirm(8, undefined, returned);
+                if (state === "waiting") showInfo(BILL_WAITING);
                 close();
                 afterSettingsSave();
             } else if (outcome === "closed") {

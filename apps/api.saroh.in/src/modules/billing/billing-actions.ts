@@ -51,6 +51,10 @@ export const BILLING_ACTION_CODES = [
     // and a year-end merged bill collected without its packs' credit.
     "saroh_charge_outcome_unknown",
     "saroh_merge_credit_missed",
+    // Review fixes (30 Nov): a renewal step's job lost and queued again, and
+    // a paid bill whose follow-up (the autopay rules) failed after capture.
+    "saroh_charge_step_requeued",
+    "saroh_after_capture_failed",
     // Saroh's webhooks and tokens (billing map U9): notes naming another
     // bill, an old token Razorpay won't cancel, a dispute lost in part.
     "saroh_bill_order_mismatch",

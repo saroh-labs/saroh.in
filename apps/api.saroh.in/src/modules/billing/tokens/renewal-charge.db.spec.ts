@@ -8,7 +8,12 @@ import { prisma } from "@saroh/database";
 
 import { sampleIndiaCatalog } from "../../../../test/fixtures/bill-catalog";
 import type { TokenBusiness } from "../../../../test/fixtures/token-bills";
-import { installCatalogue } from "../../../../test/fixtures/token-bills";
+import {
+    installCatalogue,
+    payBillDirectly,
+    sampleBill,
+    storeBill,
+} from "../../../../test/fixtures/token-bills";
 import type { RenewalWorld } from "../../../../test/fixtures/token-renewals";
 import {
     chargeJobs,
@@ -20,7 +25,12 @@ import {
     renewalBills,
     renewalWorld,
 } from "../../../../test/fixtures/token-renewals";
-import { TOKEN_RAZORPAY_RETRIES } from "./renewal-charge.job";
+import { LOOK_TRIES } from "../../subscriptions/charge-job";
+import {
+    DEBIT_UNANSWERED_MS,
+    TOKEN_RAZORPAY_RETRIES,
+} from "./renewal-charge.job";
+import { afterBillCapturedOrRaise } from "./token-confirm";
 
 const VERSION = 821;
 const T2 = ist("2030-07-14");
@@ -257,5 +267,141 @@ describe("LOOK (billing map U8)", () => {
                 },
             }),
         ).toBe(1);
+    });
+});
+
+describe("a debit Razorpay never took (review 30 Nov)", () => {
+    /** DEBIT asked, no answer, and no payment at Razorpay at all. */
+    async function unanswered() {
+        const { b, bill, charge } = await ordered();
+        w.setNow(AFTER);
+        w.fake.tokens.failNext("charge", "UNKNOWN");
+        await w.charges.debit(charge.id, AFTER);
+        expect(await chargeOf(charge.id)).toMatchObject({ status: "UNKNOWN" });
+        return { b, billId: bill.id, chargeId: charge.id };
+    }
+
+    it("inside the window: still waiting, the bill still autopay", async () => {
+        const { billId, chargeId } = await unanswered();
+        expect(await w.charges.lookChargeOnce(chargeId, AFTER)).toBe("WAITING");
+        expect(await billOf(billId)).toMatchObject({ collectBy: "AUTOPAY" });
+    });
+
+    it("past the window (reconcile, the sweep): FAILED, and the bill a pay link", async () => {
+        const { billId, chargeId } = await unanswered();
+        const late = new Date(RENEWAL.getTime() + DEBIT_UNANSWERED_MS);
+        expect(await w.charges.lookChargeOnce(chargeId, late)).toBe("FAILED");
+        expect(await chargeOf(chargeId)).toMatchObject({
+            status: "FAILED",
+            failureReason: "debit_unanswered",
+        });
+        expect(await billOf(billId)).toMatchObject({
+            collectBy: "PAY_LINK",
+            payLinkReason: "FAILED",
+        });
+    });
+
+    it("the last LOOK settles it: FAILED, a pay link, no outcome-unknown row", async () => {
+        const { b, billId, chargeId } = await unanswered();
+        expect(await w.charges.look(chargeId, AFTER, LOOK_TRIES - 1)).toBe(
+            "FAILED",
+        );
+        expect(await billOf(billId)).toMatchObject({ collectBy: "PAY_LINK" });
+        expect(
+            await prisma.billingAction.count({
+                where: {
+                    organizationId: b.organizationId,
+                    code: "saroh_charge_outcome_unknown",
+                },
+            }),
+        ).toBe(0);
+    });
+});
+
+describe("a lost PREPARE or DEBIT job (review 30 Nov)", () => {
+    /** The step's job dead-lettered: nothing PENDING for the charge any more. */
+    const loseJobs = (organizationId: string) =>
+        prisma.job.updateMany({
+            where: { organizationId, type: "billing.renewal.charge" },
+            data: { status: "FAILED" },
+        });
+    const requeuedRows = (organizationId: string) =>
+        prisma.billingAction.count({
+            where: { organizationId, code: "saroh_charge_step_requeued" },
+        });
+
+    it("CREATED with no PREPARE job: PREPARE queued again, one Needs-action row", async () => {
+        const { b, charge } = await charged();
+        await loseJobs(b.organizationId);
+        const later = new Date(T2.getTime() + 2 * 60 * 60 * 1000);
+        await w.sweep.stuckCharges(later, {});
+        await w.sweep.stuckCharges(later, {});
+        const jobs = await chargeJobs(b.organizationId);
+        expect(jobs).toEqual([
+            expect.objectContaining({ step: "PREPARE", chargeId: charge.id }),
+        ]);
+        expect(await requeuedRows(b.organizationId)).toBe(1);
+        // The step runs as ever: an order, then its DEBIT.
+        await w.charges.prepare(charge.id, later);
+        expect(await chargeOf(charge.id)).toMatchObject({ status: "ORDERED" });
+    });
+
+    it("ORDERED with no DEBIT job: DEBIT queued again", async () => {
+        const { b, charge } = await ordered();
+        await loseJobs(b.organizationId);
+        const later = new Date(AFTER.getTime() + 2 * 60 * 60 * 1000);
+        await w.sweep.stuckCharges(later, {});
+        expect(await chargeJobs(b.organizationId)).toEqual([
+            expect.objectContaining({ step: "DEBIT", chargeId: charge.id }),
+        ]);
+        expect(await requeuedRows(b.organizationId)).toBe(1);
+    });
+
+    it("a step still queued, or not yet due: nothing queued again", async () => {
+        const { b } = await charged();
+        await w.sweep.stuckCharges(
+            new Date(T2.getTime() + 2 * 60 * 60 * 1000),
+            {},
+        );
+        expect(await chargeJobs(b.organizationId)).toHaveLength(1);
+        await loseJobs(b.organizationId);
+        await w.sweep.stuckCharges(ist("2030-07-13"), {});
+        expect(await chargeJobs(b.organizationId)).toEqual([]);
+        expect(await requeuedRows(b.organizationId)).toBe(0);
+    });
+});
+
+describe("a paid bill's follow-up that fails (review 30 Nov)", () => {
+    /** A PAID bill whose frozen JSON no longer parses, so the follow-up throws. */
+    async function brokenPaidBill(b: TokenBusiness) {
+        const bill = await storeBill(
+            b,
+            rows.get("b:month")!,
+            sampleBill({ kind: "FIRST" }),
+        );
+        await payBillDirectly(bill.id);
+        await prisma.sarohBill.update({
+            where: { id: bill.id },
+            data: { bill: {} },
+        });
+        return bill.id;
+    }
+
+    it("never throws; one Needs-action row per bill, a second bill not hidden by the first", async () => {
+        const b = await monthlyOnTokens(rows.get("b:month")!);
+        const one = await brokenPaidBill(b);
+        const two = await brokenPaidBill(b);
+        await afterBillCapturedOrRaise(one, T2);
+        await afterBillCapturedOrRaise(one, T2);
+        await afterBillCapturedOrRaise(two, T2);
+        const rowsRaised = await prisma.billingAction.findMany({
+            where: {
+                organizationId: b.organizationId,
+                code: "saroh_after_capture_failed",
+            },
+        });
+        expect(
+            rowsRaised.map((r) => (r.refs as { bill: string }).bill).sort(),
+        ).toEqual([one, two].sort());
     });
 });

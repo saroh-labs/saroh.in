@@ -78,7 +78,10 @@ describe("stateOfRefusal", () => {
         expect(stateOfRefusal(410, null)).toBe("expired");
         expect(stateOfRefusal(404, null)).toBe("expired");
         expect(stateOfRefusal(409, "renewal-in-flight")).toBe("collecting");
-        expect(stateOfRefusal(409, "bill-closed")).toBe("paid");
+        // Not OPEN may be cancelled or lapsed, so never "This bill is paid."
+        expect(stateOfRefusal(409, "bill-closed")).toBe("expired");
+        // Autopay takes this bill: nothing was attempted, so never "didn't go through".
+        expect(stateOfRefusal(409, "autopay-pays")).toBe("collecting");
         expect(stateOfRefusal(429, null)).toBe("failed");
     });
 });

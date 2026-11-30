@@ -155,6 +155,8 @@ export const BILLING_ACTION_CODES = [
     "saroh_bill_supply_changed",
     "saroh_charge_outcome_unknown",
     "saroh_merge_credit_missed",
+    "saroh_charge_step_requeued",
+    "saroh_after_capture_failed",
     "saroh_bill_order_mismatch",
     "saroh_token_cancel_stuck",
     "saroh_token_cancel_given_up",
@@ -402,6 +404,24 @@ const ACTION_WORDS: Record<BillingActionCode, ActionWords> = {
         fix: {
             kind: "resolve",
             label: "Add the credit on its Billing tab, then mark resolved",
+        },
+    },
+    saroh_charge_step_requeued: {
+        label: "Autopay charge step queued again",
+        what: "A step of this bill's autopay charge (making the order, or asking for the money) was lost, so Saroh queued it again; if it can't run in time the bill goes out as a pay link by itself; never charge by hand.",
+        tone: "warning",
+        fix: {
+            kind: "resolve",
+            label: "Check the bill on its Billing tab, then mark resolved",
+        },
+    },
+    saroh_after_capture_failed: {
+        label: "Paid bill's follow-up failed",
+        what: "This bill was paid and invoiced, but the step after its capture (the autopay rules: ending an old autopay, the year-end packs merge) failed and won't run again by itself; check the business's autopay and packs on its Billing tab.",
+        tone: "warning",
+        fix: {
+            kind: "resolve",
+            label: "Check autopay on its Billing tab, then mark resolved",
         },
     },
     saroh_bill_order_mismatch: {

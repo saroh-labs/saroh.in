@@ -14,6 +14,8 @@ import {
 import type { TokenBusiness } from "../../../../test/fixtures/token-bills";
 import {
     installCatalogue,
+    INTRA_29,
+    payBillDirectly,
     sampleBill,
     storeBill,
     tokenBusiness,
@@ -33,6 +35,8 @@ import {
 import { istStartOf } from "../bill-dates";
 import { MovesApplyHandler } from "../moves-apply.handler";
 import { closeOverduePayments } from "../payment-due";
+import type { PeriodBill } from "../period-bill";
+import { periodBillSchema } from "../period-bill";
 import { composeRenewalReminder } from "../renewal-reminder";
 import { applyBillCaptureInTx } from "./bill-capture";
 import { rebillLostDisputeInTx } from "./bill-to-pay";
@@ -720,6 +724,66 @@ describe("a yearly plan (billing map U8)", () => {
     });
 });
 
+describe("Y3: packs a move to yearly kept, never billed (review 30 Nov)", () => {
+    async function movedToYearly() {
+        const b = await monthlyOnTokens(rows.get("b:year")!, {
+            billingCycle: "year",
+            anchorDay: 2,
+            currentPeriodEnd: istStartOf("2031-07-02"),
+        });
+        await addPacks(b, 2);
+        // The yearly bill of the move, paid; its checkout window closes 3 Jul 00:30.
+        const moved = await storeBill(
+            b,
+            rows.get("b:year")!,
+            sampleBill({
+                kind: "FIRST",
+                cycle: "year",
+                cycleStart: "2030-07-02",
+                anchorDay: 2,
+                catalogueVersion: VERSION,
+            }),
+            { expiresAt: ist("2030-07-03", 0.5) },
+        );
+        await payBillDirectly(moved.id, ist("2030-07-02", 1));
+        return b;
+    }
+
+    it("inside the move's window the packs stay; after it, with no add-on bill, they end", async () => {
+        const b = await movedToYearly();
+        await sweepAt(ist("2030-07-02", 12));
+        expect((await subOf(b)).addons).toHaveLength(1);
+        await sweepAt(ist("2030-07-04", 1));
+        const sub = await subOf(b);
+        expect(sub.addons).toEqual([]);
+        expect(sub).toMatchObject({
+            status: "ACTIVE",
+            billingCycle: "year",
+            addonPeriodEnd: null,
+        });
+    });
+
+    it("an add-on bill still open: the packs wait for it", async () => {
+        const b = await movedToYearly();
+        await storeBill(
+            b,
+            rows.get("b:year")!,
+            sampleBill({
+                kind: "FIRST",
+                stream: "ADDONS",
+                cycle: "year",
+                cycleStart: "2030-07-02",
+                anchorDay: 2,
+                catalogueVersion: VERSION,
+                addons: [{ addonId: PACK, quantity: 2 }],
+            }),
+            { expiresAt: ist("2030-07-10") },
+        );
+        await sweepAt(ist("2030-07-04", 1));
+        expect((await subOf(b)).addons).toHaveLength(1);
+    });
+});
+
 describe("the two paths stay apart (billing map U8, switch points 4a and 4b)", () => {
     it("a business on SUBSCRIPTIONS is never picked; a TOKENS business is never moved by the old sweep or the old payment-due close", async () => {
         const old = await monthlyOnTokens(rows.get("b:month")!, {
@@ -777,6 +841,112 @@ describe("a lost dispute (billing map U8, R31)", () => {
                 rebillLostDisputeInTx(tx, bill!.id, now),
             ),
         ).toBeNull();
+    });
+});
+
+describe("a lost dispute bills the frozen bill again (review 30 Nov)", () => {
+    /** A paid bill `pb` credits, on `credited`'s invoice. */
+    async function creditOf(credited: { id: string; bill: unknown }) {
+        const inv = await prisma.sarohInvoice.findUniqueOrThrow({
+            where: { billId: credited.id },
+        });
+        const frozen = periodBillSchema.parse(credited.bill);
+        return {
+            billId: credited.id,
+            invoiceId: inv.id,
+            invoiceNumber: inv.number,
+            stream: "PLAN" as const,
+            cycle: frozen.cycle,
+            cycleStart: frozen.period.cycleStart,
+            cycleEnd: frozen.period.cycleEnd,
+            creditBasis: frozen.creditBasis,
+            supply: INTRA_29,
+        };
+    }
+
+    async function rebillOf(paid: { id: string }, pb: PeriodBill) {
+        const id = await prisma.$transaction((tx) =>
+            rebillLostDisputeInTx(tx, paid.id, ist("2030-10-01", 10)),
+        );
+        const rebill = await prisma.sarohBill.findUniqueOrThrow({
+            where: { id: id! },
+        });
+        const frozen = periodBillSchema.parse(rebill.bill);
+        expect(rebill).toMatchObject({
+            kind: "REBILL",
+            totalPaise: pb.totals.totalPaise,
+            cycleStart: new Date(`${pb.period.cycleStart}T00:00:00.000Z`),
+        });
+        expect(frozen.kind).toBe("REBILL");
+        expect(frozen.period).toEqual(pb.period);
+        expect(frozen.lines).toEqual(pb.lines);
+        expect(frozen.totals).toEqual(pb.totals);
+        expect(frozen.creditBasis).toEqual(pb.creditBasis);
+        expect(frozen.applied.adjustmentIds).toEqual([]);
+        return frozen;
+    }
+
+    it("a monthly CHANGE with a credit: the same total, credit line included", async () => {
+        const b = await monthlyOnTokens(rows.get("b:month")!, {
+            anchorDay: 1,
+            currentPeriodEnd: istStartOf("2030-07-01"),
+        });
+        const june = await storeBill(
+            b,
+            rows.get("b:month")!,
+            sampleBill({ kind: "FIRST", catalogueVersion: VERSION }),
+        );
+        await payBillDirectly(june.id);
+        const pb = sampleBill({
+            kind: "CHANGE",
+            planId: "c",
+            catalogueVersion: VERSION,
+            cycleStart: "2030-06-16",
+            anchorDay: 16,
+            credited: await creditOf(june),
+        });
+        expect(pb.totals.creditPaise).toBeGreaterThan(0);
+        const change = await storeBill(b, rows.get("c:month")!, pb, {
+            creditedBillId: june.id,
+        });
+        await payBillDirectly(change.id);
+        await rebillOf(change, pb);
+    });
+
+    it("a rule-1a yearly CHANGE: the same short cycle to the old year end, never a whole year", async () => {
+        const b = await monthlyOnTokens(rows.get("b:year")!, {
+            billingCycle: "year",
+            anchorDay: 1,
+            currentPeriodEnd: istStartOf("2031-03-01"),
+        });
+        const year = await storeBill(
+            b,
+            rows.get("b:year")!,
+            sampleBill({
+                kind: "FIRST",
+                cycle: "year",
+                cycleStart: "2030-03-01",
+                anchorDay: 1,
+                catalogueVersion: VERSION,
+            }),
+        );
+        await payBillDirectly(year.id);
+        const pb = sampleBill({
+            kind: "CHANGE",
+            planId: "c",
+            cycle: "year",
+            catalogueVersion: VERSION,
+            cycleStart: "2030-09-15",
+            anchorDay: 1,
+            credited: await creditOf(year),
+        });
+        expect(pb.period.cycleEnd).toBe("2031-03-01");
+        const change = await storeBill(b, rows.get("c:year")!, pb, {
+            creditedBillId: year.id,
+        });
+        await payBillDirectly(change.id);
+        const frozen = await rebillOf(change, pb);
+        expect(frozen.period.cycleEnd).toBe("2031-03-01");
     });
 });
 

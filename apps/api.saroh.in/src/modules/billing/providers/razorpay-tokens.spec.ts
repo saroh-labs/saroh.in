@@ -632,3 +632,86 @@ describe("verifyReturn", () => {
         expect(flags.isEnabled).not.toHaveBeenCalled();
     });
 });
+
+describe("paymentFacts (review 30 Nov)", () => {
+    const PAY = "pay_Sample0000001";
+
+    it("reads one payment on Saroh's keys: currency, international, base amount and method", async () => {
+        fetchMock.mockReturnValueOnce(
+            answer(200, {
+                id: PAY,
+                currency: "USD",
+                international: false,
+                base_amount: 83_000,
+                base_currency: "INR",
+                method: "CARD",
+                card: { last4: "1111" },
+            }),
+        );
+        await expect(
+            tokens.paymentFacts({
+                organizationId: ORG,
+                providerPaymentId: PAY,
+            }),
+        ).resolves.toEqual({
+            currency: "USD",
+            international: false,
+            baseAmount: 83_000,
+            baseCurrency: "INR",
+            method: "card",
+        });
+        expect(call(0)).toMatchObject({
+            url: `https://api.razorpay.com/v1/payments/${PAY}`,
+            method: "GET",
+        });
+        const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+        expect((init.headers as Record<string, string>).Authorization).toBe(
+            `Basic ${Buffer.from(`${KEY_ID}:${KEY_SECRET}`).toString("base64")}`,
+        );
+        // Read-only, and never behind the sign-up flag.
+        expect(flags.isEnabled).not.toHaveBeenCalled();
+    });
+
+    it("unsaid fields are null", async () => {
+        fetchMock.mockReturnValueOnce(answer(200, { id: PAY }));
+        await expect(
+            tokens.paymentFacts({
+                organizationId: ORG,
+                providerPaymentId: PAY,
+            }),
+        ).resolves.toEqual({
+            currency: null,
+            international: null,
+            baseAmount: null,
+            baseCurrency: null,
+            method: null,
+        });
+    });
+
+    it("a 4xx is REFUSED, a 5xx or no answer UNKNOWN; the error never carries the body", async () => {
+        fetchMock.mockReturnValueOnce(refusal(400, "secret_detail"));
+        const refused = await tokens
+            .paymentFacts({ organizationId: ORG, providerPaymentId: PAY })
+            .catch((e: unknown) => e);
+        expect(refused).toBeInstanceOf(BillingProviderError);
+        expect(refused).toMatchObject({ kind: "REFUSED" });
+        expect(String((refused as Error).message)).not.toContain("prose");
+        expect(String((refused as Error).message)).not.toContain(KEY_SECRET);
+
+        fetchMock.mockReturnValueOnce(answer(503));
+        await expect(
+            tokens.paymentFacts({
+                organizationId: ORG,
+                providerPaymentId: PAY,
+            }),
+        ).rejects.toMatchObject({ kind: "UNKNOWN" });
+
+        fetchMock.mockRejectedValueOnce(new Error("socket hang up"));
+        await expect(
+            tokens.paymentFacts({
+                organizationId: ORG,
+                providerPaymentId: PAY,
+            }),
+        ).rejects.toMatchObject({ kind: "UNKNOWN" });
+    });
+});

@@ -928,13 +928,26 @@ export class AdminBillingService {
                     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
                     take: 25,
                 }),
-                // A custom price staff gave it, still standing (an offer).
+                // A custom price staff gave it, still standing (an offer); one not started yet isn't.
                 prisma.entitlementOverride.findFirst({
                     where: {
                         organizationId,
                         kind: "price",
                         revokedAt: null,
-                        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+                        AND: [
+                            {
+                                OR: [
+                                    { expiresAt: null },
+                                    { expiresAt: { gt: now } },
+                                ],
+                            },
+                            {
+                                OR: [
+                                    { startsAt: null },
+                                    { startsAt: { lte: now } },
+                                ],
+                            },
+                        ],
                     },
                     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
                     select: { value: true, expiresAt: true },

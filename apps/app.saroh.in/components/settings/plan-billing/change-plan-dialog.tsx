@@ -180,6 +180,13 @@ export function ChangePlanDialog({
     const [attempt, setAttempt] = useState(0);
     // Saroh's own bills (board 2): how the months after are paid, UPI first.
     const [autopay, setAutopay] = useState<"UPI" | "CARD" | "OFF">("UPI");
+    // A new plan or cycle starts on UPI again: an old choice may not be offered there.
+    const pickedFor = picked ? `${picked.planId}:${picked.cycle}` : "";
+    const [autopayFor, setAutopayFor] = useState(pickedFor);
+    if (autopayFor !== pickedFor) {
+        setAutopayFor(pickedFor);
+        setAutopay("UPI");
+    }
     // A token change refused before anything was made (board 3).
     const [blocked, setBlocked] = useState<{
         error: string;
@@ -264,6 +271,14 @@ export function ChangePlanDialog({
               today: localDateKey(new Date(), BILL_ZONE),
           })
         : null;
+    // Pay by link isn't offered on this quote: never send a choice the page doesn't show.
+    if (
+        tokenSummary?.chooses &&
+        !tokenSummary.chooses.link &&
+        autopay === "OFF"
+    ) {
+        setAutopay("UPI");
+    }
     const summary =
         tokenSummary ??
         (quoting.state === "ready"

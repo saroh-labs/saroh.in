@@ -14,6 +14,7 @@ import type {
     TokenChargeInput,
     TokenChargeResult,
     TokenMethod,
+    TokenPaymentFacts,
     TokenSetupInput,
     TokenSetupResult,
 } from "./billing-provider.port";
@@ -36,6 +37,7 @@ export type FakeTokenOp =
     | "prepareCharge"
     | "charge"
     | "findCharge"
+    | "paymentFacts"
     | "cancelToken"
     | "verifyReturn";
 
@@ -101,6 +103,36 @@ export class FakeBillingTokens implements BillingTokenCapability {
             status,
             providerPaymentId,
             ...(status === "SUCCEEDED" ? { amountPaise, currency } : {}),
+        });
+    }
+
+    /** What Razorpay says of a payment beyond its order (`paymentFacts`), by payment id. */
+    private readonly facts = new Map<string, Partial<TokenPaymentFacts>>();
+
+    /** The payment's facts as Razorpay will read them (an Indian card abroad: `international: false`). */
+    setPaymentFacts(
+        providerPaymentId: string,
+        facts: Partial<TokenPaymentFacts>,
+    ): void {
+        this.facts.set(providerPaymentId, facts);
+    }
+
+    paymentFacts(input: {
+        organizationId: string;
+        providerPaymentId: string;
+    }): Promise<TokenPaymentFacts> {
+        return this.run("paymentFacts", input, () => {
+            const paid = [...this.paid.values()].find(
+                (p) => p.providerPaymentId === input.providerPaymentId,
+            );
+            return Promise.resolve({
+                currency: paid?.currency ?? null,
+                international: null,
+                baseAmount: null,
+                baseCurrency: null,
+                method: null,
+                ...this.facts.get(input.providerPaymentId),
+            });
         });
     }
 

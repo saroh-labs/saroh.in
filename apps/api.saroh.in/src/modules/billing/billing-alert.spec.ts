@@ -54,6 +54,14 @@ describe("BillingAlertSender", () => {
         expect(mail).toHaveBeenCalledTimes(2);
     });
 
+    it("a key claims per subject: one code, two bills, two emails", async () => {
+        const { sender, mail } = build(["a@example.com"]);
+        await sender.send({ ...alert, key: "saroh-money:bill-1" });
+        await sender.send({ ...alert, key: "saroh-money:bill-1" });
+        await sender.send({ ...alert, key: "saroh-money:bill-2" });
+        expect(mail).toHaveBeenCalledTimes(2);
+    });
+
     it("never throws when the mail fails", async () => {
         jest.spyOn(Logger.prototype, "error").mockImplementation(
             () => undefined,

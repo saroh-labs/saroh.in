@@ -4,7 +4,7 @@ import { Button } from "@saroh/ui/button";
 import { ConfirmDialog } from "@saroh/ui/confirm-dialog";
 import { IconButton } from "@saroh/ui/icon-button";
 import { cn } from "@saroh/ui/lib/utils";
-import { showError, showSuccess } from "@saroh/ui/toast";
+import { showError, showInfo, showSuccess } from "@saroh/ui/toast";
 import { useState, useTransition } from "react";
 
 import {
@@ -28,6 +28,13 @@ import { runAction } from "@/lib/api/run-action";
 import { afterSettingsSave } from "@/lib/query/invalidate";
 
 import { card } from "./styles";
+import { useCheckoutConfirm } from "./use-checkout-confirm";
+
+/** The packs' payment declined: nothing to choose again. */
+const PACKS_FAILED = {
+    lead: "The payment for your packs didn't go through, so nothing changed.",
+    detail: "Add them again to try once more.",
+};
 
 /**
  * Add-ons ("Saroh Settings" design; U16): what the plan can take more of,
@@ -56,17 +63,21 @@ export function AddonsCard({
         summary: TokenQuoteSummary;
     } | null>(null);
 
+    const { confirm } = useCheckoutConfirm("your packs", PACKS_FAILED);
+
     async function payFor(name: string, handoff: CheckoutHandoff) {
         let returned: WindowReturn | undefined;
         const outcome = await openRazorpayWindow(handoff, name, (r) => {
             returned = r;
         });
         if (outcome === "paid") {
-            const res = await confirmCheckoutAction(returned);
-            showSuccess(
-                (res.ok ? res.data.message : null) ??
+            // Asked a few times, as the plan's checkout is: a slow first look-up heals itself.
+            const state = await confirm(3, undefined, returned);
+            if (state === "waiting") {
+                showInfo(
                     `${name}: paid. It's yours as soon as the payment is confirmed.`,
-            );
+                );
+            }
         } else if (outcome === "closed") {
             showError(NOT_FINISHED);
         } else {

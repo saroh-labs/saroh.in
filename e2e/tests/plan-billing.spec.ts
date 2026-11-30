@@ -229,6 +229,15 @@ test.describe("Saroh's own bills (U11)", () => {
         await expect(
             bill.getByText(/^We'll email you this bill on /),
         ).toBeVisible();
+        // The note's Set up autopay opens setup on this same page (a hash link, #14).
+        await page
+            .getByRole("link", { name: "Set up autopay", exact: true })
+            .first()
+            .click();
+        const setUp = page.getByRole("alertdialog");
+        await expect(setUp).toContainText("Approve autopay once");
+        await setUp.getByRole("button", { name: "Not now" }).click();
+        await expect(setUp).toBeHidden();
         await noOverflow(page);
     });
 
@@ -251,11 +260,18 @@ test.describe("Saroh's own bills (U11)", () => {
         await expect(confirm.getByText("New cycle")).toBeVisible();
         await expect(confirm.getByText("Next bill")).toBeVisible();
         await confirm.getByRole("button", { name: /^Pay / }).click();
+        // The packs' confirm says its outcome; then the page read again until both invoices show.
         await expect(
-            page
-                .getByRole("region", { name: "Invoices from Saroh" })
-                .getByText("Paid"),
-        ).toHaveCount(2);
+            page.getByText(/^Done\.|It's yours as soon as/).first(),
+        ).toBeVisible({ timeout: 45_000 });
+        await expect(async () => {
+            await page.reload();
+            await expect(
+                page
+                    .getByRole("region", { name: "Invoices from Saroh" })
+                    .getByText("Paid"),
+            ).toHaveCount(2, { timeout: 3_000 });
+        }).toPass({ timeout: 45_000 });
     });
 });
 

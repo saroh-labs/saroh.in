@@ -135,6 +135,28 @@ export function billColumns(pb: PeriodBill) {
     };
 }
 
+/** The rebilled bill's frozen PeriodBill as a REBILL; its adjustments aren't claimed again. */
+async function rebilledInTx(
+    tx: Tx,
+    organizationId: string,
+    billId: string,
+): Promise<PeriodBill> {
+    const was = await tx.sarohBill.findFirstOrThrow({
+        where: { id: billId, organizationId },
+        select: { bill: true },
+    });
+    const frozen = periodBillSchema.parse(was.bill);
+    return {
+        ...frozen,
+        kind: "REBILL",
+        applied: {
+            ...frozen.applied,
+            adjustmentIds: [],
+            deferredAdjustmentIds: [],
+        },
+    };
+}
+
 /** Freeze one bill. See the U4 spec's steps; callers hold no locks of their own. */
 export async function freezeBillInTx(
     tx: Tx,
@@ -231,7 +253,10 @@ export async function freezeBillInTx(
 
     const hold =
         context.offerCandidate && !refusal ? context.offerCandidate : null;
-    const pb = periodBill({ ...input, offer: input.offer ?? hold });
+    // A lost dispute bills the frozen bill again as it was (U8): same period, lines, totals and credit.
+    const pb = request.rebillOf
+        ? await rebilledInTx(tx, organizationId, request.rebillOf)
+        : periodBill({ ...input, offer: input.offer ?? hold });
     const choice = chooseCollection(pb);
 
     // 7.
@@ -363,6 +388,8 @@ export async function expireBillInTx(
             status: "OPEN",
             kind: { in: ["FIRST", "CHANGE"] },
             expiresAt: { lte: now },
+            // A payment taken (left open in Needs action) never ends the bill.
+            charges: { none: { status: "CAPTURED" } },
         },
         data: { status: "EXPIRED" },
     });
@@ -379,6 +406,8 @@ export async function lapseBillInTx(
 ): Promise<boolean> {
     const lapsed = await tx.sarohBill.updateMany({
         where: {
+            // A payment taken (left open in Needs action) never ends the bill.
+            charges: { none: { status: "CAPTURED" } },
             id: billId,
             status: "OPEN",
             collectBy: "PAY_LINK",

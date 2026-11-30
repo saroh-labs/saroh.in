@@ -876,6 +876,30 @@ describe("token checkout: changes that charge nothing (billing map U7)", () => {
         });
     });
 
+    it("a move to Free called off by choosing the plan again: the plan stays, autopay stays off", async () => {
+        const { b, token } = await paidJune("b");
+        await change(b, "a");
+        const result = await change(b, "b");
+        expect(result).toMatchObject({ kind: "NONE", effectiveOn: null });
+        expect(
+            await prisma.subscription.findUniqueOrThrow({
+                where: { id: b.subscriptionId },
+            }),
+        ).toMatchObject({
+            planId: rows.get("b:month"),
+            cancelAtPeriodEnd: false,
+            pendingPlanId: null,
+            pendingFrom: null,
+            freeChosenAt: null,
+        });
+        expect(
+            await prisma.sarohMandate.findUniqueOrThrow({
+                where: { id: token!.id },
+            }),
+        ).toMatchObject({ isCurrent: false, cancelReason: "CUSTOMER" });
+        await expect(change(b, "b")).rejects.toMatchObject({ status: 409 });
+    });
+
     it("cancel in payment due: Free now", async () => {
         const { b } = await paidJune("b", { status: "PAST_DUE" });
         const result = await change(b, "a");

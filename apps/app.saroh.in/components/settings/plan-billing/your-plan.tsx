@@ -157,9 +157,16 @@ export function YourPlan(props: YourPlanProps) {
                     action={
                         message.action && canChange ? (
                             <Button asChild size="sm" variant="outline">
-                                <IntentLink href={noteHref(message.action)}>
-                                    {message.action.label}
-                                </IntentLink>
+                                {noteHref(message.action).startsWith("#") ? (
+                                    // A plain link: the browser fires hashchange, which opens the sheet.
+                                    <a href={noteHref(message.action)}>
+                                        {message.action.label}
+                                    </a>
+                                ) : (
+                                    <IntentLink href={noteHref(message.action)}>
+                                        {message.action.label}
+                                    </IntentLink>
+                                )}
                             </Button>
                         ) : undefined
                     }

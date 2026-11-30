@@ -30,7 +30,6 @@ import {
 } from "./addon-charges";
 import type { HeldAddon } from "./addons-ending";
 import { checkoutClearsAddons } from "./addons-ending";
-import { billingAlerts } from "./billing-alert";
 import { enqueueBillingEmail } from "./billing-email.job";
 import { isOneTime } from "./billing-term";
 import { unmatchedEventInTx } from "./billing-unmatched";
@@ -64,7 +63,10 @@ import { BILLING_PROVIDER_FACTORY } from "./providers/billing-provider.port";
 import { SarohInvoicesService } from "./saroh-invoices.service";
 import { isLegalSubscriptionTransition } from "./subscription-state";
 import { endTermAtInTx, freePlanRowInTx } from "./term-end";
-import { afterBillCaptured, queueCommission } from "./tokens/token-confirm";
+import {
+    afterBillCapturedOrRaise,
+    queueCommission,
+} from "./tokens/token-confirm";
 import type { BillEventResult, TokenRoute } from "./tokens/token-events";
 import {
     applyBillEventInTx,
@@ -479,26 +481,7 @@ export class BillingWebhookService {
         ) {
             return;
         }
-        try {
-            await afterBillCaptured(captured.billId, now);
-        } catch (error) {
-            this.logger.error(
-                `saroh_after_capture_failed bill=${captured.billId}: ${error instanceof Error ? error.name : "unknown"}`,
-            );
-            // Best effort and not re-run on a duplicate delivery, so a person is told (U14).
-            await billingAlerts().send(
-                {
-                    code: "saroh_after_capture_failed",
-                    subject: "Saroh billing: a payment's follow-up step failed",
-                    lines: [
-                        `Bill ${captured.billId} was paid, but the step after its capture (the autopay rules) failed and won't run again by itself.`,
-                        "Check the business's autopay on its Billing tab, and the API's log line saroh_after_capture_failed.",
-                    ],
-                    path: "/billing",
-                },
-                now,
-            );
-        }
+        await afterBillCapturedOrRaise(captured.billId, now);
     }
 
     /**

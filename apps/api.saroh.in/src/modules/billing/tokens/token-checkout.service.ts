@@ -225,8 +225,9 @@ export class TokenCheckoutService {
         const quote = await quoteOf(ctx, r, input, now);
         switch (r.kind) {
             case "NONE": {
-                // The plan held, chosen again: a move waiting for the cycle end is called off (Y4).
-                if (r.sub?.pendingPlanId && !r.sub.cancelAtPeriodEnd) {
+                // The plan held, chosen again: a move waiting for the cycle end is called off
+                // (Y4), a move to Free too (owner, 30 Nov). Autopay ended with Free stays off.
+                if (r.sub?.pendingPlanId) {
                     await prisma.$transaction((tx) =>
                         cancelPendingInTx(tx, ctx.organizationId, now),
                     );

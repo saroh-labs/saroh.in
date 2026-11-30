@@ -23,10 +23,10 @@ import { prisma } from "@saroh/database";
 import type { CommissionQueue } from "../../commission/commission-queue";
 import type { BillingTokenCapability } from "../providers/billing-provider.port";
 import type { SarohInvoicesService } from "../saroh-invoices.service";
-import { applyBillCaptureInTx } from "./bill-capture";
+import { applyBillCaptureInTx, capturedFactsOf } from "./bill-capture";
 import type { LookOutcome } from "./renewal-charge.job";
 import { applyMandateCheckCaptureInTx } from "./token-check";
-import { afterBillCaptured, queueCommission } from "./token-confirm";
+import { afterBillCapturedOrRaise, queueCommission } from "./token-confirm";
 import { applyTokenEventInTx } from "./token-events";
 import {
     BILLING_TOKEN_CANCEL_TYPE,
@@ -78,16 +78,29 @@ export async function reconcileBills(
         changed: 0,
     };
     const since = new Date(now.getTime() - LOOKBACK_DAYS * DAY_MS);
-    const charges = await prisma.sarohCharge.findMany({
+    // Charges still in flight first, all of them; then settled ones that could
+    // still hide a capture, newest first and capped, so old rows never crowd out new.
+    const inFlight = ["ORDERED", "DEBITING", "UNKNOWN"];
+    const live = await prisma.sarohCharge.findMany({
         where: {
             providerOrderId: { not: null },
             createdAt: { gte: since },
+            status: { in: inFlight },
+        },
+        orderBy: { createdAt: "desc" },
+    });
+    const settled = await prisma.sarohCharge.findMany({
+        where: {
+            providerOrderId: { not: null },
+            createdAt: { gte: since },
+            status: { notIn: inFlight },
             // A capture already applied (or refunded, or raised) is settled.
             NOT: { status: "CAPTURED", providerPaymentId: { not: null } },
         },
-        orderBy: { createdAt: "asc" },
+        orderBy: { createdAt: "desc" },
         take: MAX_CHARGES,
     });
+    const charges = [...live, ...settled];
     for (const charge of charges) {
         await chargeOnce(charge, now, deps, report);
     }
@@ -156,6 +169,12 @@ async function chargeOnce(
         ) {
             return;
         }
+        // The payment's facts, outside the transaction, as the webhook brings them.
+        const read = await capturedFactsOf(
+            deps.tokens,
+            charge.organizationId,
+            paymentId,
+        );
         const applied = await prisma.$transaction((tx) =>
             applyBillCaptureInTx(
                 tx,
@@ -165,8 +184,9 @@ async function chargeOnce(
                     amountPaise,
                     currency: found.currency ?? charge.currency,
                     capturedAt: now,
-                    method: charge.method,
+                    method: read.method ?? charge.method,
                     via: "RECONCILE",
+                    facts: read.facts,
                 },
                 deps.invoices,
             ),
@@ -181,7 +201,7 @@ async function chargeOnce(
             applied.outcome === "APPLIED" ||
             applied.outcome === "ALREADY_APPLIED"
         ) {
-            await afterBillCaptured(charge.billId, now);
+            await afterBillCapturedOrRaise(charge.billId, now);
         }
     } catch (error) {
         logger.warn(
@@ -204,7 +224,7 @@ async function checksOnce(
             setupCheckPaymentId: null,
             createdAt: { gte: since },
         },
-        orderBy: { createdAt: "asc" },
+        orderBy: { createdAt: "desc" },
         take: MAX_CHARGES,
     });
     for (const m of checks) {
