@@ -568,7 +568,7 @@ describe("a change's quote on Saroh's own bills (U11, boards 2, 15)", () => {
                 {
                     kind: "CHARGE",
                     ref: "more-things",
-                    description: "More things × 1, 16 Jun to 15 Jul 2030",
+                    description: "More things × 1, 16 Jun to 15 Jul",
                     quantity: 1,
                     unitPaise: 3_300,
                     discountPaise: 825,
@@ -580,7 +580,7 @@ describe("a change's quote on Saroh's own bills (U11, boards 2, 15)", () => {
                     kind: "CREDIT",
                     ref: "credit",
                     description:
-                        "Credit for unused days, 16 Jun to 30 Jun 2030 (invoice SA/30-31/00012)",
+                        "Credit for unused days, 16 Jun to 30 Jun (invoice SA/30-31/00012)",
                     quantity: 1,
                     unitPaise: 0,
                     discountPaise: 0,
@@ -618,22 +618,75 @@ describe("a change's quote on Saroh's own bills (U11, boards 2, 15)", () => {
     it("a credit prints with its minus and its invoice number; the offer is its own minus line", () => {
         const lines = quoteLines(tq(), "INR");
         expect(lines).toContainEqual({
-            label: "Credit for unused days, 16 Jun to 30 Jun 2030 (invoice SA/30-31/00012)",
+            label: "Credit for unused days, 16 Jun to 30 Jun (invoice SA/30-31/00012)",
             value: "−₹6.00",
         });
         expect(lines).toContainEqual({
             label: "Launch offer",
             value: "−₹8.25",
         });
-        expect(lines).toContainEqual({ label: "Pay now", value: "₹22.12" });
-        expect(lines).toContainEqual({
-            label: "New cycle",
-            value: "16 Jun 2030 to 15 Jul 2030",
+        // Board 2: the last line is "Total"; the cycle and the next bill sit outside the bill.
+        expect(lines.at(-1)).toEqual({ label: "Total", value: "₹22.12" });
+        expect(JSON.stringify(lines)).not.toMatch(
+            /New cycle|Next bill|Pay now/,
+        );
+    });
+
+    it("board 2: the title, the new cycle under it, no lead line; within the step the autopay line says the next bill", () => {
+        const s = tokenQuoteSummary(tq(), {
+            currency: "INR",
+            title: "Add 1 more things",
+            today: "2030-06-16",
         });
-        expect(lines).toContainEqual({
-            label: "Next bill",
-            value: "₹127.45 on 16 Jul 2030",
+        expect(s).toMatchObject({
+            title: "Add 1 more things",
+            lead: "New cycle 16 Jun to 15 Jul",
+            next: null,
+            autopay: {
+                text: "Your autopay continues. Next bill ₹127.45 on 16 Jul.",
+                mark: "continues",
+            },
+            cancel: "Cancel",
+            confirm: "Pay ₹22.12",
         });
+        const off = tokenQuoteSummary(
+            tq({
+                collect: {
+                    by: "ONE_TIME",
+                    stepPaise: null,
+                    reason: "AUTOPAY_OFF",
+                    problem: null,
+                },
+            }),
+            { currency: "INR", today: "2030-06-16" },
+        );
+        expect(off.next).toEqual({
+            label: "Next bill · 16 Jul",
+            value: "₹127.45",
+        });
+        expect(off.autopay).toEqual({
+            text: "Paid once now. Autopay stays off.",
+            mark: "info",
+        });
+    });
+
+    it("board 11: paid while the bank confirms autopay says so, never 'stays off'", () => {
+        const s = tokenQuoteSummary(
+            tq({
+                collect: {
+                    by: "ONE_TIME",
+                    stepPaise: null,
+                    reason: "AUTOPAY_OFF",
+                    problem: null,
+                    settingUp: true,
+                },
+            }),
+            { currency: "INR" },
+        );
+        expect(s.autopay?.text).toBe(
+            "Paid once now. Your bank is confirming autopay. This can take up to a day.",
+        );
+        expect(JSON.stringify(s)).not.toContain("stays off");
     });
 
     it("within the step: autopay continues, with the next bill", () => {
@@ -705,8 +758,11 @@ describe("a change's quote on Saroh's own bills (U11, boards 2, 15)", () => {
             }),
             { currency: "INR" },
         );
+        expect(s.notes).toContain(
+            "Nothing to pay. Your new cycle starts today.",
+        );
         expect(s).toMatchObject({
-            lead: "Nothing to pay. Your new cycle starts today.",
+            lead: "New cycle 16 Jun 2030 to 15 Jul 2030",
             confirm: "Confirm",
             toPayment: false,
             free: true,
@@ -726,15 +782,20 @@ describe("a change's quote on Saroh's own bills (U11, boards 2, 15)", () => {
                     "From 16 Jul 2030 you're on Plan A. Nothing is charged now.",
                 plan: { id: "a", name: "Plan A", version: 3 },
             }),
-            { currency: "INR" },
+            { currency: "INR", currentPlan: "Plan B", today: "2030-06-16" },
         );
-        expect(s.lead).toBe(
-            "From 16 Jul 2030 you're on Plan A. Nothing is charged now.",
-        );
-        expect(s.notes).toEqual([
-            "These pause on 16 Jul 2030: 2 team members, 140 products, 1 place.",
-        ]);
-        expect(s.toPayment).toBe(false);
+        // This year's day has no year (the API's words do).
+        expect(s).toMatchObject({
+            title: "Move to Plan A",
+            lead: "From 16 Jul you're on Plan A. Nothing is charged now.",
+            pauses: {
+                on: "16 Jul",
+                items: ["2 team members", "140 products", "1 place"],
+            },
+            cancel: "Keep Plan B",
+            confirm: "Move to Plan A",
+            toPayment: false,
+        });
     });
 
     it("a first checkout offers UPI, card or a bill by link each month", () => {
@@ -751,7 +812,7 @@ describe("a change's quote on Saroh's own bills (U11, boards 2, 15)", () => {
             { currency: "INR" },
         );
         expect(s.chooses).toEqual({ link: true });
-        expect(s.notes).toContain(
+        expect(s.autopay?.text).toBe(
             "You approve up to ₹200 a month. We only ever charge your bill.",
         );
     });
@@ -770,10 +831,13 @@ describe("a change's quote on Saroh's own bills (U11, boards 2, 15)", () => {
             currentPlan: "Plan B",
             today: "2030-07-01",
         });
-        expect(later.lead).toBe(
-            "Plan B stays until 15 Jul 2030, then Free. Autopay stops now and nothing more is charged. Packs end with the plan. Payments aren't refunded.",
-        );
-        expect(later.notes).toEqual(["These pause on 16 Jul 2030: 1 place."]);
+        expect(later).toMatchObject({
+            title: "Choose Free",
+            lead: "Plan B stays until 15 Jul, then Free. Autopay stops now and nothing more is charged. Packs end with the plan. Payments aren't refunded.",
+            pauses: { on: "16 Jul", items: ["1 place"] },
+            cancel: "Keep Plan B",
+            confirm: "Choose Free",
+        });
         const now = tokenQuoteSummary(
             { ...free, effectiveOn: "2030-07-01" },
             { currentPlan: "Plan B", today: "2030-07-01" },
@@ -813,7 +877,7 @@ describe("a change's quote on Saroh's own bills (U11, boards 2, 15)", () => {
         expect(s.notice).toBe(
             "Your 16 Jul 2030 bill is already being collected, so this applies from 16 Aug 2030.",
         );
-        expect(s.notes).toEqual(["These pause on 16 Aug 2030: 1 place."]);
+        expect(s.pauses).toEqual({ on: "16 Aug 2030", items: ["1 place"] });
         expect(tokenQuoteSummary(tq(), {}).notice).toBeNull();
     });
 });
@@ -823,7 +887,7 @@ describe("offerStrike: the picker's launch-offer price (U11, board 5)", () => {
     const planB = {
         kind: "CHARGE",
         ref: "plan",
-        description: "Plan B plan, 16 Jun to 15 Jul 2030",
+        description: "Plan B, 16 Jun to 15 Jul",
         quantity: 1,
         unitPaise: 11_100,
         discountPaise: 2_775,

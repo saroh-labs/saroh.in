@@ -277,7 +277,7 @@ describe("billRows: the bill as frozen, line by line", () => {
         );
         expect(rows).toMatchObject([
             {
-                description: "Plan B plan, 16 Jul to 15 Aug 2030",
+                description: "Plan B, 16 Jul to 15 Aug",
                 was: "₹111.00",
                 amount: "₹83.25",
                 under: "Offer price until 30 Nov, then ₹111 + GST a month.",
@@ -296,7 +296,7 @@ describe("billRows: the bill as frozen, line by line", () => {
                         kind: "CREDIT",
                         ref: "credit",
                         description:
-                            "Credit for unused days, 16 Jun to 30 Jun 2030 (invoice SA/30-31/00012)",
+                            "Credit for unused days, 16 Jun to 30 Jun (invoice SA/30-31/00012)",
                         discountPaise: 0,
                         taxablePaise: -6_000,
                         amountPaise: -7_080,
@@ -333,7 +333,7 @@ describe("billRows: the bill as frozen, line by line", () => {
         });
         const [block] = billBlocks(next, { ...opts, yearly: false });
         expect(block.rows.map((r) => r.description)).toEqual([
-            "Plan B plan, 16 Jul to 15 Aug 2030",
+            "Plan B, 16 Jul to 15 Aug",
             "Total",
         ]);
         expect(block.rows[1].amount).toBe("$16.50");

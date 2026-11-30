@@ -1,12 +1,20 @@
 "use client";
 
 import { Button } from "@saroh/ui/button";
-import { ConfirmDialog } from "@saroh/ui/confirm-dialog";
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from "@saroh/ui/dialog";
 import { IconButton } from "@saroh/ui/icon-button";
 import { cn } from "@saroh/ui/lib/utils";
 import { showError, showInfo, showSuccess } from "@saroh/ui/toast";
 import { useState, useTransition } from "react";
 
+import { localDateKey } from "@/lib/format/datetime";
 import {
     confirmCheckoutAction,
     setAddonAction,
@@ -22,13 +30,19 @@ import {
     NOT_FINISHED,
     openRazorpayWindow,
 } from "@/lib/saroh-billing/razorpay-window";
+import { BILL_ZONE } from "@/lib/saroh-billing/token-view";
 import { asOrg, useSettingsSave } from "@/lib/settings/use-settings";
 
 import { runAction } from "@/lib/api/run-action";
 import { afterSettingsSave } from "@/lib/query/invalidate";
 
 import { card } from "./styles";
+import { TokenQuoteBody } from "./token-quote-body";
 import { useCheckoutConfirm } from "./use-checkout-confirm";
+
+/** "Products pack" → "products pack"; a name in capitals stays. */
+const lowerFirst = (s: string) =>
+    /^[A-Z][a-z]/.test(s) ? s[0].toLowerCase() + s.slice(1) : s;
 
 /** The packs' payment declined: nothing to choose again. */
 const PACKS_FAILED = {
@@ -110,7 +124,11 @@ export function AddonsCard({
                 setToPay({
                     name: row.name,
                     handoff,
-                    summary: tokenQuoteSummary(quote, {}),
+                    // Board 2: what is added, one at a time from the − n + control.
+                    summary: tokenQuoteSummary(quote, {
+                        title: `Add ${quantity - row.quantity} ${lowerFirst(row.name)}`,
+                        today: localDateKey(new Date(), BILL_ZONE),
+                    }),
                 });
                 return;
             }
@@ -224,61 +242,53 @@ export function AddonsCard({
                     </div>
                 );
             })}
-            <ConfirmDialog
+            <Dialog
                 open={toPay !== null}
                 onOpenChange={(open) => {
                     if (!open) setToPay(null);
                 }}
-                title={toPay?.summary.title ?? "Add to your plan"}
-                description={toPay?.summary.lead ?? ""}
-                confirmLabel={toPay?.summary.confirm ?? "Pay"}
-                busyLabel="Opening the payment…"
-                keepLabel="Not now"
-                tone="neutral"
-                onConfirm={() => {
-                    const paying = toPay;
-                    if (paying) {
-                        // The dialog closes first: it would trap the window's focus.
-                        window.setTimeout(
-                            () => void payFor(paying.name, paying.handoff),
-                            0,
-                        );
-                    }
-                    return { ok: true };
-                }}
             >
-                {toPay ? (
-                    <div className="grid gap-2">
-                        <dl className="m-0 overflow-hidden rounded-lg border border-border text-[13px]">
-                            {toPay.summary.lines.map((l, i) => (
-                                <div
-                                    key={l.label}
-                                    className={cn(
-                                        "grid grid-cols-[minmax(0,1fr)_auto] gap-4 px-3.5 py-2",
-                                        i > 0 && "border-t border-border/70",
-                                    )}
-                                >
-                                    <dt className="min-w-0 text-pretty text-foreground/80">
-                                        {l.label}
-                                    </dt>
-                                    <dd className="m-0 whitespace-nowrap text-right tabular-nums">
-                                        {l.value}
-                                    </dd>
-                                </div>
-                            ))}
-                        </dl>
-                        {toPay.summary.notes.map((n) => (
-                            <p
-                                key={n}
-                                role="note"
-                                className="m-0 text-pretty text-[12.5px] text-foreground/80"
-                            >
-                                {n}
-                            </p>
-                        ))}
-                    </div>
-                ) : null}
-            </ConfirmDialog>
+                <DialogContent size="md">
+                    <DialogHeader>
+                        <DialogTitle>
+                            {toPay?.summary.title ?? "Add to your plan"}
+                        </DialogTitle>
+                        <DialogDescription className="text-pretty text-[13px] leading-[1.55] text-foreground/80">
+                            {toPay?.summary.lead ?? ""}
+                        </DialogDescription>
+                    </DialogHeader>
+                    {toPay ? <TokenQuoteBody summary={toPay.summary} /> : null}
+                    <DialogFooter>
+                        <Button
+                            type="button"
+                            variant="outline"
+                            onClick={() => setToPay(null)}
+                        >
+                            {toPay?.summary.cancel ?? "Cancel"}
+                        </Button>
+                        <Button
+                            type="button"
+                            onClick={() => {
+                                const paying = toPay;
+                                setToPay(null);
+                                if (paying) {
+                                    // The dialog closes first: it would trap the window's focus.
+                                    window.setTimeout(
+                                        () =>
+                                            void payFor(
+                                                paying.name,
+                                                paying.handoff,
+                                            ),
+                                        0,
+                                    );
+                                }
+                            }}
+                        >
+                            {toPay?.summary.confirm ?? "Pay"}
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
         </section>
     );
 }

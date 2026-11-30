@@ -11,7 +11,7 @@ export const NOW = new Date("2030-07-01T06:00:00.000Z");
 export const planLine = (over: Partial<TokenBillLine> = {}): TokenBillLine => ({
     kind: "CHARGE",
     ref: "plan",
-    description: "Plan B plan, 16 Jul to 15 Aug 2030",
+    description: "Plan B, 16 Jul to 15 Aug",
     quantity: 1,
     unitPaise: 11_100,
     discountPaise: 2_775,

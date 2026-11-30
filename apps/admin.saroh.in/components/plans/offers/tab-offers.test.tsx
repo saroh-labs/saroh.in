@@ -381,6 +381,42 @@ describe("the launch offer and autopay steps (billing map U3)", () => {
         ).toBeNull();
     });
 
+    it("board BT9: prices by plan in one table, the regular year beside the yearly offer, No yearly where there is none", () => {
+        drawDraft((c) => {
+            c.plans[1] = { ...c.plans[1], yearlyOff: true };
+            c.offer = {
+                id: "sample-launch",
+                plans: { b: { monthlyPaise: 8_325 } },
+                addonPercentOff: 25,
+                months: 5,
+                lastSignupDay: "2030-12-31",
+            };
+        });
+        const table = within(card("Launch offer").getByRole("table"));
+        expect(
+            table.getAllByRole("columnheader").map((h) => h.textContent),
+        ).toEqual([
+            "Plan",
+            "Regular, a month",
+            "Monthly offer price (₹)",
+            "Yearly offer price (₹)",
+        ]);
+        const rows = table.getAllByRole("row").slice(1);
+        expect(within(rows[0]).getByText("No yearly")).toBeTruthy();
+        expect(rows.some((r) => r.textContent.includes("of ₹"))).toBe(true);
+    });
+
+    it("board BT9: each step with its ×; × takes it away, Add a step adds one", () => {
+        drawDraft((c) => {
+            c.autopay = { charges: 12, stepsPaise: [20_000, 40_000] };
+        });
+        const steps = card("Autopay steps");
+        fireEvent.click(steps.getByRole("button", { name: "Remove step 2" }));
+        expect(steps.queryByLabelText("Autopay step 2")).toBeNull();
+        fireEvent.click(steps.getByRole("button", { name: "Add a step" }));
+        expect(steps.getByLabelText("Autopay step 2")).toBeTruthy();
+    });
+
     it("the steps ladder refuses a descending entry", () => {
         drawDraft((c) => {
             c.autopay = { charges: 12, stepsPaise: [20_000, 40_000] };

@@ -182,7 +182,7 @@ export function tokenNotes(
         out.push(
             note(
                 "billToPay",
-                `Your Saroh bill is ready. Pay ${textMoney(plan.totals.totalPaise, plan.currency)} by ${instantText(plan.payBy, s.now)}.`,
+                `Your Saroh bill is ready. Pay ${billMoney(plan.totals.totalPaise, plan.currency)} by ${instantText(plan.payBy, s.now)}.`,
                 "attention",
                 pay,
             ),
@@ -639,7 +639,12 @@ export function tokenBanner(
 /** The status line after "You're on ‹plan›": "Monthly · renews 16 Jul". */
 export function tokenStatus(
     next: NextBills,
-    opts: { yearly: boolean; paidTo: string | null; now: Date },
+    opts: {
+        yearly: boolean;
+        paidTo: string | null;
+        now: Date;
+        ending?: boolean;
+    },
 ): StatusPart[] {
     const s = saidOf(opts.now);
     if (opts.yearly) {
@@ -653,6 +658,8 @@ export function tokenStatus(
     const on = next.plan?.renewsOn;
     return [
         { lead: "Monthly" },
-        ...(on ? [{ lead: `renews ${dayText(on, s.today)}` }] : []),
+        ...(on && !opts.ending
+            ? [{ lead: `renews ${dayText(on, s.today)}` }]
+            : []),
     ];
 }

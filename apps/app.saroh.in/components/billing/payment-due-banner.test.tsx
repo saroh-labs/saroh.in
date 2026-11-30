@@ -69,7 +69,7 @@ describe("PaymentDueBanner on Saroh's own bills (U11, board 7)", () => {
             const banner = tokenBanner(next, opts);
             expect(banner?.why).toBe(why);
             const html = renderToStaticMarkup(
-                <PaymentDueBanner {...must(banner)} />,
+                <PaymentDueBanner {...must(banner)} at="desk" />,
             );
             expect(html.replace(/&#x27;|'/g, "’")).toContain(said[why]);
             expect(html).toContain(`href="${PAY_DUE_HREF}"`);
@@ -79,12 +79,34 @@ describe("PaymentDueBanner on Saroh's own bills (U11, board 7)", () => {
     it("says a payment didn't go through only when one didn't", () => {
         for (const [why, next] of Object.entries(cases)) {
             const html = renderToStaticMarkup(
-                <PaymentDueBanner {...must(tokenBanner(next, opts))} />,
+                <PaymentDueBanner
+                    {...must(tokenBanner(next, opts))}
+                    at="phone"
+                />,
             );
             expect(/didn(’|&#x27;|')t go through/.test(html)).toBe(
                 why === "failed",
             );
         }
+    });
+
+    it("board 7: full width under the top bar at the desk, an inset card on a phone; the tone's red words", () => {
+        const banner = must(tokenBanner(cases.billToPay, opts));
+        const desk = renderToStaticMarkup(
+            <PaymentDueBanner {...banner} at="desk" />,
+        );
+        const phone = renderToStaticMarkup(
+            <PaymentDueBanner {...banner} at="phone" />,
+        );
+        expect(desk).toContain("max-desk:hidden");
+        expect(desk).toContain("border-b");
+        expect(phone).toContain("desk:hidden");
+        expect(phone).toContain("rounded-lg");
+        expect(desk).not.toMatch(
+            /font-semibold leading-normal text-foreground/,
+        );
+        // The amount with its paise (board 7).
+        expect(desk).toMatch(/Pay ₹[\d,]+\.\d\d by/);
     });
 
     it("a higher limit or an expiring card: Set up autopay", () => {
@@ -93,6 +115,7 @@ describe("PaymentDueBanner on Saroh's own bills (U11, board 7)", () => {
                 why="raiseLimit"
                 words="Your next bill is ₹98.24, above your autopay limit."
                 action="setUp"
+                at="desk"
             />,
         );
         expect(html).toContain(`href="${SET_UP_HREF}"`);

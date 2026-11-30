@@ -1042,7 +1042,7 @@ describe("credit lines (U17)", () => {
                 {
                     kind: "CREDIT",
                     ref: "credit",
-                    description: `Credit for unused days, 16 Jun to 30 Jun 2030 (invoice ${number})`,
+                    description: `Credit for unused days, 16 Jun to 30 Jun (invoice ${number})`,
                     sac: "999999",
                     unitPaise: 4163,
                     creditedInvoiceId,

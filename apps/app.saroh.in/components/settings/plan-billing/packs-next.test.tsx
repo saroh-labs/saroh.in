@@ -41,7 +41,7 @@ const packs: TokenQuote = {
             {
                 kind: "CHARGE",
                 ref: "more-things",
-                description: "More things × 2, 1 Oct to 31 Oct 2030",
+                description: "More things × 2, 1 Oct to 31 Oct",
                 quantity: 2,
                 unitPaise: 3_300,
                 discountPaise: 0,
@@ -111,7 +111,7 @@ describe("PacksNext (U16 Y1, Y3: the packs bill after a yearly payment)", () => 
         expect(text).toContain(
             "Packs on a yearly plan are billed monthly, from today.",
         );
-        expect(text).toContain("More things × 2, 1 Oct to 31 Oct 2030");
+        expect(text).toContain("More things × 2, 1 Oct to 31 Oct");
         expect(text).toContain("UPI autopay");
         expect(button("Pay ₹77.88")).toBeDefined();
         expect(button("Not now")).toBeDefined();

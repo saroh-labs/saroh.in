@@ -16,8 +16,12 @@ export const SET_UP_HREF = "/settings/billing#set-up-autopay";
 
 type Props =
     | { due: BillingAccessView["paymentDue"] | undefined }
-    /** Saroh's own bills (U11, board 7): why, in the words built for it. */
-    | TokenBanner;
+    /**
+     * Saroh's own bills (U11, board 7): why, in the words built for it.
+     * `at`: full width under the top bar (desk), or an inset card at the
+     * top of the page (phone); the shell draws both, each shown at its width.
+     */
+    | (TokenBanner & { at: "desk" | "phone" });
 
 /**
  * A renewal that wasn't paid (DEC-210): the card or autopay it was paid
@@ -63,20 +67,29 @@ export function PaymentDueBanner(props: Props) {
  * a card expiring). "Attention", never an error: paying on time by link is
  * how some businesses pay.
  */
-function BillBanner({ why, words, action }: TokenBanner) {
+function BillBanner({
+    why,
+    words,
+    action,
+    at,
+}: TokenBanner & { at: "desk" | "phone" }) {
     const href = action === "pay" ? PAY_DUE_HREF : SET_UP_HREF;
     // On Plan and billing itself a plain hash link fires hashchange, which opens the sheet.
     const here = usePathname() === href.split("#")[0];
     return (
         <Notice
             tone="warning"
-            layout="banner"
+            layout={at === "desk" ? "banner" : "card"}
             data-ph-unmask=""
             align="center"
             data-why={why}
+            className={
+                at === "desk" ? "max-desk:hidden" : "mx-4 mt-3 desk:hidden"
+            }
         >
             <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
-                <p className="min-w-0 flex-[1_1_320px] text-pretty text-[13px] font-semibold leading-normal text-foreground">
+                {/* The tone's own red words (board 7), not ink. */}
+                <p className="min-w-0 flex-[1_1_240px] text-pretty text-[13px] font-semibold leading-normal">
                     {words}
                 </p>
                 <Button

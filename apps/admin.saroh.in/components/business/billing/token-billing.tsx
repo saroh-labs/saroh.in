@@ -687,7 +687,7 @@ function LastCharge({
                     {charge.providerOrderId && (
                         <>
                             <span aria-hidden>·</span>
-                            <RazorpayId id={charge.providerOrderId} />
+                            <RazorpayId id={charge.providerOrderId} short />
                         </>
                     )}
                 </span>
