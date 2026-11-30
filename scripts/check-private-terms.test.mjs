@@ -12,11 +12,16 @@ import { test } from "node:test";
 const SCRIPT = join(import.meta.dirname, "check-private-terms.sh");
 // A made-up value in a made-up unit: nothing real is ever written here.
 const LISTED = "zorbles 4242";
+// Inside a git hook (pre-push) git exports GIT_DIR and friends; inherited, they
+// point these throwaway repos at the real one, whose config they then rewrote.
+const ENV = Object.fromEntries(
+    Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")),
+);
 
 function repo() {
     const root = mkdtempSync(join(tmpdir(), "private-terms-"));
     const git = (...args) =>
-        spawnSync("git", args, { cwd: root, encoding: "utf8" });
+        spawnSync("git", args, { cwd: root, encoding: "utf8", env: ENV });
     git("init", "-q");
     git("config", "user.email", "test@example.com");
     git("config", "user.name", "Test");
@@ -33,7 +38,7 @@ function repo() {
         const result = spawnSync("bash", [SCRIPT, skip], {
             cwd: root,
             encoding: "utf8",
-            env: { ...process.env, SAROH_PRIVATE_TERMS: terms },
+            env: { ...ENV, SAROH_PRIVATE_TERMS: terms },
         });
         const skipText = readFileSync(skip, "utf8");
         rmSync(terms, { force: true });
