@@ -40,6 +40,10 @@ const FORMAT_MODULE = "lib/format/";
  */
 const ALLOWED = new Map([
     // ["apps/app.saroh.in/lib/example.ts", "why the formatter can't do it"],
+    [
+        "packages/marketing/src/pricing/calculator.ts",
+        "the pricing calculator runs in the browser, where the catalogue package's formatMinor (and its zod) can't go; it writes money and counts as formatMinor does",
+    ],
 ]);
 
 const NATIVE = [
