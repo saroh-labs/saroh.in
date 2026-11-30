@@ -57,7 +57,9 @@ import {
     FakeBillingProviderFactory,
 } from "./providers/fake.provider";
 import { SAROH_BILLS_ONLY_IN_INDIA } from "./saroh-bills";
+import type { SarohInvoicesService } from "./saroh-invoices.service";
 import { SubscriptionsService } from "./subscriptions.service";
+import { TokenCheckoutService } from "./tokens/token-checkout.service";
 
 const providers = new FakeBillingProviderFactory(
     new FakeBillingProvider("RAZORPAY"),
@@ -82,6 +84,17 @@ const WRITES: Record<string, (ctx: OrganizationContext) => Promise<unknown>> = {
             providers,
             {} as BillingWebhookService,
         ).confirm(ctx),
+    "POST checkout/abandon": (ctx) =>
+        new CheckoutService(
+            new PlansService(),
+            providers,
+            undefined,
+            new TokenCheckoutService(
+                new PlansService(),
+                providers,
+                {} as SarohInvoicesService,
+            ),
+        ).routeAbandon(ctx),
     // Retired (410), still the owner's alone to be told so.
     "POST subscribe": (ctx) => new SubscriptionsService().subscribe(ctx),
     "POST cancel": (ctx) => new SubscriptionsService().cancel(ctx),

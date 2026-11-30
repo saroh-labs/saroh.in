@@ -403,7 +403,8 @@ export class CheckoutService {
         now: Date = new Date(),
     ): Promise<boolean> {
         authorize(ctx, "billing:manage");
-        if (!this.tokens || !(await this.onTokens(ctx.organizationId))) {
+        await assertSarohKeeps(ctx, now);
+        if (!(await this.onTokens(ctx.organizationId)) || !this.tokens) {
             return false;
         }
         return this.tokens.abandon(ctx, now);

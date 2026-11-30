@@ -758,7 +758,7 @@ export function yourPlan(input: {
         pending: open
             ? {
                   planName: open.plan.name,
-                  addons: open.addons === true,
+                  ...(open.addons ? { addons: true } : {}),
                   expiresAt: open.expiresAt,
                   handoff: open.handoff ?? null,
               }
