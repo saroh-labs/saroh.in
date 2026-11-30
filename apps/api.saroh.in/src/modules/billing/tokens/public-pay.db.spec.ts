@@ -25,6 +25,7 @@ import { fakeReturnSignature } from "../providers/fake-tokens";
 import { FakeBillingProviderFactory } from "../providers/fake.provider";
 import { tokenBillEmail } from "./bill-emails";
 import { BillPayService } from "./bill-pay.service";
+import { failPendingSetupInTx } from "./tokens";
 
 const VERSION = 811;
 const DAY = 24 * 60 * 60 * 1000;
@@ -371,5 +372,93 @@ describe("Pay now, signed in (billing map U8)", () => {
             status: 409,
             response: { details: { reason: "autopay-pays" } },
         });
+    });
+});
+
+describe("Pay and set up autopay in one step (billing map U8 PayBillDto)", () => {
+    it("a SETUP whose first payment is the bill, retried, replaced by plain Pay, and let go when the setup fails", async () => {
+        const { b, bill } = await billToPay();
+        const at = ist("2030-07-12");
+        await expect(
+            pay.payBill(
+                ctxOf(b),
+                bill.id,
+                { setUpAutopay: true, method: "CARD" },
+                at,
+            ),
+        ).rejects.toMatchObject({
+            status: 409,
+            response: { details: { reason: "CARD_NEEDS_PHONE" } },
+        });
+
+        const setup = await pay.payBill(
+            ctxOf(b),
+            bill.id,
+            { setUpAutopay: true, method: "UPI" },
+            at,
+        );
+        expect(setup).toMatchObject({
+            amountPaise: bill.totalPaise,
+            recurring: true,
+            customerId: expect.any(String),
+        });
+        const charge = await prisma.sarohCharge.findUniqueOrThrow({
+            where: { providerOrderId: setup.orderId },
+            include: { mandate: true },
+        });
+        expect(charge).toMatchObject({ kind: "SETUP", status: "ORDERED" });
+        expect(charge.mandate).toMatchObject({
+            status: "PENDING",
+            setupBillId: bill.id,
+            setupOrderId: setup.orderId,
+        });
+        expect(charge.mandate!.maxAmountPaise).toBeGreaterThanOrEqual(
+            bill.totalPaise,
+        );
+        // The payer may come back to it: the same order, and the bill not held.
+        await expect(
+            pay.payBill(
+                ctxOf(b),
+                bill.id,
+                { setUpAutopay: true, method: "UPI" },
+                at,
+            ),
+        ).resolves.toMatchObject({ orderId: setup.orderId });
+
+        // Plain Pay instead: the setup is let go.
+        const plain = await pay.payBill(ctxOf(b), bill.id, {}, at);
+        expect(plain.recurring).toBeUndefined();
+        expect(plain.orderId).not.toBe(setup.orderId);
+        expect(
+            await prisma.sarohCharge.findUniqueOrThrow({
+                where: { id: charge.id },
+                include: { mandate: true },
+            }),
+        ).toMatchObject({
+            status: "ABANDONED",
+            mandate: { status: "FAILED", failureReason: "setup_replaced" },
+        });
+
+        // A setup that expires (TokenSettleHandler): its charge is abandoned.
+        const again = await pay.payBill(
+            ctxOf(b),
+            bill.id,
+            { setUpAutopay: true, method: "UPI" },
+            at,
+        );
+        const second = await prisma.sarohCharge.findUniqueOrThrow({
+            where: { providerOrderId: again.orderId },
+        });
+        await prisma.$transaction((tx) =>
+            failPendingSetupInTx(tx, second.mandateId!, "setup_expired", at),
+        );
+        expect(
+            await prisma.sarohCharge.findUniqueOrThrow({
+                where: { id: second.id },
+            }),
+        ).toMatchObject({ status: "ABANDONED" });
+        await expect(
+            pay.payBill(ctxOf(b), bill.id, {}, at),
+        ).resolves.toMatchObject({ amountPaise: bill.totalPaise });
     });
 });

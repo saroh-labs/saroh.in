@@ -21,6 +21,15 @@ export const env = createEnv({
     server: {
         API_URL: z.url().optional(),
         NGROK_URL: z.url().optional(),
+        /**
+         * Server-only, 32+ characters, byte-identical to the API's. Signs
+         * the visitor's address into `x-saroh-relay` on a Saroh bill's pay
+         * link (`/pay/[token]`), so the API's per-visitor limit counts each
+         * visitor rather than this server (`lib/saroh-billing/pay-relay.ts`).
+         * Development and test sign with the API's fixed dev value; unset
+         * anywhere else, every visitor shares one limit and an error is logged.
+         */
+        SITE_RELAY_SECRET: z.string().min(32).optional(),
     },
     client: {
         NEXT_PUBLIC_ACCOUNTS_URL: z.url().optional(),
@@ -112,6 +121,7 @@ export const env = createEnv({
         NODE_ENV: process.env.NODE_ENV,
         API_URL: process.env.API_URL,
         NGROK_URL: process.env.NGROK_URL,
+        SITE_RELAY_SECRET: process.env.SITE_RELAY_SECRET,
         NEXT_PUBLIC_ACCOUNTS_URL: process.env.NEXT_PUBLIC_ACCOUNTS_URL,
         NEXT_PUBLIC_API_URL: process.env.NEXT_PUBLIC_API_URL,
         NEXT_PUBLIC_BETTER_AUTH_URL: process.env.NEXT_PUBLIC_BETTER_AUTH_URL,

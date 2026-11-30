@@ -130,6 +130,15 @@ describe("the API's environment", () => {
         ).toEqual([]);
     });
 
+    it("refuses the fake Saroh token provider in production", () => {
+        expect(missing({ ...DEPLOYED, SAROH_TOKENS_FAKE: "1" })).toEqual([
+            "SAROH_TOKENS_FAKE",
+        ]);
+        expect(
+            missing({ ...BASE, NODE_ENV: "test", SAROH_TOKENS_FAKE: "1" }),
+        ).toEqual([]);
+    });
+
     it("refuses Saroh Social's fake Meta in production", () => {
         expect(missing({ ...DEPLOYED, SOCIAL_FAKE: "1" })).toEqual([
             "SOCIAL_FAKE",

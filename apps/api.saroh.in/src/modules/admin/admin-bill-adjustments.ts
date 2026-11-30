@@ -67,6 +67,7 @@ function onTx(tx: Tx): Parameters<typeof nextBillOf>[0] {
     return {
         subscription: tx.subscription,
         sarohBill: tx.sarohBill,
+        sarohMandate: tx.sarohMandate,
         $transaction: ((fn: (t: Tx) => unknown) =>
             fn(tx)) as unknown as PrismaClient["$transaction"],
     };

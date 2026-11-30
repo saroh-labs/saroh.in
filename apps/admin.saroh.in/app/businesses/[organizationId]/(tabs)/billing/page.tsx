@@ -2,7 +2,6 @@ import { PermissionDeniedState } from "@saroh/ui/data-state";
 
 import type { BillingSide } from "@/components/business/billing/billing-tab";
 import { BillingTab } from "@/components/business/billing/billing-tab";
-import { DevRenewal } from "@/components/business/billing/dev-renewal";
 import { PlanDetail } from "@/components/business/billing/plan-detail";
 import { Panel } from "@/components/panel";
 import { FailedPanel } from "@/components/states/failed-panel";
@@ -73,7 +72,7 @@ export default async function BillingTabPage({ params }: BusinessTabProps) {
         can(staff, "saroh-billing:read")
             ? getTokenBilling(organizationId).catch(() => undefined)
             : Promise.resolve(null),
-        // Billing's dev tools (U13): never in production, where the route 404s.
+        // Billing's dev tools (U13), shown in the token rows: never in production, where the route 404s.
         can(staff, "saroh-billing:act") ? readDevTools() : false,
     ]);
     if (tokens === undefined) {
@@ -111,10 +110,10 @@ export default async function BillingTabPage({ params }: BusinessTabProps) {
                         }
                         canSync={can(staff, "saroh-billing:act")}
                         tokens={tokens}
+                        devTools={devTools}
                     />
                 )}
             </Panel>
-            {devTools && <DevRenewal organizationId={organizationId} />}
             {can(staff, "organization:view-as") && (
                 <PlanDetail staff={staff} organizationId={organizationId} />
             )}

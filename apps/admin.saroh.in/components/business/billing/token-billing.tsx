@@ -43,6 +43,7 @@ import { useChangeFeedback } from "@/lib/use-change-feedback";
 
 import { GiveOffer } from "../give-offer";
 import { OfferSheet } from "../offer-sheet";
+import { DevRenewal } from "./dev-renewal";
 import {
     AddAdjustment,
     CancelAutopay,
@@ -59,7 +60,9 @@ type Action = "pay-link" | "adjust" | "cancel-autopay" | "price";
  * Desk puts each action in its row; phone stacks the rows, turns the bills
  * into cards and gathers the actions in one Actions menu at the top. The
  * API says what the reader may do (`canAct`); staff without
- * `saroh-billing:act` see the rows only.
+ * `saroh-billing:act` see the rows only. "Run renewal now (dev)" (U13)
+ * shows under the bills only for them, and only where the API says its
+ * dev tools are on (never in production).
  */
 export function TokenBilling({
     organizationId,
@@ -67,6 +70,7 @@ export function TokenBilling({
     data,
     canAct,
     canOffer,
+    devTools = false,
     now,
 }: {
     organizationId: string;
@@ -76,6 +80,8 @@ export function TokenBilling({
     canAct: boolean;
     /** Holds `pricing:override` (Custom price opens the offer sheet). */
     canOffer: boolean;
+    /** The API runs billing's dev tools (U13, `readDevTools`). */
+    devTools?: boolean;
     /** The clock, for the words' "this year" (tests). */
     now?: Date;
 }) {
@@ -491,6 +497,11 @@ export function TokenBilling({
             </Row>
 
             <Bills data={data} now={now} />
+            {canAct && devTools && (
+                <div className="pt-4">
+                    <DevRenewal organizationId={organizationId} />
+                </div>
+            )}
         </div>
     );
 }

@@ -9,7 +9,7 @@ import type {
 } from "./billing-provider.port";
 import { BILLING_PROVIDER_FACTORY } from "./billing-provider.port";
 import { CashfreeBillingProvider } from "./cashfree.provider";
-import { RazorpayBillingProvider } from "./razorpay.provider";
+import { razorpayBillingProvider } from "./fake-tokens-stack";
 
 /**
  * Default {@link BillingProviderFactory}: resolves a provider name to its
@@ -33,11 +33,14 @@ export class DefaultBillingProviderFactory implements BillingProviderFactory {
     }
 }
 
-/** With the flags service, Razorpay also bills by token (billing map U6). */
+/**
+ * With the flags service, Razorpay also bills by token (billing map U6);
+ * `SAROH_TOKENS_FAKE` (test only) puts that on the fake.
+ */
 export function defaultProviders(
     flags?: Pick<FeatureFlagService, "isEnabled">,
 ): BillingProvider[] {
-    return [new RazorpayBillingProvider(flags), new CashfreeBillingProvider()];
+    return [razorpayBillingProvider(flags), new CashfreeBillingProvider()];
 }
 
 /**

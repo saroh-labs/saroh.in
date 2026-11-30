@@ -13,28 +13,51 @@ import { useSession } from "./sessions";
  * through the change dialog with Razorpay's window stood in for; the API
  * confirms against its token provider.
  *
- * The browser stack has no fake for Saroh's own token provider yet (U13
- * adds the test-mode suite): until it does, the journeys that need a paid
- * token business skip on `E2E_SAROH_TOKENS`, which CI sets once the
- * stack's API runs on the fake (`FakeBillingTokens`).
+ * The journeys that need a paid token business run when
+ * `E2E_SAROH_TOKENS=1` says the stack's API runs on the fake token provider
+ * (`SAROH_TOKENS_FAKE=1`, `billing/providers/fake-tokens-stack.ts`): there
+ * a correctly signed window return is the payment, so {@link fakeRazorpay}
+ * signs its return as Razorpay's handler would.
  */
 export const TOKENS_STACK = process.env.E2E_SAROH_TOKENS === "1";
 export const TOKENS_SKIP_WHY =
-    "needs the browser stack's API on the fake token provider (E2E_SAROH_TOKENS, U13)";
+    "needs the browser stack's API on the fake token provider (SAROH_TOKENS_FAKE=1 with E2E_SAROH_TOKENS=1)";
 
-/** Razorpay's script, stood in for: its window pays at once. */
+/**
+ * The fake token provider's checkout secret (`FAKE_TOKEN_SECRET` in
+ * `fake-tokens.ts`): public, a test value that opens nothing.
+ */
+const FAKE_TOKEN_SECRET = "fake_saroh_token_secret";
+
+/**
+ * Razorpay's script, stood in for: its window pays at once, and signs its
+ * return (HMAC-SHA256 over `order_id|payment_id`) as Checkout's handler does.
+ */
 export async function fakeRazorpay(page: Page): Promise<void> {
     await page.route("https://checkout.razorpay.com/v1/checkout.js", (route) =>
         route.fulfill({
             contentType: "application/javascript",
             body: `window.Razorpay = function (options) {
                 window.__razorpay = JSON.parse(JSON.stringify(options));
+                async function sign(text) {
+                    var enc = new TextEncoder();
+                    var key = await crypto.subtle.importKey(
+                        "raw", enc.encode(${JSON.stringify(FAKE_TOKEN_SECRET)}),
+                        { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+                    var sig = await crypto.subtle.sign("HMAC", key, enc.encode(text));
+                    return Array.from(new Uint8Array(sig))
+                        .map(function (b) { return b.toString(16).padStart(2, "0"); })
+                        .join("");
+                }
                 return {
                     open: function () {
-                        setTimeout(function () {
+                        var paymentId = "pay_e2e" + Date.now();
+                        setTimeout(async function () {
                             options.handler({
                                 razorpay_order_id: options.order_id,
-                                razorpay_payment_id: "pay_e2e" + Date.now(),
+                                razorpay_payment_id: paymentId,
+                                razorpay_signature: await sign(
+                                    options.order_id + "|" + paymentId),
                             });
                         }, 200);
                     },

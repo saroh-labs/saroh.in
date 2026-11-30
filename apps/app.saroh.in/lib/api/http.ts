@@ -312,8 +312,14 @@ export async function getJson<T>(path: string): Promise<T | null> {
  * business (Saroh Social's data deletion status, U8): a 404 is `null`,
  * any other failure throws to the segment boundary, as {@link getJson}.
  */
-export async function getPublicJson<T>(path: string): Promise<T | null> {
-    const res = await fetch(`${API_URL}${path}`, { cache: "no-store" });
+export async function getPublicJson<T>(
+    path: string,
+    headers?: Record<string, string>,
+): Promise<T | null> {
+    const res = await fetch(`${API_URL}${path}`, {
+        cache: "no-store",
+        ...(headers ? { headers } : {}),
+    });
     if (res.status === 404) return null;
     if (!res.ok) throw new ApiError(res.status, `GET ${path}`);
     return (await res.json()) as T;
@@ -327,11 +333,12 @@ export async function getPublicJson<T>(path: string): Promise<T | null> {
 export async function postPublicJson(
     path: string,
     body: unknown,
+    headers?: Record<string, string>,
 ): Promise<{ status: number; body: unknown }> {
     const res = await fetch(`${API_URL}${path}`, {
         method: "POST",
         cache: "no-store",
-        headers: { "Content-Type": "application/json" },
+        headers: { ...headers, "Content-Type": "application/json" },
         body: JSON.stringify(body),
     });
     return { status: res.status, body: await res.json().catch(() => null) };

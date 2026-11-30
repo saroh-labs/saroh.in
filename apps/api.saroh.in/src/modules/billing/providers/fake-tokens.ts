@@ -73,6 +73,16 @@ export class FakeBillingTokens implements BillingTokenCapability {
     private readonly failures = new Map<FakeTokenOp, FakeTokenFailure[]>();
     /** What the customer did in the window on a setup or bill order (`pay`). */
     private readonly paid = new Map<string, FoundTokenCharge>();
+    /** Each setup or bill order's first payment, for {@link paysOnReturn}. */
+    private readonly amounts = new Map<string, number>();
+
+    /**
+     * The browser-test stack's mode (`SAROH_TOKENS_FAKE`, U13 follow-up):
+     * no one can call `pay` there, so a correctly signed window return on
+     * an order this fake made is the customer paying it, for its amount,
+     * and on a setup also approving the token. Off for unit tests.
+     */
+    paysOnReturn = false;
 
     constructor(readonly merchant = new FakeMerchantProvider()) {}
 
@@ -128,6 +138,7 @@ export class FakeBillingTokens implements BillingTokenCapability {
                 handoff: "CHECKOUT",
                 credentials: CREDENTIALS,
             });
+            this.amounts.set(made.setupReference, input.firstAmountPaise);
             return {
                 setupOrderId: made.setupReference,
                 providerCustomerId: input.providerCustomerId,
@@ -153,6 +164,7 @@ export class FakeBillingTokens implements BillingTokenCapability {
             const providerOrderId =
                 this.orders.get(receipt) ?? `fake_bill_order_${receipt}`;
             this.orders.set(receipt, providerOrderId);
+            this.amounts.set(providerOrderId, input.amountPaise);
             return Promise.resolve({ providerOrderId });
         });
     }
@@ -301,9 +313,28 @@ export class FakeBillingTokens implements BillingTokenCapability {
         );
         const given = Buffer.from(input.signature);
         const want = Buffer.from(expected);
-        return Promise.resolve(
-            given.length === want.length && timingSafeEqual(given, want),
-        );
+        const ok = given.length === want.length && timingSafeEqual(given, want);
+        if (ok && this.paysOnReturn) this.paidInWindow(input);
+        return Promise.resolve(ok);
+    }
+
+    /** The stack's window paid this order (see {@link paysOnReturn}). */
+    private paidInWindow(input: {
+        providerOrderId: string;
+        providerPaymentId: string;
+    }): void {
+        const amount = this.amounts.get(input.providerOrderId);
+        if (amount === undefined || this.paid.has(input.providerOrderId)) {
+            return;
+        }
+        this.pay(input.providerOrderId, input.providerPaymentId, amount);
+        if (this.merchant.mandateSetups.has(input.providerOrderId)) {
+            this.merchant.authorise(input.providerOrderId);
+            this.merchant.payAuthorisation(
+                input.providerOrderId,
+                input.providerPaymentId,
+            );
+        }
     }
 
     private async run<T>(

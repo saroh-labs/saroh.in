@@ -8,6 +8,9 @@ const read = vi.fn();
 vi.mock("@/lib/api/http", () => ({
     getPublicJson: (path: string) => read(path) as unknown,
 }));
+vi.mock("@/lib/saroh-billing/pay-relay", () => ({
+    payRelayHeaders: () => Promise.resolve({}),
+}));
 vi.mock("@/lib/saroh-billing/public-pay-actions", () => ({
     payLinkOrderAction: vi.fn(),
     payLinkConfirmAction: vi.fn(),

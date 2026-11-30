@@ -3,6 +3,7 @@
 import { postPublicJson } from "@/lib/api/http";
 
 import { cleanHandoff, windowReturnOf } from "./handoff";
+import { payRelayHeaders } from "./pay-relay";
 import type { CheckoutHandoff } from "./plan-view";
 import type { PayState } from "./public-pay";
 import { PAY_TOKEN, stateOfRefusal } from "./public-pay";
@@ -11,7 +12,8 @@ import { PAY_TOKEN, stateOfRefusal } from "./public-pay";
  * A Saroh bill's pay link (billing map U8, U11, R35): the order for its
  * one bill, and the confirm of Razorpay's return. No session, no business:
  * the token alone names the bill. Actions take any input, so the token and
- * the return are checked again here.
+ * the return are checked again here. Each call carries the visitor's
+ * signed relay, so the API's limit counts visitors, not this server.
  */
 
 function reasonOf(body: unknown): string | null {
@@ -35,7 +37,11 @@ export async function payLinkOrderAction(
         return { state: "expired" };
     }
     try {
-        const res = await postPublicJson(path(token, "order"), {});
+        const res = await postPublicJson(
+            path(token, "order"),
+            {},
+            await payRelayHeaders(),
+        );
         if (res.status === 200 || res.status === 201) {
             const handoff = cleanHandoff(res.body);
             return handoff ? { handoff } : { state: "failed" };
@@ -56,7 +62,11 @@ export async function payLinkConfirmAction(
     }
     const sent = windowReturnOf(returned);
     try {
-        const res = await postPublicJson(path(token, "confirm"), sent);
+        const res = await postPublicJson(
+            path(token, "confirm"),
+            sent,
+            await payRelayHeaders(),
+        );
         if (res.status !== 200) {
             return { state: stateOfRefusal(res.status, reasonOf(res.body)) };
         }

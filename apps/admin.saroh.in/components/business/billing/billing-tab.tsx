@@ -61,6 +61,7 @@ export function BillingTab({
     canOffer,
     canSync,
     tokens,
+    devTools = false,
 }: {
     organizationId: string;
     businessName: string;
@@ -74,6 +75,8 @@ export function BillingTab({
     canSync: boolean;
     /** Saroh's own bills, read with `saroh-billing:read`; absent without it. */
     tokens?: AdminTokenBilling | null;
+    /** The API runs billing's dev tools (U13): shown in `TokenBilling`. */
+    devTools?: boolean;
 }) {
     const feedback = useChangeFeedback();
     if (tokens?.collection === "TOKENS") {
@@ -84,6 +87,7 @@ export function BillingTab({
                 data={tokens}
                 canAct={canSync}
                 canOffer={canOffer}
+                devTools={devTools}
             />
         );
     }

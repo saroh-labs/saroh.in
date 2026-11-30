@@ -42,6 +42,7 @@ import { applyMandateCheckCaptureInTx } from "./token-check";
 import { enqueueTokenSettleInTx } from "./token-job-queue";
 import { lockSubInTx } from "./token-moves";
 import {
+    abandonPayLinkSetupInTx,
     currentTokenInTx,
     markTokenForCancelInTx,
     noteTokenReadInTx,
@@ -562,6 +563,7 @@ async function settlePendingInTx(
                       }),
             },
         });
+        await abandonPayLinkSetupInTx(tx, row.id, now);
         return true;
     }
     if (change.status !== "ACTIVE") {

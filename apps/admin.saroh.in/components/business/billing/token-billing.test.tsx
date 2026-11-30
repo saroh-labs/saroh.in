@@ -15,6 +15,9 @@ vi.mock("@/lib/billing-actions", () => ({
     sendPayLinkAction: vi.fn(),
 }));
 vi.mock("@/lib/business-actions", () => ({}));
+vi.mock("@/lib/dev-renewal-actions", () => ({
+    runDevRenewalAction: vi.fn(),
+}));
 
 import { TokenBilling } from "./token-billing";
 
@@ -95,7 +98,7 @@ function tokens(over: Partial<AdminTokenBilling> = {}): AdminTokenBilling {
     };
 }
 
-function draw(data: AdminTokenBilling, canAct = true) {
+function draw(data: AdminTokenBilling, canAct = true, devTools = false) {
     return render(
         <TokenBilling
             organizationId="org_1"
@@ -103,6 +106,7 @@ function draw(data: AdminTokenBilling, canAct = true) {
             data={data}
             canAct={canAct}
             canOffer={false}
+            devTools={devTools}
             now={NOW}
         />,
     );
@@ -119,6 +123,21 @@ const button = (scope: HTMLElement, name: string) =>
     within(scope).queryByRole("button", { name });
 
 describe("TokenBilling (board 8)", () => {
+    it("offers Run renewal now (dev) only with saroh-billing:act and the API's dev tools on (U13)", () => {
+        const dev = () => document.querySelector("[data-dev-renewal]");
+        draw(tokens(), true, true);
+        expect(dev()).not.toBeNull();
+        expect(
+            screen.getByRole("button", { name: "Run renewal now (dev)" }),
+        ).toBeTruthy();
+        cleanup();
+        draw(tokens(), true, false);
+        expect(dev()).toBeNull();
+        cleanup();
+        draw(tokens(), false, true);
+        expect(dev()).toBeNull();
+    });
+
     it("says each collection in board 8's words", () => {
         expect(collectionWords("TOKENS")).toBe("Saroh tokens");
         expect(collectionWords("SUBSCRIPTIONS")).toBe("Razorpay Subscriptions");

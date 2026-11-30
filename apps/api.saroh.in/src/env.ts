@@ -198,6 +198,13 @@ const envSchema = z.object({
     // NODE_ENV=production (below), and honoured only in a test run, as
     // DOMAIN_HOSTING_FAKE is (`payments/providers/stripe-fake.ts`).
     STRIPE_FAKE: z.enum(["1"]).optional(),
+    // TEST ONLY. `1`: Saroh's own bills on tokens run on the fake token
+    // provider (billing map U11's browser journeys): a signed window return
+    // is the payment, a setup is approved, customers are made up; nothing
+    // calls Razorpay. Refused at boot under NODE_ENV=production (below), and
+    // honoured only in a test run, as STRIPE_FAKE is
+    // (`billing/providers/fake-tokens-stack.ts`).
+    SAROH_TOKENS_FAKE: z.enum(["1"]).optional(),
     // TEST ONLY. `1`: Ask AI answers from a script instead of a model (the
     // Ask AI browser spec): a known question streams its scripted words, a
     // tool or a draft first where the script says; nothing calls Anthropic.
@@ -618,6 +625,7 @@ const TEST_ONLY = [
     "LINK_PREVIEW_TEST_HOSTS",
     "DOMAIN_HOSTING_FAKE",
     "STRIPE_FAKE",
+    "SAROH_TOKENS_FAKE",
     "AI_PROVIDER_FAKE",
     "SOCIAL_FAKE",
     "GOOGLE_CALENDAR_FAKE",

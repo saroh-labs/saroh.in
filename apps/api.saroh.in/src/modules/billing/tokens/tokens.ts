@@ -146,7 +146,31 @@ export async function failPendingSetupInTx(
         where: { id: mandateId, status: "PENDING" },
         data: { status: "FAILED", failedAt: now, failureReason },
     });
+    if (failed.count > 0) await abandonPayLinkSetupInTx(tx, mandateId, now);
     return failed.count > 0;
+}
+
+/**
+ * A setup that failed on a bill to pay (Pay and set up autopay, U8): its
+ * SETUP charge, never paid, is let go, so the bill isn't held "being
+ * collected" and can be paid by link again. A checkout's own SETUP charge
+ * is left to the checkout. A payment that lands later is still applied.
+ */
+export async function abandonPayLinkSetupInTx(
+    tx: Tx,
+    mandateId: string,
+    now: Date,
+): Promise<number> {
+    const { count } = await tx.sarohCharge.updateMany({
+        where: {
+            mandateId,
+            kind: "SETUP",
+            status: { in: ["CREATED", "ORDERED"] },
+            bill: { collectBy: "PAY_LINK", status: "OPEN" },
+        },
+        data: { status: "ABANDONED", finalAt: now },
+    });
+    return count;
 }
 
 /**

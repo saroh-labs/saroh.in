@@ -226,7 +226,7 @@ export async function confirmTokenCheckout(
     switch (outcome.outcome) {
         case "APPLIED":
         case "ALREADY_APPLIED":
-            return completed(ctx, bill.id, base, now);
+            return completed(ctx, bill.id, base, now, charge.kind === "SETUP");
         case "MISMATCH":
             return nothing("waiting", base);
         case "REFUND_CLAIMED":
@@ -310,6 +310,8 @@ async function completed(
     billId: string,
     base: { plan: { id: string; name: string }; billId: string },
     now: Date,
+    /** Paid with a setup's first payment (a checkout's, or Pay and set up autopay). */
+    setup = false,
 ): Promise<TokenConfirmView> {
     const { organizationId } = ctx;
     const bill = await prisma.sarohBill.findUniqueOrThrow({
@@ -318,7 +320,7 @@ async function completed(
     const pb = periodBillSchema.parse(bill.bill);
     const { current } = await currentTokenInTx(prisma, organizationId);
     const autopay =
-        bill.collectBy === "SETUP"
+        setup || bill.collectBy === "SETUP"
             ? "SETTING_UP"
             : pb.autopay.reason !== "ABOVE_TOP_STEP" && current
               ? "UNCHANGED"

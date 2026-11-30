@@ -2,6 +2,7 @@ import { Wordmark } from "@saroh/ui/wordmark";
 import type { Metadata } from "next";
 
 import { getPublicJson } from "@/lib/api/http";
+import { payRelayHeaders } from "@/lib/saroh-billing/pay-relay";
 import type { PublicBill } from "@/lib/saroh-billing/public-pay";
 import {
     PAY_TOKEN,
@@ -35,6 +36,7 @@ export default async function PayLinkPage({
     const bill = PAY_TOKEN.test(token)
         ? await getPublicJson<PublicBill>(
               `/public/billing/pay/${encodeURIComponent(token)}`,
+              await payRelayHeaders(),
           )
         : null;
     return (
