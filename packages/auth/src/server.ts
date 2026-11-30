@@ -461,12 +461,16 @@ export function createAuth(opts: CreateAuthOptions = {}): BetterAuthInstance {
 /** A person's memberships, each saying whether its business is a demo. */
 export type MembershipDemoReader = (
     userId: string,
-) => Promise<{ organization: { isDemo: boolean } }[]>;
+) => Promise<{ organization: { isDemo: boolean; isShowcase?: boolean } }[]>;
 
 const readMembershipDemos: MembershipDemoReader = (userId) =>
     prisma.membership.findMany({
         where: { userId },
-        select: { organization: { select: { isDemo: true } } },
+        // `isShowcase` is read, never refused (DEC-284): the team works in
+        // a showcase business as in a real one.
+        select: {
+            organization: { select: { isDemo: true, isShowcase: true } },
+        },
     });
 
 /**

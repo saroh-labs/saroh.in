@@ -153,8 +153,14 @@ export async function ensureSampleGlobalPaidPlans(prisma: Db): Promise<void> {
         ...SEED_CATALOG,
         currency: free.currency,
         tax: free.tax,
-        plans: SEED_CATALOG.plans.filter((p) => !p.retired),
         yearly: { ...SEED_CATALOG.yearly, on: false },
+        // Autopay steps and the launch offer are rupees only (U3), as in
+        // `GLOBAL_SEED_CATALOG`.
+        autopay: { charges: 12 },
+        offer: undefined,
+        plans: SEED_CATALOG.plans
+            .filter((p) => !p.retired)
+            .map(({ autopayStepPaise: _step, ...p }) => p),
         addons: [],
         messagePrices: undefined,
         messagePacks: undefined,

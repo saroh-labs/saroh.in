@@ -770,6 +770,27 @@ describe("session hooks: a hold, and the mailbox proven", () => {
         expect(after.status).toBe(200);
     });
 
+    it("gives a showcase business's people a session, unlike a demo's (DEC-284)", async () => {
+        const s = stack({
+            hooks: {
+                mayStartSession: refuseDemoOwners(undefined, () =>
+                    Promise.resolve([
+                        { organization: { isDemo: false, isShowcase: true } },
+                    ]),
+                ),
+            },
+        });
+        await priya(s);
+        const byPassword = await s.post("/sign-in/email", {
+            email: "priya@example.com",
+            password: "a-long-password",
+        });
+        expect(byPassword.status).toBe(200);
+        await s.ask("priya@example.com");
+        const byCode = await s.signIn("priya@example.com", s.lastCode());
+        expect(byCode.status).toBe(200);
+    });
+
     it("refuses when the hold can't be checked", async () => {
         const s = stack({
             hooks: {

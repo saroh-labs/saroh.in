@@ -31,7 +31,8 @@
         "db:seed:global": "tsx src/seed.ts --global",
         "db:verify:replay": "tsx src/verify-migration-replay.cli.ts",
         "db:verify:migration-fold": "tsx src/verify-billing-profiles-fold.cli.ts",
-        "db:demo-businesses": "tsx src/backfill/demo-businesses.cli.ts"
+        "db:demo-businesses": "tsx src/backfill/demo-businesses.cli.ts",
+        "db:showcase-businesses": "tsx src/backfill/showcase-businesses.cli.ts"
     },
     "dependencies": {
         "@prisma/adapter-pg": "7.4.0",
