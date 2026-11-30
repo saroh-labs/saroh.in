@@ -24,6 +24,7 @@ import {
     lifecycleChoices,
     lifecycleNote,
 } from "./lifecycle-actions";
+import { ShowcaseDialog } from "./showcase-dialog";
 import { TakeAwaySheet } from "./take-away-sheet";
 
 /** The rows whose dialog is destructive, drawn as such in the menu. */
@@ -49,6 +50,7 @@ export function MoreActions({
     name,
     status,
     held = false,
+    demo = null,
     canLifecycle = false,
     canLiftHold = false,
     canTakeAway = false,
@@ -58,6 +60,8 @@ export function MoreActions({
     status: LifecycleStatus;
     /** On legal hold (DEC-122). */
     held?: boolean;
+    /** Which demo it is (DEC-284); null for a real business. */
+    demo?: "showcase" | "public" | null;
     /** Holds `organization:lifecycle:write`. */
     canLifecycle?: boolean;
     /** Holds `organization:legal-hold:lift` (a Platform Owner). */
@@ -67,6 +71,15 @@ export function MoreActions({
 }) {
     const [chosen, setChosen] = useState<LifecycleChoice | null>(null);
     const [takingAway, setTakingAway] = useState(false);
+    const [showcase, setShowcase] = useState(false);
+    // A public demo is a demo already (DEC-188): nothing to mark. A held
+    // business is under investigation, not a showcase.
+    const showcaseRow =
+        canLifecycle && demo !== "public" && !held
+            ? demo === "showcase"
+                ? "Clear showcase mark…"
+                : "Mark as showcase…"
+            : null;
     const feedback = useChangeFeedback();
     const choices = canLifecycle
         ? lifecycleChoices({ status, held, canLiftHold })
@@ -98,7 +111,9 @@ export function MoreActions({
                             Take away a module…
                         </DropdownMenuItem>
                     )}
-                    {(choices.length > 0 || note) && <DropdownMenuSeparator />}
+                    {(choices.length > 0 || note || showcaseRow) && (
+                        <DropdownMenuSeparator />
+                    )}
                     {choices.map((choice) => (
                         <DropdownMenuItem
                             key={choice}
@@ -112,6 +127,11 @@ export function MoreActions({
                             {LIFECYCLE_LABEL[choice]}
                         </DropdownMenuItem>
                     ))}
+                    {showcaseRow && (
+                        <DropdownMenuItem onSelect={() => setShowcase(true)}>
+                            {showcaseRow}
+                        </DropdownMenuItem>
+                    )}
                     {note && (
                         <DropdownMenuLabel className="text-[12.5px] font-normal leading-snug text-muted-foreground">
                             {note}
@@ -125,6 +145,14 @@ export function MoreActions({
                     businessName={name}
                     onOpenChange={setTakingAway}
                     onDone={(message) => feedback.report({ message })}
+                />
+            )}
+            {showcase && (
+                <ShowcaseDialog
+                    organizationId={organizationId}
+                    name={name}
+                    marked={demo === "showcase"}
+                    onOpenChange={setShowcase}
                 />
             )}
             {chosen && (

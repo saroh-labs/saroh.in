@@ -128,6 +128,27 @@ export async function placeLegalHoldAction(
     );
 }
 
+/**
+ * Mark a business a showcase, or clear the mark (DEC-284): the dashboards
+ * stop counting it, or count it again. Nothing else about it changes.
+ */
+export async function setShowcaseAction(
+    organizationId: string,
+    input: Reasoned & { showcase: boolean },
+) {
+    return refresh(
+        organizationId,
+        await adminWrite(
+            `${base(organizationId)}/showcase`,
+            "POST",
+            input,
+            input.showcase
+                ? "Could not mark it as a showcase business."
+                : "Could not clear the showcase mark.",
+        ),
+    );
+}
+
 /** Lift a legal hold. The API takes it from a Platform Owner only. */
 export async function liftLegalHoldAction(
     organizationId: string,

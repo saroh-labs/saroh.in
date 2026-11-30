@@ -13,6 +13,8 @@ import { GiveOffer } from "./give-offer";
 import { LegalHoldNotice } from "./legal-hold-notice";
 import {
     attentionLabel,
+    DEMO_WORDS,
+    DemoBadge,
     LegalHoldBadge,
     LifecycleBadge,
 } from "./lifecycle-badge";
@@ -81,6 +83,7 @@ export function BusinessHeader({
                     <div className="flex flex-wrap items-center gap-2">
                         <LifecycleBadge status={summary.lifecycleStatus} />
                         {held && <LegalHoldBadge />}
+                        {summary.demo && <DemoBadge kind={summary.demo} />}
                         {summary.attention.map((reason) => (
                             <Badge key={reason} variant="warning">
                                 {attentionLabel(reason, summary.lastActiveAt)}
@@ -111,6 +114,7 @@ export function BusinessHeader({
                             name={summary.name}
                             status={summary.lifecycleStatus}
                             held={held}
+                            demo={summary.demo ?? null}
                             canLifecycle={canLifecycle}
                             canLiftHold={canLiftHold}
                             canTakeAway={canTakeAway && !deleted}
@@ -128,7 +132,11 @@ export function BusinessHeader({
     );
 }
 
-/** Its plan, its people and when it was last active, in one line. */
+/**
+ * Its plan, its people and when it was last active, in one line; first,
+ * which demo it is, when it is one (DEC-284).
+ */
 export function summaryLine(summary: BusinessRow): string {
-    return `${planLine(summary.effectivePlan ?? null, summary.plan?.name)} · ${plural(summary.members, "person", "people")} · last active ${formatRelative(summary.lastActiveAt)}`;
+    const demo = summary.demo ? `${DEMO_WORDS[summary.demo]} · ` : "";
+    return `${demo}${planLine(summary.effectivePlan ?? null, summary.plan?.name)} · ${plural(summary.members, "person", "people")} · last active ${formatRelative(summary.lastActiveAt)}`;
 }

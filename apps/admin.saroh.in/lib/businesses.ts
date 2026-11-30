@@ -38,6 +38,12 @@ export interface BusinessRow {
      * from an older API.
      */
     legalHold?: boolean;
+    /**
+     * A demo, and which (DEC-284): a showcase business the team signs in
+     * to, or a public demo anyone looks at (DEC-188). Null for a real one;
+     * absent from an older API.
+     */
+    demo?: "showcase" | "public" | null;
     createdAt: string;
     members: number;
     enabledModules: string[];
@@ -66,6 +72,8 @@ export interface BusinessQuery {
     health?: string;
     /** `on`: only businesses on legal hold. */
     legalHold?: string;
+    /** `demo` or `all`; real businesses when absent (DEC-284). */
+    kind?: string;
     cursor?: string;
 }
 

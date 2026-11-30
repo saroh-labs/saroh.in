@@ -87,6 +87,15 @@ business's Owners are emailed (`OwnerChangeRequest`).
   suspension, Cancel deletion or Schedule deletion: the API refuses them. A
   deleted business's deletion trail opens with "Data kept until ‹date›"
   (180 days after it was deleted, `lib/deletion-words.ts`).
+- **Demos are never counted as real businesses** (DEC-284). Businesses lists
+  real ones unless the Businesses filter says Demo or All (`kind`); a demo
+  is a showcase business (`isShowcase`, the seed's businesses the team signs
+  in to) or a public demo (`isDemo`, DEC-188), badged "Demo" on its row and
+  header, the header's line saying which. Home's and the dashboard's counts
+  are real businesses only (the API's `kindWhere`, `viaRealBusiness`).
+  ⋯ More actions offers Mark as showcase… / Clear showcase mark… to
+  `organization:lifecycle:write` (`OperatorDialog`, on the ledger), never on
+  a public demo or a held business.
 - **Loading and 404 are one piece each** (audits, 1 Nov). A `loading.tsx`
   above a layout or page that draws `AdminShell` re-exports
   `components/states/console-loading.tsx` (the frame plus a list, board or

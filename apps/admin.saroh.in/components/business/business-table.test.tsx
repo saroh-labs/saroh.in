@@ -63,6 +63,24 @@ describe("BusinessTable (admin audit F1, F2, F9)", () => {
         expect(screen.queryByText(/Rows per page/)).toBeNull();
     });
 
+    it("badges a showcase business or a public demo as Demo, and no other (DEC-284)", () => {
+        render(
+            <BusinessTable
+                rows={[
+                    { ...row, id: "org_2", demo: "showcase" },
+                    { ...row, id: "org_3", demo: "public" },
+                    { ...row, id: "org_4", demo: null },
+                ]}
+                range="Showing 1–3"
+            />,
+        );
+        const badges = screen.getAllByText("Demo");
+        // Each row may draw twice (table and stacked): two rows, not three.
+        expect(new Set(badges.map((b) => b.getAttribute("title")))).toEqual(
+            new Set(["Showcase business", "Public demo"]),
+        );
+    });
+
     it("says Never active, not a 7-day gap, for a business never used", () => {
         render(<BusinessTable rows={[row]} range="Showing 1–1" />);
         expect(screen.getAllByText("Never active").length).toBeGreaterThan(0);

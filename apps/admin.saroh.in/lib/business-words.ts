@@ -303,3 +303,20 @@ export const HISTORY_SOURCE: Record<HistoryRow["source"], string> = {
     business: "The business",
     staff: "Saroh's team",
 };
+
+/**
+ * Which businesses the list shows (DEC-284): real ones when the address
+ * says nothing (the filter's empty choice, "Real"), demos, or both. A demo
+ * is a showcase business the team works in or a public demo.
+ */
+export const BUSINESS_KIND_OPTIONS = [
+    { value: "demo", label: "Demo" },
+    { value: "all", label: "All" },
+];
+
+/** The list's `kind` from the address: `demo`, `all`, or none for Real. */
+export function businessKindOf(
+    value: string | undefined,
+): "demo" | "all" | undefined {
+    return value === "demo" || value === "all" ? value : undefined;
+}
