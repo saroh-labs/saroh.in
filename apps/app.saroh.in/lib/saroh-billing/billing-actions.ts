@@ -501,6 +501,9 @@ const PROFILE_LIMITS: Record<keyof ProfileEdit, number> = {
     addressLine1: 120,
     city: 60,
     postalCode: 12,
+    country: 2,
+    taxId: 40,
+    phone: 32,
 };
 
 /** What a profile's save sends: each field a string, "" to clear one. */

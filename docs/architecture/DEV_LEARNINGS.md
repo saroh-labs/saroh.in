@@ -7524,3 +7524,10 @@ object doesn't prove the read carries the field.
 **Fix**: the fixture is 48 hours and a second back, the same time of day two days ago, so it is two calendar days late at any hour.
 **Rule**: a test on the real clock that checks calendar days uses whole days (plus seconds), never whole days plus hours; or it fixes the clock. `docs/patterns/00-universal.md` (tests).
 **Category**: testing · `api.saroh.in`
+## A Global billing profile couldn't be added: its country never left the app (1 Dec 2026)
+
+**Symptom**: on Global dev, Change plan › Choose who Saroh bills › New billing profile, with United Kingdom chosen in Country, was refused with "Choose the country of the billing address."
+**Cause**: the form held the country, and `billingSent` passed it on, but the server action's `cleanProfile` (`lib/saroh-billing/billing-actions.ts`) only keeps the keys of `PROFILE_LIMITS`, which listed India's fields. Country, tax number and phone (stage 9's abroad fields) were dropped before the API, so it saw no country. The edit sheet had the same gap: `profileValues` and `profileEdit` (`lib/billing-profiles/view.ts`) neither filled nor sent them. The edit also stripped spaces from every postcode (India's PIN rule), so a UK postcode counted as changed on every save. The sheets' tests rendered the form and mocked the action, so none saw what reached the API.
+**Fix**: `ProfileEdit`, `PROFILE_LIMITS` and the edit's field list carry `country`, `taxId` and `phone`; `postcodeOf` strips spaces only from an all-digit PIN, for both create and edit. `billing-profile-fields.test.ts` mocks the HTTP layer and checks the body the create and edit actions send.
+**Rule**: a server action that whitelists fields is tested by the request it makes, not only by its form. A field added to a form (or an edition) is added to every whitelist on its way to the API.
+**Category**: frontend · `app.saroh.in`
