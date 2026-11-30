@@ -14,7 +14,8 @@ import type {
     SwitchAuthorise,
 } from "@/lib/billing-profiles/view";
 
-import { cleanHandoff } from "./handoff";
+import { cleanHandoff, windowReturnOf } from "./handoff";
+import { tokenCheckoutResult } from "./plan-checkout";
 import type {
     AddonsView,
     ChangeQuote,
@@ -66,6 +67,8 @@ export interface ChangeInput {
     phone?: string;
     /** "This changes Saroh's invoices for N businesses.": seen (18 Oct). */
     confirmSharedProfile?: true;
+    /** Saroh's own bills (U7, U11): how the months after are paid. */
+    autopay?: "UPI" | "CARD" | "OFF";
 }
 
 /**
@@ -78,7 +81,12 @@ export type ProfileRefusal =
     | { code: "profile-not-yours" };
 
 /** A change refused, with the profile refusal when it is one. */
-export type ChangeFailure = ApiFailure & { profile?: ProfileRefusal };
+export type ChangeFailure = ApiFailure & {
+    profile?: ProfileRefusal;
+    /** A token change's refusal (U11): `details.reason` and its `date`. */
+    reason?: string;
+    date?: string;
+};
 
 /** The API's `details` of a profile refusal; anything else is none. */
 function profileRefusalOf(body: unknown): ProfileRefusal | undefined {
@@ -143,6 +151,7 @@ function clean(input: unknown): ChangeInput | null {
         billingEmail,
         phone,
         confirmSharedProfile,
+        autopay,
     } = input as Record<string, unknown>;
     if (typeof plan !== "string" || !PLAN_ID.test(plan)) return null;
     if (cycle !== "month" && cycle !== "year") return null;
@@ -165,6 +174,9 @@ function clean(input: unknown): ChangeInput | null {
     const tel = text(phone, 32);
     if (tel) out.phone = tel;
     if (confirmSharedProfile === true) out.confirmSharedProfile = true;
+    if (autopay === "UPI" || autopay === "CARD" || autopay === "OFF") {
+        out.autopay = autopay;
+    }
     return out;
 }
 
@@ -181,7 +193,29 @@ async function send<T>(
     // A server failure's words are generic: say ours instead.
     const said = res.status >= 500 ? null : body;
     const profile = res.status === 409 ? profileRefusalOf(said) : undefined;
-    return { ...toFailure(said, fallback), ...(profile ? { profile } : {}) };
+    const refusal = res.status === 409 ? tokenRefusalOf(said) : {};
+    return {
+        ...toFailure(said, fallback),
+        ...(profile ? { profile } : {}),
+        ...refusal,
+    };
+}
+
+/** A token change's 409 (U8, U11): which refusal, and the day it names. */
+function tokenRefusalOf(body: unknown): { reason?: string; date?: string } {
+    const b = (body ?? {}) as { details?: unknown; error?: unknown };
+    const inner =
+        b.error && typeof b.error === "object"
+            ? (b.error as { details?: unknown }).details
+            : undefined;
+    const d = (inner ?? b.details) as
+        { reason?: unknown; date?: unknown } | undefined;
+    const out: { reason?: string; date?: string } = {};
+    if (typeof d?.reason === "string") out.reason = d.reason.slice(0, 64);
+    if (typeof d?.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d.date)) {
+        out.date = d.date;
+    }
+    return out;
 }
 
 /** What moving to a plan would be and cost; a coupon refused names `coupon`. */
@@ -199,6 +233,7 @@ export async function quoteChangeAction(
     }
     const q = new URLSearchParams({ plan: c.plan, cycle: c.cycle });
     if (c.coupon) q.set("coupon", c.coupon);
+    if (c.autopay) q.set("autopay", c.autopay);
     return send<ChangeQuote>(
         `/billing/change-plan?${q.toString()}`,
         QUOTE_FAILED,
@@ -247,6 +282,9 @@ export async function changePlanAction(
             effectiveAt?: string;
             authorisationUrl?: string | null;
             handoff?: unknown;
+            quote?: { collection?: unknown };
+            billId?: unknown;
+            effectiveOn?: unknown;
         }>("/billing/change-plan", CHANGE_FAILED, {
             method: "POST",
             body: JSON.stringify(c),
@@ -254,6 +292,13 @@ export async function changePlanAction(
     );
     if (!res.ok) return res;
     const d = res.data;
+    if (d.quote?.collection === "TOKENS") {
+        // Saroh's own bills (U7, U11): its own result kinds.
+        const result = tokenCheckoutResult(d);
+        return result
+            ? { ok: true, data: { kind: "TOKENS", result } }
+            : { ok: false, error: CHANGE_FAILED };
+    }
     if (d.kind === "TO_FREE" && typeof d.effectiveAt === "string") {
         return {
             ok: true,
@@ -292,14 +337,14 @@ const CONFIRM_STATES = new Set([
  * with Razorpay and move the plan if it's paid. Safe to ask again; a
  * failure to ask reads as still waiting, never as a reason to pay again.
  */
-export async function confirmCheckoutAction(): Promise<
-    ApiResult<ConfirmResult>
-> {
+export async function confirmCheckoutAction(
+    returned?: unknown,
+): Promise<ApiResult<ConfirmResult>> {
     const res = await forgetGateAfter(
         await send<ConfirmResult>(
             "/billing/checkout/confirm",
             "We couldn't check your payment just now. If you've paid, you don't need to pay again.",
-            { method: "POST" },
+            { method: "POST", body: JSON.stringify(windowReturnOf(returned)) },
         ),
     );
     if (!res.ok) return res;
@@ -380,15 +425,25 @@ export async function checkCouponAction(
     return first ?? { ok: false, error: QUOTE_FAILED };
 }
 
-/** Hold this many of an add-on; zero removes it. */
+/**
+ * Hold this many of an add-on; zero removes it. `autopay` (Saroh's own
+ * bills) is how a pack that makes a new bill is paid each month after.
+ */
 export async function setAddonAction(
     addonId: unknown,
     quantity: unknown,
     orgId?: string,
+    autopay?: unknown,
 ): Promise<ApiResult<AddonsView>> {
     if (orgId) {
-        return writeAsOrg(orgId, () => setAddonAction(addonId, quantity));
+        return writeAsOrg(orgId, () =>
+            setAddonAction(addonId, quantity, undefined, autopay),
+        );
     }
+    const way =
+        autopay === "UPI" || autopay === "CARD" || autopay === "OFF"
+            ? autopay
+            : undefined;
     if (typeof addonId !== "string" || !ADDON_ID.test(addonId)) {
         return { ok: false, error: ADDON_FAILED };
     }
@@ -403,7 +458,12 @@ export async function setAddonAction(
         await send<AddonsView>(
             `/billing/addons/${encodeURIComponent(addonId)}`,
             ADDON_FAILED,
-            { method: "PUT", body: JSON.stringify({ quantity }) },
+            {
+                method: "PUT",
+                body: JSON.stringify(
+                    way ? { quantity, autopay: way } : { quantity },
+                ),
+            },
         ),
     );
 }

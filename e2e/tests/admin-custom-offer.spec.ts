@@ -51,7 +51,8 @@ test.describe("a custom offer", () => {
         // A support session open from another test repeats the rows below.
         const offers = page.locator('[data-billing-row="offers"]').first();
         await expect(offers).toBeVisible();
-        const before = await offers.innerText();
+        // textContent, as toHaveText reads it (innerText adds line breaks).
+        const before = (await offers.textContent()) ?? "";
 
         await page
             .getByRole("button", { name: "Give a custom offer…" })
@@ -72,8 +73,14 @@ test.describe("a custom offer", () => {
             "No plan to offer Northwind on this stack",
         );
 
-        const inMonth = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
-        await until.fill(inMonth.toISOString().slice(0, 10));
+        // The date picker: the 15th of next month is always ahead of today.
+        await until.click();
+        const picker = page.getByRole("dialog").last();
+        await picker.getByRole("button", { name: "Go to next month" }).click();
+        await picker
+            .getByRole("gridcell", { name: "15", exact: true })
+            .first()
+            .click();
         const seen = sheet.locator("[data-what-they-see]");
         // The API's dry run answers: what they'd see, or why not.
         await expect(seen).not.toContainText("Checking…");

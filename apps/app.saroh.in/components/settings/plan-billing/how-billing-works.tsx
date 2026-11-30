@@ -1,9 +1,10 @@
 import { TextLink } from "@saroh/ui/text-link";
 
+import type { PlanPath } from "@/lib/saroh-billing/plan-status";
 import { billingRules } from "@/lib/saroh-billing/plan-status";
 import type { PlanNote } from "@/lib/saroh-billing/plan-view";
 
-import { NoteWords, changeHref } from "./your-plan";
+import { NoteWords, noteHref } from "./your-plan";
 
 /**
  * "How billing works", closed until asked for, under the plans: what is
@@ -20,6 +21,7 @@ export function HowBillingWorks({
     yearly,
     charges = 12,
     canChange,
+    path = "old",
 }: {
     /** Every note that isn't the page's one message (`planMessage`'s `rest`). */
     notes: readonly PlanNote[];
@@ -28,6 +30,8 @@ export function HowBillingWorks({
     /** Monthly charges one autopay covers on the live catalogue (DEC-161). */
     charges?: number;
     canChange: boolean;
+    /** Saroh's own bills (U11): their rules, not the autopay term's. */
+    path?: PlanPath;
 }) {
     return (
         <details className="rounded-lg border border-border bg-card px-3.5 py-2.5 text-[13px]">
@@ -41,19 +45,14 @@ export function HowBillingWorks({
                         {note.action && canChange ? (
                             <>
                                 {" "}
-                                <TextLink
-                                    href={changeHref(
-                                        note.action.planId,
-                                        note.action.cycle,
-                                    )}
-                                >
+                                <TextLink href={noteHref(note.action)}>
                                     {note.action.label}
                                 </TextLink>
                             </>
                         ) : null}
                     </li>
                 ))}
-                {billingRules(yearly, charges).map((rule) => (
+                {billingRules(yearly, charges, path).map((rule) => (
                     <li key={rule}>{rule}</li>
                 ))}
             </ul>

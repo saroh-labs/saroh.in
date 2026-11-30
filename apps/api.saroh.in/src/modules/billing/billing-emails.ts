@@ -44,9 +44,21 @@ function wrap(
     paragraphs: string[],
     action?: EmailAction,
 ): string {
-    const button = action
-        ? `  <p><a href="${esc(action.href)}" style="display:inline-block;padding:10px 16px;background:#111;color:#fff;border-radius:6px;text-decoration:none">${esc(action.label)}</a></p>\n`
-        : "";
+    return wrapEmail(heading, paragraphs, action ? [action] : []);
+}
+
+/** The billing mail's frame: a heading, paragraphs and each action as a button. */
+export function wrapEmail(
+    heading: string,
+    paragraphs: string[],
+    actions: EmailAction[] = [],
+): string {
+    const button = actions
+        .map(
+            (action) =>
+                `  <p><a href="${esc(action.href)}" style="display:inline-block;padding:10px 16px;background:#111;color:#fff;border-radius:6px;text-decoration:none">${esc(action.label)}</a></p>\n`,
+        )
+        .join("");
     return `<div style="font-family:sans-serif;max-width:480px;margin:0 auto">
   <h2>${esc(heading)}</h2>
 ${paragraphs.map((p) => `  <p>${esc(p)}</p>`).join("\n")}
@@ -216,12 +228,21 @@ export function paymentFailedEmail(input: {
 export function doubleChargeRefundedEmail(input: {
     businessName: string;
     amount: string | null;
+    /** A Saroh bill paid after it was replaced or closed (billing map U9). */
+    reason?: "SAME_PERIOD" | "BILL_REPLACED" | "BILL_ENDED";
 }): RenderedEmail {
     const what = input.amount ? `the ${input.amount}` : "the payment";
+    const amount = input.amount ?? "the payment";
+    const first =
+        input.reason === "BILL_REPLACED"
+            ? `${input.businessName} paid a bill that had already been replaced by your plan change, so we've refunded ${amount} in full. Your plan is as you changed it.`
+            : input.reason === "BILL_ENDED"
+              ? `${input.businessName} paid a bill after it had closed, so we've refunded ${amount} in full. Nothing else changes.`
+              : `${input.businessName} was charged twice for the same period of its Saroh plan, so we've refunded ${what} in full. Nothing else changes: your plan stays as it is.`;
     return {
         subject: `We've refunded a payment for ${input.businessName}`,
         html: wrap("We've refunded a payment", [
-            `${input.businessName} was charged twice for the same period of its Saroh plan, so we've refunded ${what} in full. Nothing else changes: your plan stays as it is.`,
+            first,
             "The money goes back to the card, bank account or UPI app it came from, usually within 5 to 7 working days. If it hasn't arrived by then, reply to this email and we'll look into it.",
         ]),
     };
@@ -515,6 +536,29 @@ export function priceChangeEmail(input: PriceChangeWords): RenderedEmail {
             ],
             { label: "Approve the new amount", href: input.url },
         ),
+    };
+}
+
+/**
+ * A custom price agreed with Saroh rises, for a business on Saroh's own
+ * bills (billing map U10): told at least 30 days ahead. `price` is the
+ * monthly amount in words ("₹1,800 + GST", "$18").
+ */
+export function customPriceChangeEmail(input: {
+    planName: string;
+    changesOn: string;
+    price: string;
+    aboveToken: boolean;
+}): RenderedEmail {
+    const lead = `From ${input.changesOn} your ${input.planName} plan is ${input.price} a month, as agreed with Saroh.`;
+    const then = input.aboveToken
+        ? "This is above your autopay limit, so we'll ask you to approve a higher limit, or you can pay each bill by link."
+        : "Autopay pays it as usual.";
+    return {
+        subject: `Your Saroh price changes on ${input.changesOn}`,
+        html: wrap(`Your Saroh price changes on ${input.changesOn}`, [
+            `${lead} ${then}`,
+        ]),
     };
 }
 

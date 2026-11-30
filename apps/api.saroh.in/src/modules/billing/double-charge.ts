@@ -50,7 +50,18 @@ export interface DoubleChargeRefundPayload {
     amountPaise: number | null;
     /** Why it is a double charge, in an operator's words. */
     reason: string;
+    /**
+     * What the business is told, when it isn't a double charge's words
+     * (billing map U16, U9): `AUTOPAY_CHECK` is the ₹1 check of a Set up
+     * autopay, refunded with no email; `SAME_PERIOD` (also absent) a second
+     * payment for one paid bill; `BILL_REPLACED` a bill a plan change
+     * replaced; `BILL_ENDED` a bill that had closed.
+     */
+    customerReason?: DoubleChargeReason;
 }
+
+export type DoubleChargeReason =
+    "AUTOPAY_CHECK" | "SAME_PERIOD" | "BILL_REPLACED" | "BILL_ENDED";
 
 export const refundClaimKey = (provider: string, paymentId: string) =>
     `saroh-refund:${provider}:${paymentId}`;
@@ -82,6 +93,7 @@ export async function recordDoubleChargeInTx(
         reason: string;
         /** What the event said happened; see below. */
         phase?: BillingEventPhase;
+        customerReason?: DoubleChargeRefundPayload["customerReason"];
     },
 ): Promise<void> {
     const where = providerName(input.provider);
@@ -144,6 +156,9 @@ export async function recordDoubleChargeInTx(
         providerSubscriptionId: input.providerSubscriptionId,
         amountPaise,
         reason: input.reason,
+        ...(input.customerReason
+            ? { customerReason: input.customerReason }
+            : {}),
     };
     await tx.job.create({
         data: {

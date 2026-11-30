@@ -160,6 +160,7 @@ function Subscriptions({
                 mrrPaise={summary.mrrPaise}
                 currency={summary.currency}
                 counts={counts}
+                glance={summary.tokens}
             />
             <PlanChips
                 plans={result.plans.map((p) => ({

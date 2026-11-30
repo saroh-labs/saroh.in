@@ -9,11 +9,13 @@ import type { AddonsView, RowQuote } from "./plan-view";
 import {
     addonRows,
     cancelOffer,
+    onTokens,
     pickerRows,
     waitingMove,
     yearlyOffer,
     yourPlan,
 } from "./plan-view";
+import { NOW, toPay, tokens } from "./token-fixtures.test-data";
 
 /** Made up on purpose: Plan A/B/C, ₹0 / ₹111 / ₹222 — no real prices. */
 const CATALOG: Catalog = parseCatalog({
@@ -711,6 +713,43 @@ describe("pickerRows", () => {
             ["₹111", "a month + GST"],
             ["₹222", "a month + GST"],
         ]);
+    });
+
+    it("strikes the regular price beside the launch offer's, only where a strike is given (U11, board 5)", () => {
+        const rows = pickerRows({
+            catalog: CATALOG,
+            subscription: sub(),
+            cycle: "month",
+            trials: new Set(),
+            strikes: new Map([
+                [
+                    "c",
+                    {
+                        was: "₹222",
+                        amount: "₹166.50",
+                        line: "₹166.50 a month for 6 months, then ₹222 + GST.",
+                    },
+                ],
+            ]),
+        });
+        expect(rows.map((r) => [r.was, r.amount, r.offer])).toEqual([
+            [null, "₹0", null],
+            [null, "₹111", null],
+            [
+                "₹222",
+                "₹166.50",
+                "₹166.50 a month for 6 months, then ₹222 + GST.",
+            ],
+        ]);
+        // No strikes (the old path, or the offer refused): the regular prices, unstruck.
+        expect(
+            pickerRows({
+                catalog: CATALOG,
+                subscription: sub(),
+                cycle: "month",
+                trials: new Set(),
+            }).map((r) => r.was),
+        ).toEqual([null, null, null]);
     });
 
     it("shows every line of a plan, not the first few", () => {
@@ -1437,5 +1476,81 @@ describe("addonRows", () => {
                 view({ available: false, quantity: 1, heldPaise: 11_100 }),
             ),
         ).toHaveLength(1);
+    });
+});
+
+describe("tokens: Saroh's own bills (U11)", () => {
+    const view = (over: Partial<SarohSubscription> = {}, a = {}) => {
+        const input = {
+            access: access({
+                plan: { id: "b", name: "Plan B" },
+                pricePaise: 11_100,
+                ...a,
+            }),
+            subscription: sub({ collection: "TOKENS", ...over }),
+            catalog: CATALOG,
+            liveVersion: 3,
+            checkouts: null,
+            addonsHeld: false,
+        };
+        return { input, v: yourPlan(input) };
+    };
+
+    it("no trial or first month, no overdue and no approval notes", () => {
+        const { input, v } = view({ status: "TRIALING" });
+        expect(v.notes.map((n) => n.kind)).toContain("firstMonth");
+        const t = onTokens(v, { ...input, next: tokens(), now: NOW });
+        expect(t.notes).toEqual([]);
+        expect(t.method).toBeNull();
+    });
+
+    it("the status line from the next bill: Monthly · renews ‹day›", () => {
+        const { input, v } = view();
+        const t = onTokens(v, { ...input, next: tokens(), now: NOW });
+        expect(t.status).toEqual([
+            { lead: "Monthly" },
+            { lead: "renews 16 Jul" },
+        ]);
+    });
+
+    it("a move down says when, with Undo back to the plan it's on (board 13)", () => {
+        const { input, v } = view(
+            {},
+            {
+                pendingMove: {
+                    planId: "a",
+                    fromPlanId: "b",
+                    version: 3,
+                    from: "2030-07-16T00:00:00.000Z",
+                    waiting: null,
+                },
+            },
+        );
+        const t = onTokens(v, { ...input, next: tokens(), now: NOW });
+        expect(t.notes).toEqual([
+            {
+                kind: "move",
+                tone: "info",
+                lead: "Moves to Plan A on ",
+                iso: "2030-07-16T00:00:00.000Z",
+                tail: ".",
+                action: { label: "Undo", planId: "b", cycle: "month" },
+            },
+        ]);
+    });
+
+    it("a bill to pay is the note, with Pay now", () => {
+        const { input, v } = view();
+        const t = onTokens(v, {
+            ...input,
+            next: tokens({ plan: toPay() }),
+            now: NOW,
+        });
+        expect(t.notes).toMatchObject([
+            {
+                kind: "billToPay",
+                action: { label: "Pay now", href: "#pay-due" },
+            },
+        ]);
     });
 });

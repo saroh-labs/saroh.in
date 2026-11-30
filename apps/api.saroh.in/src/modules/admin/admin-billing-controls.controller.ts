@@ -8,6 +8,8 @@ import { IdempotencyService } from "../../common/idempotency/idempotency.service
 import { AdminAuditOutcome, AdminAuditService } from "./admin-audit.service";
 import { AdminBillingActionsService } from "./admin-billing-actions.service";
 import {
+    AdjustmentDto,
+    CancelAdjustmentDto,
     ListBillingActionsDto,
     ListProviderEventsDto,
     RecordRefundDto,
@@ -16,6 +18,7 @@ import { AdminBillingControlsService } from "./admin-billing-controls.service";
 import { ServedEdition } from "./admin-edition";
 import { AdminPermission } from "./admin-permissions";
 import { AdminRoutes } from "./admin-routes.decorator";
+import { tokenBillingOf } from "./admin-token-billing";
 import { OperatorReasonDto } from "./dto";
 
 /**
@@ -80,6 +83,27 @@ export class AdminBillingControlsController {
         return page;
     }
 
+    /** Board 8's read for a business on Saroh's own bills (U10). */
+    @Get("billing/organizations/:organizationId/tokens")
+    @RequireAdminPermission(AdminPermission.SarohBillingRead)
+    async tokenBilling(
+        @PlatformAdminContext() staff: PlatformAdminInfo,
+        @Param("organizationId") organizationId: string,
+    ) {
+        const out = await tokenBillingOf(staff, organizationId);
+        await this.adminAudit.recordRead({
+            actorUserId: staff.userId,
+            permission: AdminPermission.SarohBillingRead,
+            action: "billing.tokens.read",
+            targetType: "organization",
+            targetId: organizationId,
+            organizationId,
+            outcome: AdminAuditOutcome.Success,
+            metadata: { collection: out.collection },
+        });
+        return out;
+    }
+
     @Post("billing/subscriptions/:subscriptionId/end-autopay")
     @RequireAdminPermission(AdminPermission.SarohBillingAct)
     endAutopay(
@@ -93,6 +117,56 @@ export class AdminBillingControlsController {
             subscriptionId,
             dto,
             () => this.controls.endAutopay(staff, subscriptionId, dto.reason),
+        );
+    }
+
+    @Post("billing/organizations/:organizationId/adjustments")
+    @RequireAdminPermission(AdminPermission.SarohBillingAct)
+    addAdjustment(
+        @PlatformAdminContext() staff: PlatformAdminInfo,
+        @Param("organizationId") organizationId: string,
+        @Body() dto: AdjustmentDto,
+    ) {
+        return this.once(
+            "billing.adjustment.add",
+            staff,
+            organizationId,
+            dto,
+            () =>
+                this.controls.addAdjustment(staff, organizationId, {
+                    direction: dto.direction,
+                    amountPaise: dto.amountPaise,
+                    reason: dto.reason,
+                }),
+        );
+    }
+
+    @Post("billing/adjustments/:adjustmentId/cancel")
+    @RequireAdminPermission(AdminPermission.SarohBillingAct)
+    cancelAdjustment(
+        @PlatformAdminContext() staff: PlatformAdminInfo,
+        @Param("adjustmentId") adjustmentId: string,
+        @Body() dto: CancelAdjustmentDto,
+    ) {
+        return this.once(
+            "billing.adjustment.cancel",
+            staff,
+            adjustmentId,
+            dto,
+            () =>
+                this.controls.cancelAdjustment(staff, adjustmentId, dto.reason),
+        );
+    }
+
+    @Post("billing/bills/:billId/send-pay-link")
+    @RequireAdminPermission(AdminPermission.SarohBillingAct)
+    sendPayLink(
+        @PlatformAdminContext() staff: PlatformAdminInfo,
+        @Param("billId") billId: string,
+        @Body() dto: OperatorReasonDto,
+    ) {
+        return this.once("billing.paylink.send", staff, billId, dto, () =>
+            this.controls.sendPayLink(staff, billId, dto.reason),
         );
     }
 

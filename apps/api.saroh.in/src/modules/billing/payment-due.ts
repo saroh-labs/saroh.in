@@ -5,6 +5,7 @@ import { prisma } from "@saroh/database";
 import { settleFreeLimitInTx } from "../organizations/free-business";
 import { enqueueBillingEmail } from "./billing-email.job";
 import { enqueueProviderCancel } from "./provider-cancel.job";
+import { notTokensWhere } from "./tokens/collection";
 
 /**
  * A renewal that wasn't paid (DEC-210, owner 6 Nov 2026: "charging again
@@ -41,12 +42,15 @@ const BATCH = 200;
 export async function openMonthDueInTx(
     tx: Prisma.TransactionClient,
     sub: { id: string; organizationId: string; currentPeriodEnd: Date },
+    // The token path (billing map U8): its bill's own `dueAt`, and its own email.
+    options: { until?: Date; notify?: boolean } = {},
 ): Promise<void> {
-    const until = paymentDueFrom(sub.currentPeriodEnd);
+    const until = options.until ?? paymentDueFrom(sub.currentPeriodEnd);
     await tx.subscription.update({
         where: { id: sub.id },
         data: { status: "PAST_DUE", paymentDueUntil: until },
     });
+    if (options.notify === false) return;
     await enqueueBillingEmail(tx, {
         kind: "PAYMENT_FAILED",
         organizationId: sub.organizationId,
@@ -73,6 +77,8 @@ export async function closeOverduePayments(
                 status: "PAST_DUE",
                 paymentDueUntil: { lte: now },
                 ...(tried.size ? { id: { notIn: [...tried] } } : {}),
+                // Switch point 4b: the token sweep lapses a business on tokens.
+                ...notTokensWhere(),
             },
             select: { id: true },
             orderBy: { paymentDueUntil: "asc" },

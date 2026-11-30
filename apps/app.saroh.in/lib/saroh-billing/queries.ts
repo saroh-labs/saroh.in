@@ -10,6 +10,27 @@ import type {
     PlanNote,
     SarohInvoice,
 } from "@/lib/saroh-billing/plan-view";
+import type {
+    AutopayRowView,
+    BillBlock,
+    PaySheetView,
+} from "@/lib/saroh-billing/token-view";
+
+/**
+ * Saroh's own bills on Plan and billing (billing map U11, board 1). A
+ * Member who can't change billing reads the plan name and limits only.
+ * `read: false`: the next bill couldn't be read, said with Try again.
+ */
+export type TokenScreen =
+    | { member: true }
+    | {
+          member: false;
+          read: boolean;
+          blocks: BillBlock[];
+          autopay: AutopayRowView | null;
+          pay: PaySheetView | null;
+          hasPhone: boolean;
+      };
 
 /**
  * Settings › Plan and billing (DEC-259): only what the tab draws, worked
@@ -41,6 +62,8 @@ export type BillingScreen =
           invoices: SarohInvoice[] | null;
           /** What couldn't be read, in words, or null. */
           partial: string | null;
+          /** Saroh's own bills (U11); absent off the token path. */
+          tokens?: TokenScreen;
       };
 
 export const billingRead = defineRead<BillingScreen>()({

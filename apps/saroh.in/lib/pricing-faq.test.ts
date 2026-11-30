@@ -1,0 +1,89 @@
+import { formatInr, NO_REFUNDS_LINE } from "@saroh/pricing-catalog";
+import { describe, expect, it } from "vitest";
+
+import { pricingQuestions } from "./pricing-faq";
+import { fakeCatalog } from "./pricing.fixture";
+
+describe("pricingQuestions", () => {
+    it("asks about the launch offer only while there is one, with its figures and end date", () => {
+        const none = pricingQuestions(fakeCatalog(), [], []);
+        expect(none.map((i) => i.q)).not.toContain(
+            "How does the launch offer work?",
+        );
+        const offer = pricingQuestions(
+            fakeCatalog(),
+            [
+                {
+                    planId: "grow",
+                    discountPaise: 1_100,
+                    months: 3,
+                    endsAt: "2030-01-01T00:00:00.000Z",
+                },
+            ],
+            [],
+        );
+        const a = offer.find(
+            (i) => i.q === "How does the launch offer work?",
+        )?.a;
+        expect(a).toContain("before 1 Jan 2030");
+        expect(a).toContain(
+            `Plan B is ${formatInr(10_000)} + GST a month for your first 3 months, then ${formatInr(11_100)} + GST.`,
+        );
+    });
+
+    it("says yearly from the catalogue, with the no-refunds line", () => {
+        const items = pricingQuestions(fakeCatalog(), [], []);
+        const yearly = items.find((i) => i.q === "Can I pay yearly?")?.a;
+        expect(yearly).toMatch(/^Yes, on Plan B and Plan C\./);
+        expect(yearly).toContain(NO_REFUNDS_LINE);
+        expect(items.map((i) => i.q)).toContain("How is GST charged?");
+    });
+
+    it("leaves yearly out when the catalogue has none", () => {
+        const items = pricingQuestions(
+            fakeCatalog((c) => {
+                c.yearly = { on: false, paid: 10 };
+            }),
+            [],
+            [],
+        );
+        expect(items.map((i) => i.q)).not.toContain("Can I pay yearly?");
+    });
+
+    describe("paying words follow the token-billing claim switch (U14)", () => {
+        const answer = (tokens: boolean, q: string) =>
+            pricingQuestions(fakeCatalog(), [], [], tokens).find(
+                (i) => i.q === q,
+            )?.a;
+
+        it("on: autopay up to a limit or a link, and changing plans; never the old run-out words", () => {
+            const items = pricingQuestions(fakeCatalog(), [], [], true);
+            for (const item of items) {
+                expect(item.a).not.toContain("covers your next");
+                expect(item.a).not.toContain("approve the next one");
+            }
+            expect(answer(true, "How does paying work?")).toContain(
+                "Monthly: pay by autopay with UPI or card, or by a link we email you. You approve autopay once, up to a monthly limit, and we only ever charge your bill.",
+            );
+            expect(answer(true, "How does paying work?")).toContain(
+                "If the new bill fits your autopay limit, nothing to approve.",
+            );
+            expect(answer(true, "Can I change my plan?")).toBe(
+                "Yes, any time. Adding packs or moving up is paid now, and you're credited for the days you'd already paid for. Removing packs or moving down happens at the end of your cycle.",
+            );
+            expect(answer(true, "Can I cancel or move down?")).toContain(
+                "Autopay stops at once; your plan runs to the end of the cycle you've paid for.",
+            );
+        });
+
+        it("off: today's words, and no question about changing plans", () => {
+            expect(answer(false, "How does paying work?")).toContain(
+                "covers your next",
+            );
+            expect(answer(false, "Can I change my plan?")).toBeUndefined();
+            expect(answer(false, "Can I cancel or move down?")).not.toContain(
+                "Autopay stops",
+            );
+        });
+    });
+});

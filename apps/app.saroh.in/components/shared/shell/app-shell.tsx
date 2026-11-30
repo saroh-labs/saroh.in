@@ -21,6 +21,7 @@ import { askAiOn } from "@/lib/ask-ai/ask-ai-switch";
 import { mayChangePlan } from "@/lib/billing/plan-access";
 import { businessZone } from "@/lib/format/business-zone";
 import { RAIL_COLLAPSED, RAIL_COOKIE } from "@/lib/nav/rail-cookie";
+import { closingBanner } from "@/lib/organizations/closing";
 import { closingOrNull } from "@/lib/organizations/closing-service";
 import type { Organization } from "@/lib/organizations/service";
 import {
@@ -281,7 +282,11 @@ export async function AppShell({ children }: { children: React.ReactNode }) {
                                     {/* Scheduled for deletion (#921). */}
                                     <ClosingBanner view={closing} />
                                     {/* The plan's banners (DEC-210, #805, #800). */}
-                                    <ShellPlanBanners />
+                                    <ShellPlanBanners
+                                        closing={
+                                            closingBanner(closing) !== null
+                                        }
+                                    />
                                     <BusinessCurrencyProvider
                                         value={activeOrg.currency ?? null}
                                     >

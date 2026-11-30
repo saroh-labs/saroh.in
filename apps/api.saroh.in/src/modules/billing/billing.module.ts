@@ -7,6 +7,7 @@ import { AnalyticsCoreModule } from "../analytics/analytics-core.module";
 import { AuditModule } from "../audit/audit.module";
 import { CommissionModule } from "../commission/commission.module";
 import { FeatureFlagModule } from "../feature-flags/feature-flags.module";
+import { FeatureFlagService } from "../feature-flags/feature-flags.service";
 import { JobHandlerRegistry } from "../jobs/job-handler.registry";
 import { JobsModule } from "../jobs/jobs.module";
 import { OrganizationsModule } from "../organizations/organizations.module";
@@ -18,6 +19,7 @@ import {
 } from "./billing-customer";
 import { BILLING_CUSTOMER_SYNC_TYPE } from "./billing-customer-sync";
 import { BILLING_EMAIL_TYPE, BillingEmailHandler } from "./billing-email.job";
+import { alertFailedBillingRows } from "./billing-health";
 import { BILLING_PROFILE_SYNC_TYPE } from "./billing-profile-sync";
 import { BillingProfilesAccountService } from "./billing-profiles-account.service";
 import { BillingProfilesController } from "./billing-profiles.controller";
@@ -66,11 +68,36 @@ import {
 import { billingProviderFactoryProvider } from "./providers/provider.factory";
 import { SarohInvoicesService } from "./saroh-invoices.service";
 import { SubscriptionsService } from "./subscriptions.service";
+import { BillPayService } from "./tokens/bill-pay.service";
+import { BillsController } from "./tokens/bills.controller";
+import { PublicBillPayController } from "./tokens/public-pay.controller";
+import {
+    BILLING_RENEWAL_CHARGE_TYPE,
+    RenewalChargeHandler,
+} from "./tokens/renewal-charge.job";
+import {
+    BILLING_RENEWAL_WARNINGS_TYPE,
+    RenewalWarningsHandler,
+} from "./tokens/renewal-warnings.job";
+import {
+    BILLING_RENEWAL_SWEEP_TYPE,
+    RenewalSweepHandler,
+} from "./tokens/renewal.job";
+import {
+    BILLING_TOKEN_CANCEL_TYPE,
+    BILLING_TOKEN_EXPIRE_TYPE,
+    catchUpTokenJobs,
+    TokenCancelHandler,
+    TokenSettleHandler,
+} from "./tokens/token-cancel.job";
+import { TokenCheckoutService } from "./tokens/token-checkout.service";
 import { UpgradePromptsService } from "./upgrade-prompts";
 import { UpgradePromptsController } from "./upgrade-prompts.controller";
 
 /** How often a stopped sweep chain is looked for and restarted. */
 const CHAIN_CHECK_MS = 6 * 60 * 60 * 1000;
+/** Saroh billing's Health rows are checked for an alert every hour (U14). */
+const HEALTH_CHECK_MS = 60 * 60 * 1000;
 
 /**
  * Saroh SaaS billing (S7-005).
@@ -136,6 +163,10 @@ const CHAIN_CHECK_MS = 6 * 60 * 60 * 1000;
         BusinessBillingProfileController,
         // An upgrade prompt shown or pressed (#1197, DEC-187).
         UpgradePromptsController,
+        // Saroh's own bills: Set up autopay (U16), next bill, Pay now, autopay off (U8).
+        BillsController,
+        // A Saroh bill's public single-bill pay link (billing map U8).
+        PublicBillPayController,
     ],
     providers: [
         PlansService,
@@ -149,6 +180,17 @@ const CHAIN_CHECK_MS = 6 * 60 * 60 * 1000;
         PlanChangeNoticeHandler,
         BillingWebhookService,
         CheckoutService,
+        // Checkout on Saroh's own bills (billing map U7).
+        TokenCheckoutService,
+        // Renewals on Saroh's own bills (billing map U8): the hourly sweep,
+        // each autopay charge's steps, the daily warnings, and paying a bill.
+        RenewalSweepHandler,
+        RenewalChargeHandler,
+        RenewalWarningsHandler,
+        // Tokens cancelled at Razorpay, and setups settled (billing map U9).
+        TokenCancelHandler,
+        TokenSettleHandler,
+        BillPayService,
         CheckoutConfirmService,
         ProviderPlanSyncService,
         ProviderCancelHandler,
@@ -188,10 +230,14 @@ const CHAIN_CHECK_MS = 6 * 60 * 60 * 1000;
         AddonsService,
         SubscriptionsService,
         PlansService,
+        // Admin's dev renewal tool calls U8's own steps (billing map U13).
+        RenewalSweepHandler,
+        RenewalChargeHandler,
     ],
 })
 export class BillingModule implements OnModuleInit, OnModuleDestroy {
     private chainCheck?: ReturnType<typeof setInterval>;
+    private healthCheck?: ReturnType<typeof setInterval>;
 
     constructor(
         private readonly registry: JobHandlerRegistry,
@@ -208,10 +254,16 @@ export class BillingModule implements OnModuleInit, OnModuleDestroy {
         private readonly customerSync: BillingCustomerSyncHandler,
         private readonly profileSync: BillingProfileSyncHandler,
         private readonly reconcile: BillingReconcileHandler,
+        private readonly renewals: RenewalSweepHandler,
+        private readonly renewalCharge: RenewalChargeHandler,
+        private readonly renewalWarnings: RenewalWarningsHandler,
+        private readonly tokenCancel: TokenCancelHandler,
+        private readonly tokenSettle: TokenSettleHandler,
+        private readonly flags: FeatureFlagService,
     ) {}
 
     /**
-     * Registers the twelve jobs and starts the two sweeps' chains — the renewal
+     * Registers the jobs and starts the sweeps' chains — the renewal
      * job's shape (ADR-007): never under test, where no worker runs, and
      * never throwing, so a database not up yet cannot stop the boot.
      */
@@ -245,17 +297,50 @@ export class BillingModule implements OnModuleInit, OnModuleDestroy {
             this.profileSync.handle,
         );
         this.registry.register(BILLING_RECONCILE_TYPE, this.reconcile.handle);
+        this.registry.register(
+            BILLING_RENEWAL_SWEEP_TYPE,
+            this.renewals.handle,
+        );
+        this.registry.register(
+            BILLING_RENEWAL_CHARGE_TYPE,
+            this.renewalCharge.handle,
+        );
+        this.registry.register(
+            BILLING_RENEWAL_WARNINGS_TYPE,
+            this.renewalWarnings.handle,
+        );
+        this.registry.register(
+            BILLING_TOKEN_CANCEL_TYPE,
+            this.tokenCancel.handle,
+        );
+        this.registry.register(
+            BILLING_TOKEN_EXPIRE_TYPE,
+            this.tokenSettle.handle,
+        );
         if (env.NODE_ENV === "test") return;
         await this.sweep.schedule(new Date());
+        // Tokens marked or set up before their chains existed (U9), once.
+        await catchUpTokenJobs(new Date());
         await this.reconcile.ensureScheduled();
+        // The token renewal chains start only once a business is on tokens.
+        await this.renewals.ensureScheduled();
+        await this.renewalWarnings.ensureScheduled();
         this.chainCheck = setInterval(() => {
             void this.sweep.ensureScheduled();
             void this.reconcile.ensureScheduled();
+            void this.renewals.ensureScheduled();
+            void this.renewalWarnings.ensureScheduled();
         }, CHAIN_CHECK_MS);
         this.chainCheck.unref();
+        // A failed billing Health row emails the alert list (U14).
+        this.healthCheck = setInterval(() => {
+            void alertFailedBillingRows(this.flags);
+        }, HEALTH_CHECK_MS);
+        this.healthCheck.unref();
     }
 
     onModuleDestroy(): void {
         clearInterval(this.chainCheck);
+        clearInterval(this.healthCheck);
     }
 }

@@ -580,9 +580,7 @@ test.describe("pricing", () => {
         const plans = page.getByRole("region", { name: "Plans" });
         await expect(plans.locator("[data-plan]").first()).toBeVisible();
         const billing = plans.getByRole("radiogroup", { name: "Billing" });
-        const gst = plans.getByRole("checkbox", {
-            name: "Show prices with GST",
-        });
+        const gst = plans.getByRole("radiogroup", { name: "Show prices" });
 
         if ((await billing.count()) === 0 && (await gst.count()) === 0) {
             // No catalogue on this stack: names and the placeholder only.
@@ -605,14 +603,67 @@ test.describe("pricing", () => {
             await expect(monthly).toBeFocused();
         }
         if (await gst.count()) {
-            const was = await gst.isChecked();
-            await gst.click();
-            await expect(gst).toBeChecked({ checked: !was });
-            await page.keyboard.press("Space");
-            await expect(gst).toBeChecked({ checked: was });
+            const before = gst.getByRole("radio").first();
+            const withGst = gst.getByRole("radio").last();
+            await withGst.click();
+            await expect(withGst).toHaveAttribute("aria-checked", "true");
+            await page.keyboard.press("ArrowLeft");
+            await expect(before).toHaveAttribute("aria-checked", "true");
         }
         await expect(plans.locator("[data-plan]").first()).toBeVisible();
     });
+});
+
+/**
+ * The launch offer on the pricing page (billing map U11, #1505), from the
+ * catalogue's offer block: each card's offer figure is the catalogue's
+ * offer price (what checkout charges a new business in the offer), with
+ * the regular price struck; the note says the last day to sign up and
+ * "Once per person and GSTIN."; a plan the public catalogue returns has a
+ * card, and one it drops (Max, hidden in production) has none. No price is
+ * written here: every figure is read from `GET /public/pricing`.
+ */
+test("pricing: the launch offer from the catalogue, and a card per plan it returns", async ({
+    page,
+    request,
+}) => {
+    test.skip(!OPEN, "Pricing is published when the launch switch opens");
+    const res = await request.get(`${urls.API_URL}/public/pricing`);
+    test.skip(!res.ok(), "no published catalogue on this stack");
+    const { catalog } = (await res.json()) as {
+        catalog: {
+            plans: { id: string; pricePaise: number; retired?: boolean }[];
+            offer?: { plans: Record<string, { monthlyPaise: number }> };
+        };
+    };
+    await page.goto(`${WEB}/pricing`);
+    const plans = page.getByRole("region", { name: "Plans" });
+    const shown = catalog.plans.filter((p) => !p.retired);
+    await expect(
+        plans.locator("[data-plan]").filter({ visible: true }),
+    ).toHaveCount(shown.length);
+    const offer = catalog.offer;
+    test.skip(!offer, "this stack's catalogue has no launch offer");
+    if (!offer) return;
+    const rupees = (paise: number) =>
+        new Intl.NumberFormat("en-IN", {
+            style: "currency",
+            currency: "INR",
+            minimumFractionDigits: paise % 100 === 0 ? 0 : 2,
+            maximumFractionDigits: paise % 100 === 0 ? 0 : 2,
+        }).format(paise / 100);
+    for (const p of shown) {
+        const entry = offer.plans[p.id] as { monthlyPaise: number } | undefined;
+        if (!entry || entry.monthlyPaise >= p.pricePaise) continue;
+        const card = plans
+            .locator(`[data-plan="${p.id}"]`)
+            .filter({ visible: true });
+        await expect(card).toContainText(rupees(entry.monthlyPaise));
+        await expect(card.locator("s")).toContainText(rupees(p.pricePaise));
+    }
+    await expect(
+        page.getByText(/Once per person and GSTIN\./).first(),
+    ).toBeVisible();
 });
 
 test.describe("links, redirects and the sitemap", () => {

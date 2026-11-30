@@ -3,6 +3,7 @@ import {
     ConflictException,
     Injectable,
     NotFoundException,
+    Optional,
     PayloadTooLargeException,
 } from "@nestjs/common";
 import type { Prisma } from "@saroh/database";
@@ -40,6 +41,9 @@ import {
     retryProviderPlanSyncInTx,
     settleProviderPlansLocallyInTx,
 } from "../billing/provider-plan-sync.service";
+import { collectionOf } from "../billing/tokens/collection";
+import { FeatureFlagService } from "../feature-flags/feature-flags.service";
+import { FlagKey } from "../feature-flags/flags";
 import type { StaffName } from "./catalogue.service";
 import { DRAFT_SAVE_ACTION, draftIdOf } from "./catalogue.service";
 import type { PublishPolicy } from "./dto";
@@ -150,7 +154,11 @@ function canonical(value: unknown): string {
  */
 @Injectable()
 export class CatalogueWritesService {
-    constructor(private readonly audit: AdminAuditService) {}
+    constructor(
+        private readonly audit: AdminAuditService,
+        @Optional()
+        private readonly flags: FeatureFlagService = new FeatureFlagService(),
+    ) {}
 
     // ── The shared draft (KTD-3) ────────────────────────────────────────
 
@@ -753,12 +761,20 @@ export class CatalogueWritesService {
 
         // A paid plan needs its plan at the billing provider before anyone
         // can be charged for it; yearly ones only while yearly is offered.
-        const paid = rows.flatMap((r, i) =>
-            r.priceCents > 0 &&
-            (r.interval === "month" || input.catalog.yearly.on)
-                ? [planIds[i]]
-                : [],
-        );
+        // Switch point 12: on the token path nothing is charged by a provider
+        // plan, unless an old-path subscription in the edition still renews
+        // on one (billing map U3).
+        const providerPlansNeeded =
+            !(await this.flags.isEnabled(FlagKey.SAROH_BILLING_TOKENS)) ||
+            (await subscriptionsLiveIn(tx, input.edition));
+        const paid = providerPlansNeeded
+            ? rows.flatMap((r, i) =>
+                  r.priceCents > 0 &&
+                  (r.interval === "month" || input.catalog.yearly.on)
+                      ? [planIds[i]]
+                      : [],
+              )
+            : [];
         if (paid.length) {
             await tx.pricingProviderPlan.createMany({
                 data: paid.map((planId) => ({
@@ -990,4 +1006,24 @@ export class CatalogueWritesService {
     private auditKey(actor: string, action: string, key: string): string {
         return [actor, action, key].join(":");
     }
+}
+
+/**
+ * Whether a business of the edition still pays by a provider subscription
+ * (`SUBSCRIPTIONS`, not cancelled): its renewals need the version's
+ * provider plans. The where narrows; `collectionOf` decides.
+ */
+async function subscriptionsLiveIn(tx: Tx, edition: Edition): Promise<boolean> {
+    const sub = await tx.subscription.findFirst({
+        where: {
+            status: { not: "CANCELLED" },
+            organization: { edition },
+            OR: [
+                { collection: "SUBSCRIPTIONS" },
+                { collection: null, providerSubscriptionId: { not: null } },
+            ],
+        },
+        select: { collection: true, providerSubscriptionId: true },
+    });
+    return collectionOf(sub) === "SUBSCRIPTIONS";
 }

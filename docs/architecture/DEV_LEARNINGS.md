@@ -7476,3 +7476,11 @@ object doesn't prove the read carries the field.
 **Cause**: `soldLately` (`products/catalogue-page.ts`) was a new raw-SQL read over orders that took only the organization. The location rule is a `where` the order reads spread in, so a new read that doesn't call it is wide open, and the permission check (`order:read`) passes.
 **Fix**: `soldLately` takes the caller and adds `orderLocationSql(who, "o")`; a db spec checks a caller on no storefront sees no sales (DEC-282).
 **Rule**: any new read that sums or lists orders (raw SQL or Prisma) takes the caller and applies `orderLocationSql` / `orderLocationWhere`, not just `order:read`. Same pass: refund lines carry money too (`bookings.service.ts` `detailFor`), and a `%00` in a query is now a 400 for every route (`common/pipes/nul.pipe.ts`), not a 500 from Postgres.
+
+## A test's throwaway git repo rewrote the real repo's git config inside the pre-push hook (30 Nov 2026)
+
+**Symptom**: `git push` failed on `private-terms-test` although `pnpm run check:private-terms` passed by hand, and afterwards the repo's shared git config said `user.name=Test`, `user.email=test@example.com`.
+**Cause**: `scripts/check-private-terms.test.mjs` runs `git init`, `git config` and `git commit` in a temp folder. Inside a git hook, git exports `GIT_DIR` (and `GIT_INDEX_FILE` and friends); the child processes inherited them, so they ran against the real repository instead of the temp one.
+**Fix**: the test spawns git and the check with an env that drops every `GIT_*` variable; it now passes with `GIT_DIR` set, and the real config is untouched.
+**Rule**: any script or test that makes its own git repo strips inherited `GIT_*` variables from the child env; prepush steps run inside the pre-push hook, so "passes by hand" is not enough.
+**Category**: tooling · `scripts`

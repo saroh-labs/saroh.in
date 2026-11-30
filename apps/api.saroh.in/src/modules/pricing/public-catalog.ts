@@ -7,9 +7,10 @@ import type { Catalog } from "@saroh/pricing-catalog";
  *
  * - `catalog` is a full snapshot (`@saroh/pricing-catalog` `Catalog`, amounts
  *   in paise) with everything a visitor must not see taken out: retired
- *   plans, modules hidden from the pricing page, the add-ons that hang on
- *   those modules or are offered only on retired plans, and the dashboard
- *   rail wiring (`menu`/`child`). It still
+ *   and hidden plans (and their launch offer entries), modules hidden from
+ *   the pricing page, the add-ons that hang on those modules or are offered
+ *   only on retired or hidden plans, and the dashboard rail wiring
+ *   (`menu`/`child`). It still
  *   passes `catalogSchema`, so saroh.in can `parseCatalog` it and run
  *   `cardLines`, `planPricePaise` and the rest on it unchanged.
  * - `version` and `goLiveAt` name the published version; both are null on a
@@ -52,11 +53,13 @@ export interface PublicOffer {
     months: number;
     /** A percent coupon's whole percent; absent: an amount coupon. */
     percentOff?: number;
+    /** When the coupon stops being given (ISO); absent: no end set. */
+    endsAt?: string;
 }
 
 /** The visitor's view of a snapshot. */
 export function publicCatalog(c: Catalog): Catalog {
-    const plans = c.plans.filter((p) => !p.retired);
+    const plans = c.plans.filter((p) => !p.retired && !p.hidden);
     const planIds = new Set(plans.map((p) => p.id));
     const modules = c.modules
         .filter((m) => m.pricing !== "hidden")
@@ -75,7 +78,8 @@ export function publicCatalog(c: Catalog): Catalog {
             moduleIds.has(a.kind === "module" ? (a.module ?? "") : a.kind),
         )
         // An add-on names only plans a visitor can see; one whose plans are
-        // all retired goes with them, never onto every plan (DEC-157).
+        // all retired or hidden goes with them, never onto every plan
+        // (DEC-157).
         .flatMap((a) => {
             if (!a.plans?.length) return [a];
             const shown = a.plans.filter((id) => planIds.has(id));
@@ -92,6 +96,16 @@ export function publicCatalog(c: Catalog): Catalog {
         tax: c.tax,
         autopay: c.autopay,
         addons,
+        ...(c.offer && {
+            offer: {
+                ...c.offer,
+                plans: Object.fromEntries(
+                    Object.entries(c.offer.plans).filter(([id]) =>
+                        planIds.has(id),
+                    ),
+                ),
+            },
+        }),
     };
 }
 

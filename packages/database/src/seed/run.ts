@@ -64,6 +64,7 @@ import {
     seedStandInPaymentProvider,
 } from "./stand-in-providers";
 import { seedStorefrontTeammate } from "./storefront-teammate";
+import { seedTokenBillingBusinesses } from "./token-billing";
 
 /**
  * Build a believable Northwind Supply, or remove it.
@@ -384,11 +385,15 @@ export async function seed(): Promise<void> {
     const founderId = await seedFounder(prisma);
     // Sam, Saroh staff, a Platform owner on the operator console (admin
     // plan U23). Local and CI databases only.
-    if (await seedStaff(prisma)) {
+    const staffUserId = await seedStaff(prisma);
+    if (staffUserId) {
         console.log(
             `[seed] the operator console as staff: ${STAFF_EMAIL} / ${passwordHint(seedPassword())}`,
         );
     }
+    // Saroh's own bills on tokens, for the admin Billing tab (billing map
+    // U10; `admin-billing-tokens.spec.ts`). Local and CI databases only.
+    await seedTokenBillingBusinesses(prisma, staffUserId, now);
     // Kiran, in no business, for Help's setup shots. Local and CI only.
     await seedNewcomer(prisma);
     // Three with no email of their own, Communications rolled out for them

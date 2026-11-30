@@ -1,3 +1,5 @@
+import { claimEnv } from "@saroh/marketing/claim-env";
+
 import type { env } from "@/env";
 
 /**
@@ -11,6 +13,8 @@ import type { env } from "@/env";
  * reaches; everything else keeps `@/env`.
  */
 export const browserEnv = {
+    // The claim switches (DEC-221), for the claims drawn in client components.
+    ...claimEnv(),
     NEXT_PUBLIC_ACCOUNTS_URL: process.env.NEXT_PUBLIC_ACCOUNTS_URL,
     NEXT_PUBLIC_LAUNCH_MODE: process.env.NEXT_PUBLIC_LAUNCH_MODE,
     NEXT_PUBLIC_POSTHOG_KEY: process.env.NEXT_PUBLIC_POSTHOG_KEY,
@@ -29,26 +33,6 @@ export const browserEnv = {
     NEXT_PUBLIC_DEVELOPERS: process.env.NEXT_PUBLIC_DEVELOPERS,
     NEXT_PUBLIC_DOCS: process.env.NEXT_PUBLIC_DOCS,
     NEXT_PUBLIC_WEBSITE_LIBRARY: process.env.NEXT_PUBLIC_WEBSITE_LIBRARY,
-    // The claim switches (DEC-221), for the claims drawn in client components.
-    NEXT_PUBLIC_CLAIM_SOCIAL_POSTING:
-        process.env.NEXT_PUBLIC_CLAIM_SOCIAL_POSTING,
-    NEXT_PUBLIC_CLAIM_SHARE_EVERY_PLAN:
-        process.env.NEXT_PUBLIC_CLAIM_SHARE_EVERY_PLAN,
-    NEXT_PUBLIC_CLAIM_ASK_AI_STOCK: process.env.NEXT_PUBLIC_CLAIM_ASK_AI_STOCK,
-    NEXT_PUBLIC_CLAIM_ASK_AI_WEBSITE:
-        process.env.NEXT_PUBLIC_CLAIM_ASK_AI_WEBSITE,
-    NEXT_PUBLIC_CLAIM_ASK_AI_SOCIAL:
-        process.env.NEXT_PUBLIC_CLAIM_ASK_AI_SOCIAL,
-    NEXT_PUBLIC_CLAIM_ASK_AI_LANGUAGES:
-        process.env.NEXT_PUBLIC_CLAIM_ASK_AI_LANGUAGES,
-    NEXT_PUBLIC_CLAIM_ASK_AI_PLANS: process.env.NEXT_PUBLIC_CLAIM_ASK_AI_PLANS,
-    NEXT_PUBLIC_CLAIM_AI_APPS_PLANS:
-        process.env.NEXT_PUBLIC_CLAIM_AI_APPS_PLANS,
-    NEXT_PUBLIC_CLAIM_SITE_SHOP: process.env.NEXT_PUBLIC_CLAIM_SITE_SHOP,
-    NEXT_PUBLIC_CLAIM_SITE_TEST_RELEASES:
-        process.env.NEXT_PUBLIC_CLAIM_SITE_TEST_RELEASES,
-    NEXT_PUBLIC_CLAIM_SHARE_INSIGHTS:
-        process.env.NEXT_PUBLIC_CLAIM_SHARE_INSIGHTS,
     NODE_ENV: process.env.NODE_ENV,
     /** `API_URL`, written in by next.config.js `env` (the header's session check). */
     SAROH_API_URL: process.env.SAROH_API_URL,
@@ -80,5 +64,6 @@ export const browserEnv = {
     | "NEXT_PUBLIC_CLAIM_SITE_SHOP"
     | "NEXT_PUBLIC_CLAIM_SITE_TEST_RELEASES"
     | "NEXT_PUBLIC_CLAIM_SHARE_INSIGHTS"
+    | "NEXT_PUBLIC_CLAIM_TOKEN_BILLING"
     | "NODE_ENV"
 >;

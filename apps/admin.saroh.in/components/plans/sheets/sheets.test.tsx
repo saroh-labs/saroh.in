@@ -21,6 +21,7 @@ import {
     featureImpact,
     keepersLine,
     softAcross,
+    stepChoices,
     wasLines,
 } from "./sheet-model";
 
@@ -534,6 +535,45 @@ describe("the plan sheet", () => {
         );
         c = await saved();
         expect(c.plans.find((p) => p.id === "b")?.retired).toBe(false);
+    });
+
+    it("hides a plan, takes away its year and picks its autopay step (billing map U3)", async () => {
+        const c = tabCatalog();
+        c.autopay = { charges: 12, stepsPaise: [20_000, 40_000] };
+        const data = tabData();
+        data.pricing.versions[0].catalog = c;
+        open(data);
+        openPlan("Plan B");
+        const s = sheet("Edit Plan B");
+        expect(
+            s.getByText("Not shown or sold. Businesses already on it keep it."),
+        ).toBeTruthy();
+        fireEvent.click(s.getByRole("checkbox", { name: "Hidden" }));
+        fireEvent.click(s.getByRole("checkbox", { name: "No yearly" }));
+        const step = within(
+            s.getByRole("radiogroup", { name: "Autopay step" }),
+        );
+        fireEvent.click(step.getAllByRole("radio")[1]);
+        const b = (await saved()).plans.find((p) => p.id === "b");
+        expect(b).toMatchObject({
+            hidden: true,
+            yearlyOff: true,
+            autopayStepPaise: 40_000,
+        });
+    });
+
+    it("offers a plan's step from the ladder, the lowest when it has none", () => {
+        const c = tabCatalog();
+        expect(stepChoices(c, "b")).toEqual({ steps: [], current: null });
+        c.autopay = { charges: 12, stepsPaise: [20_000, 40_000] };
+        expect(stepChoices(c, "b")).toEqual({
+            steps: [20_000, 40_000],
+            current: 20_000,
+        });
+        c.plans[1] = { ...c.plans[1], autopayStepPaise: 40_000 };
+        expect(stepChoices(c, "b").current).toBe(40_000);
+        c.currency = "USD";
+        expect(stepChoices(c, "b").steps).toEqual([]);
     });
 
     it("says nobody keeps a plan nobody is on", () => {

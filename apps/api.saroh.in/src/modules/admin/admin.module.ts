@@ -79,6 +79,7 @@ import { AdminUsageService } from "./admin-usage.service";
 import { AdminWaitlistController } from "./admin-waitlist.controller";
 import { AdminWaitlistService } from "./admin-waitlist.service";
 import { AdminController } from "./admin.controller";
+import { DevRenewalController } from "./dev-renewal.controller";
 import {
     INACTIVITY_SWEEP_TYPE,
     InactivitySweepJob,
@@ -167,6 +168,9 @@ const CHAIN_CHECK_MS = 6 * 60 * 60 * 1000;
         AdminCommissionController,
         // Ask AI: settings, halt, overrides, Request more, reports (U8).
         AdminAskAiController,
+        // Run renewal now (dev, billing map U13): only when switched on, so
+        // production (unset) has no such route.
+        ...(env.SAROH_BILLING_DEV_TOOLS === "on" ? [DevRenewalController] : []),
     ],
     providers: [
         IdempotencyService,

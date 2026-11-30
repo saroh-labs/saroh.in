@@ -198,6 +198,13 @@ const envSchema = z.object({
     // NODE_ENV=production (below), and honoured only in a test run, as
     // DOMAIN_HOSTING_FAKE is (`payments/providers/stripe-fake.ts`).
     STRIPE_FAKE: z.enum(["1"]).optional(),
+    // TEST ONLY. `1`: Saroh's own bills on tokens run on the fake token
+    // provider (billing map U11's browser journeys): a signed window return
+    // is the payment, a setup is approved, customers are made up; nothing
+    // calls Razorpay. Refused at boot under NODE_ENV=production (below), and
+    // honoured only in a test run, as STRIPE_FAKE is
+    // (`billing/providers/fake-tokens-stack.ts`).
+    SAROH_TOKENS_FAKE: z.enum(["1"]).optional(),
     // TEST ONLY. `1`: Ask AI answers from a script instead of a model (the
     // Ask AI browser spec): a known question streams its scripted words, a
     // tool or a draft first where the script says; nothing calls Anthropic.
@@ -489,6 +496,30 @@ const envSchema = z.object({
     SAROH_REGISTERED_ADDRESS: z.string().optional(),
     // The contact address printed on the paper and the billing email's reply-to.
     SAROH_BILLING_EMAIL: z.email().optional(),
+    // Razorpay TEST-mode keys for the by-hand suite only (billing map U13,
+    // `test:testmode`): local, never in CI, never on a host. Never required.
+    SAROH_RAZORPAY_TEST_KEY_ID: z.string().optional(),
+    SAROH_RAZORPAY_TEST_KEY_SECRET: z.string().optional(),
+    SAROH_RAZORPAY_TEST_WEBHOOK_SECRET: z.string().optional(),
+    // Admin's dev renewal tool (U13): the route exists only when `on`, and
+    // answers only with a rzp_test_ platform key. Production leaves it unset.
+    SAROH_BILLING_DEV_TOOLS: z.enum(["on", "off"]).optional(),
+    // Who gets Saroh billing's alert emails (billing map U14): a comma list
+    // of addresses, set on the host by the owner and never committed. Unset:
+    // no alert email, a WARN `billing_alert_no_recipients` instead.
+    SAROH_BILLING_ALERT_EMAILS: z
+        .string()
+        .optional()
+        .refine(
+            (v) =>
+                v === undefined ||
+                v
+                    .split(",")
+                    .map((a) => a.trim())
+                    .filter(Boolean)
+                    .every((a) => z.email().safeParse(a).success),
+            "a comma list of email addresses",
+        ),
     // The SAC printed against each line.
     SAROH_INVOICE_SAC: z
         .string()
@@ -610,6 +641,7 @@ const TEST_ONLY = [
     "LINK_PREVIEW_TEST_HOSTS",
     "DOMAIN_HOSTING_FAKE",
     "STRIPE_FAKE",
+    "SAROH_TOKENS_FAKE",
     "AI_PROVIDER_FAKE",
     "SOCIAL_FAKE",
     "GOOGLE_CALENDAR_FAKE",

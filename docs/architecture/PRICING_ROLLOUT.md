@@ -1100,3 +1100,36 @@ What keeps the waitlist's promise when Saroh opens. Code:
 Revoke the overrides (`revokedAt`) rather than deleting them; the audit
 stream keeps `organization.plan.grandfathered` per business. Extending one
 business's date is the admin console's job (U11).
+
+## Token billing (billing map U14)
+
+Saroh works out every bill; Razorpay only collects it. The go-live order,
+behaviour only (no prices here; the owner's figures stay out of the repo):
+
+1. **Development (saroh.io, Razorpay test mode).** The release on
+   `development`; the Saroh billing webhook in Razorpay's test dashboard
+   edited (never a second one) for the token, order, payment, refund and
+   dispute events, keeping the old subscription events; on the API
+   `SAROH_RAZORPAY_KEY_ID` a test key, the secret and webhook secret,
+   `SAROH_BILLING_DEV_TOOLS=on` and `SAROH_BILLING_ALERT_EMAILS`; in admin
+   both `SAROH_BILLING_TOKENS` and `SAROH_BILLING_TOKEN_CHARGES` on; the
+   offers and autopay steps entered and published; Health with no failed
+   billing row; the owner's walk in test mode.
+2. **Production, before the release merges.** Two renewals on one token
+   confirmed in test mode where Razorpay allows it, the rest on Live;
+   UPI Autopay and card recurring confirmed on Live; the accepted terms in
+   the release; the security review and the full gate; one read that no
+   business still has an old provider subscription.
+3. **Production release.** The Live webhook edited the same way with a new
+   Live secret; no Cloudflare rule challenges the billing webhook path; the
+   API's live keys and alert list set, `SAROH_BILLING_DEV_TOOLS` unset.
+   Merge with both flags **off**; watch list; offers entered (Max hidden).
+4. **Switch day (owner).** Both flags on and, the same day, saroh.in's
+   token-billing claim switch with the new pricing page
+   (`FEATURE_RELEASE.md` → Token billing's switch day); the Live check with
+   small real charges, each on the owner's go-ahead; fresh marketing shots.
+5. **After.** The first Live renewals watched; the host rollout floor gains
+   the token billing migration once a business is on it; the old
+   subscriptions path removed only after production has stayed stable.
+
+Rolling back: `DEPLOY_ROLLBACK_INCIDENT.md` → Saroh billing by tokens.

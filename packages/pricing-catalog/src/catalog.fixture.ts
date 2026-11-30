@@ -22,6 +22,7 @@ export function fixtureInput(): CatalogInput {
                 tagline: "B",
                 cta: "Try B",
                 featured: true,
+                autopayStepPaise: 20_000,
             },
             {
                 id: "c",
@@ -29,6 +30,17 @@ export function fixtureInput(): CatalogInput {
                 pricePaise: 22_200,
                 tagline: "C",
                 cta: "Try C",
+                autopayStepPaise: 40_000,
+            },
+            // Hidden: not shown or sold, kept by a business already on it.
+            {
+                id: "d",
+                name: "Plan D",
+                pricePaise: 33_300,
+                tagline: "D",
+                cta: "Try D",
+                hidden: true,
+                yearlyOff: true,
             },
         ],
         groups: [
@@ -155,6 +167,17 @@ export function fixtureInput(): CatalogInput {
         ],
         yearly: { on: true, paid: 9 },
         gst: { show: "excl" },
+        autopay: { charges: 12, stepsPaise: [20_000, 40_000, 60_000] },
+        offer: {
+            id: "sample-launch",
+            plans: {
+                b: { monthlyPaise: 8_325, yearlyPaise: 88_800 },
+                c: { monthlyPaise: 16_650, yearlyPaise: 177_600 },
+            },
+            addonPercentOff: 25,
+            months: 5,
+            lastSignupDay: "2030-12-31",
+        },
         addons: [
             {
                 id: "more-things",
@@ -195,6 +218,21 @@ export function fixtureInput(): CatalogInput {
                 max: 7,
             },
         ],
+    };
+}
+
+/**
+ * The fixture as a version published before U3 wrote it: no offer, no
+ * autopay steps, no hidden plan.
+ */
+export function legacyInput(): CatalogInput {
+    const { offer: _offer, ...input } = fixtureInput();
+    return {
+        ...input,
+        autopay: { charges: 12 },
+        plans: input.plans
+            .filter((p) => p.id !== "d")
+            .map(({ autopayStepPaise: _step, ...p }) => p),
     };
 }
 

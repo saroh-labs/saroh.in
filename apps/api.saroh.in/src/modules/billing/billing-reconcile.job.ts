@@ -1,9 +1,11 @@
-import { Inject, Injectable, Logger } from "@nestjs/common";
-import type { Job } from "@saroh/database";
+import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
+import type { Job, Prisma } from "@saroh/database";
 import { prisma } from "@saroh/database";
 
 import { prismaErrorCode } from "../../common/prisma-errors";
+import { CommissionQueue } from "../commission/commission-queue";
 import { raiseBillingActionInTx } from "./billing-actions";
+import { billingAlerts } from "./billing-alert";
 import { isOneTime } from "./billing-term";
 import { providerName, refundClaimKey, rupees } from "./double-charge";
 import { keepProviderAmountInTx } from "./invoice-amount";
@@ -12,6 +14,12 @@ import type {
     ProviderPaidCharge,
 } from "./providers/billing-provider.port";
 import { BILLING_PROVIDER_FACTORY } from "./providers/billing-provider.port";
+import { SarohInvoicesService } from "./saroh-invoices.service";
+import { reconcileBills } from "./tokens/bill-reconcile";
+import type { MoneyReport } from "./tokens/money-check";
+import { runMoneyCheck } from "./tokens/money-check";
+import { RenewalChargeHandler } from "./tokens/renewal-charge.job";
+import { TOKEN_PROVIDER } from "./tokens/tokens";
 
 /**
  * `billing.reconcile` (DEC-166, owner 17 Oct 2026: "store the data so that
@@ -70,6 +78,10 @@ export class BillingReconcileHandler {
     constructor(
         @Inject(BILLING_PROVIDER_FACTORY)
         private readonly providers: BillingProviderFactory,
+        /** Saroh's own bills (billing map U9); a spec without them reads only the old refs. */
+        @Optional() private readonly invoices?: SarohInvoicesService,
+        @Optional() private readonly renewalCharge?: RenewalChargeHandler,
+        @Optional() private readonly commission?: CommissionQueue,
     ) {}
 
     readonly handle = async (_job: Job): Promise<void> => {
@@ -84,8 +96,17 @@ export class BillingReconcileHandler {
                 `billing.reconcile: sweep failed before it finished: ${error instanceof Error ? error.message : "unknown"}`,
             );
         }
+        const money = await this.moneyCheck(now);
         if (
-            !(await this.schedule(new Date(now.getTime() + RECONCILE_EVERY_MS)))
+            !(await this.schedule(
+                new Date(now.getTime() + RECONCILE_EVERY_MS),
+                // An interface has no index signature, so the JSON column takes it cast.
+                money
+                    ? ({
+                          money: { ...money, at: now.toISOString() },
+                      } as unknown as Prisma.InputJsonObject)
+                    : {},
+            ))
         ) {
             throw new Error(
                 "Could not schedule the next billing reconcile; retrying this one",
@@ -126,7 +147,70 @@ export class BillingReconcileHandler {
                 if (outcome === "mismatched") report.mismatched += 1;
             }
         }
+        // Switch point 7 (billing map U9): Saroh's own bills and tokens.
+        await this.tokenBills(now);
         return report;
+    }
+
+    /** Saroh's bills on tokens (`reconcileBills`); its own line. Never throws. */
+    private async tokenBills(now: Date): Promise<void> {
+        if (!this.invoices) return;
+        let tokens;
+        try {
+            tokens = this.providers.get(TOKEN_PROVIDER).tokens;
+        } catch {
+            return;
+        }
+        if (!tokens) return;
+        const charges =
+            this.renewalCharge ??
+            new RenewalChargeHandler(this.providers, this.invoices);
+        try {
+            await reconcileBills(now, {
+                tokens,
+                invoices: this.invoices,
+                commission: this.commission,
+                look: (chargeId, at) => charges.lookChargeOnce(chargeId, at),
+            });
+        } catch (error) {
+            this.logger.error(
+                `saroh_reconcile failed before it finished: ${error instanceof Error ? error.name : "unknown"}`,
+            );
+        }
+    }
+
+    /**
+     * The daily money step (billing map U14), after the sweep: counts and
+     * the seven invariants (`tokens/money-check.ts`). Its report rides on
+     * the next run's payload, which the `saroh-money` Health row reads; a
+     * new breach emails `SAROH_BILLING_ALERT_EMAILS` at most once a day.
+     */
+    async moneyCheck(now: Date): Promise<MoneyReport | null> {
+        try {
+            const report = await runMoneyCheck(now);
+            if (report.raised > 0) {
+                await billingAlerts().send(
+                    {
+                        code: "saroh-money",
+                        subject:
+                            "Saroh billing: the money check found something",
+                        lines: [
+                            `The daily money check for ${report.day} raised ${report.raised} new Needs-action ${report.raised === 1 ? "row" : "rows"}.`,
+                            "Open Admin › Billing › Needs action.",
+                        ],
+                        path: "/billing",
+                    },
+                    now,
+                    24 * 60 * 60 * 1000,
+                );
+            }
+            return report;
+        } catch (error) {
+            this.logger.error(
+                `saroh_money_daily failed: ${error instanceof Error ? error.name : "unknown"}`,
+            );
+            return null;
+        }
     }
 
     /** One payment the provider took, against Saroh's invoices. */
@@ -259,10 +343,13 @@ export class BillingReconcileHandler {
      * Enqueue the next run unless one is already waiting (P2002 = already
      * scheduled). Never throws; false when no run could be left waiting.
      */
-    async schedule(runAt: Date): Promise<boolean> {
+    async schedule(
+        runAt: Date,
+        payload: Prisma.InputJsonObject = {},
+    ): Promise<boolean> {
         try {
             await prisma.job.create({
-                data: { type: BILLING_RECONCILE_TYPE, payload: {}, runAt },
+                data: { type: BILLING_RECONCILE_TYPE, payload, runAt },
             });
             return true;
         } catch (error) {

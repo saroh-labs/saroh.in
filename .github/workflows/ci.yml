@@ -817,6 +817,11 @@ jobs:
       # without calling Stripe; only the signed webhook settles. Test only,
       # as above; the stripe-checkout spec runs when it sees it too.
       STRIPE_FAKE: "1"
+      # Saroh's own bills on the fake token provider (billing map U11): a
+      # signed window return is the payment, nothing calls Razorpay. Test
+      # only, as above. E2E_SAROH_TOKENS: "1" turns on the token journeys
+      # once they pass on a local stack (`pnpm prepush --all`).
+      SAROH_TOKENS_FAKE: "1"
       # A business's email keys connect without asking Resend (test only).
       COMMS_KEYS_FAKE: "1"
       # Every real environment has a payments key, and sending an invoice

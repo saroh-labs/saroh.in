@@ -10,6 +10,7 @@ import {
     keptByCut,
     limitsKey,
     moveDownClaimKey,
+    pauseCounts,
     pauseDate,
     pausedByCut,
     pausedFromMeasure,
@@ -355,5 +356,40 @@ describe("what a notice lists", () => {
         expect(p.posts).toBeNull();
         expect([...p.storeIds]).toEqual(["s2"]);
         expect(p.siteIds.size).toBe(0);
+    });
+});
+
+describe("pauseCounts (U11, board 13)", () => {
+    it("counts what pauses, one entry per kind", () => {
+        expect(
+            pauseCounts({
+                people: ["A", "B"],
+                products: 140,
+                posts: 0,
+                locations: ["Shop"],
+                sites: [],
+            }),
+        ).toEqual(["2 team members", "140 products", "1 place"]);
+        expect(
+            pauseCounts({
+                people: [],
+                products: 1,
+                posts: 3,
+                locations: [],
+                sites: ["Two", "Three"],
+            }),
+        ).toEqual(["1 product", "3 blog posts", "2 websites"]);
+    });
+
+    it("is empty when nothing pauses", () => {
+        expect(
+            pauseCounts({
+                people: [],
+                products: 0,
+                posts: 0,
+                locations: [],
+                sites: [],
+            }),
+        ).toEqual([]);
     });
 });

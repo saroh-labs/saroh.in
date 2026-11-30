@@ -9,10 +9,14 @@ import { sendSarohBillingEmail } from "../../common/email";
 import { dayWords, moneyWordsMinor } from "../../common/words-format";
 import { resolveCapabilities } from "../organizations/organization-policy";
 import type { BillingEmailPayload } from "./billing-email-payload";
-import { parseBillingEmailPayload } from "./billing-email-payload";
+import {
+    isTokenBillEmail,
+    parseBillingEmailPayload,
+} from "./billing-email-payload";
 import type { RenderedEmail } from "./billing-emails";
 import {
     autopayEndedEmail,
+    customPriceChangeEmail,
     domainEmail,
     doubleChargeRefundedEmail,
     firstMonthEndingEmail,
@@ -38,6 +42,7 @@ import {
 } from "./saroh-invoice-terms";
 import { sarohSeller } from "./saroh-seller";
 import { termEndingOf } from "./term-ending";
+import { autopayEndedToken, tokenBillEmail } from "./tokens/bill-emails";
 
 type Tx = Prisma.TransactionClient;
 
@@ -158,6 +163,11 @@ export class BillingEmailHandler {
             return;
         }
         if (p.kind === "INVOICE") return this.invoice(job, p);
+        if (isTokenBillEmail(p)) {
+            // The token path's mail (billing map U8), re-read when sent.
+            const { eventKey, compose } = tokenBillEmail(p, new Date());
+            return this.once(job, p.organizationId, eventKey, compose);
+        }
         if (p.kind === "PLAN_ENDING") return this.planEnding(job, p);
         if (p.kind === "TERM_ENDING") return this.termEnding(job, p);
         if (p.kind === "PRICE_CHANGE") return this.priceChange(job, p);
@@ -174,12 +184,15 @@ export class BillingEmailHandler {
                     businessName: org?.name ?? "your business",
                     amount:
                         p.amountPaise !== null ? money(p.amountPaise) : null,
+                    reason: p.customerReason,
                 });
             });
         }
         if (p.kind === "AUTOPAY_ENDED") {
             const key = `saroh-billing:autopay-ended:${p.subscriptionId}:${p.endsAt}`;
             return this.once(job, p.organizationId, key, async () => {
+                // On tokens the plan continues, by a bill to pay (U10 sends it).
+                if (p.collection === "TOKENS") return autopayEndedToken(p);
                 const org = await prisma.organization.findUnique({
                     where: { id: p.organizationId },
                     select: { name: true },
@@ -426,6 +439,7 @@ export class BillingEmailHandler {
         job: Job,
         p: Extract<BillingEmailPayload, { kind: "PRICE_CHANGE" }>,
     ): Promise<void> {
+        if ("variant" in p) return this.customPriceChange(job, p);
         const eventKey = `saroh-billing:price-change:${p.subscriptionId}:${p.pendingFrom}`;
         return this.once(job, p.organizationId, eventKey, async () => {
             const change = await priceChangeOf(prisma, p);
@@ -451,6 +465,46 @@ export class BillingEmailHandler {
                     change.currency,
                 ),
                 url: `${await appBaseOf(p.organizationId)}/settings/billing`,
+            });
+        });
+    }
+
+    /**
+     * A custom price rising on Saroh's own bills (billing map U10). Re-read:
+     * an override revoked, replaced or moved since says nothing.
+     */
+    private customPriceChange(
+        job: Job,
+        p: Extract<BillingEmailPayload, { variant: "custom" }>,
+    ): Promise<void> {
+        const eventKey = `saroh-billing:price-change:custom:${p.overrideId}:${p.startsAt}`;
+        return this.once(job, p.organizationId, eventKey, async () => {
+            const row = await prisma.entitlementOverride.findFirst({
+                where: {
+                    id: p.overrideId,
+                    organizationId: p.organizationId,
+                    kind: "price",
+                    revokedAt: null,
+                },
+                select: { value: true, startsAt: true },
+            });
+            if (
+                row?.value == null ||
+                row.startsAt?.toISOString() !== p.startsAt
+            ) {
+                return "price_change_gone";
+            }
+            const sub = await prisma.subscription.findUnique({
+                where: { organizationId: p.organizationId },
+                select: { plan: { select: { name: true, currency: true } } },
+            });
+            const currency = sub?.plan.currency ?? "INR";
+            const amount = moneyWordsMinor(row.value, currency);
+            return customPriceChangeEmail({
+                planName: sub?.plan.name ?? "your",
+                changesOn: day(row.startsAt),
+                price: currency === "INR" ? `${amount} + GST` : amount,
+                aboveToken: p.aboveToken,
             });
         });
     }

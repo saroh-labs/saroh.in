@@ -24,6 +24,7 @@ import {
     offerEnds,
     publicLaunchOffer,
 } from "./invite-token";
+import { LAUNCH_OFFER_REASON } from "./launch-offer";
 import { maskEmail, normaliseEmail } from "./waitlist-keys";
 
 /** Why an invite can't be used, in the words the invitee is shown. */
@@ -71,8 +72,7 @@ function carriesOffer(...editions: (Edition | null | undefined)[]): boolean {
     return editions.every((edition) => editionProfile(edition).sarohBilling);
 }
 
-/** Who wrote a launch offer's override and audit row: the invitee. */
-const OFFER_REASON = "Launch offer: joined from a waitlist invite.";
+const OFFER_REASON = LAUNCH_OFFER_REASON;
 
 /**
  * The launch offer an invite carries (marketing plan U31, OQ-1): a business

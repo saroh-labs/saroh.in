@@ -12,6 +12,8 @@ import {
     checkoutIntent,
     planIntentNote,
     startPlanCheckout,
+    tokenCheckoutResult,
+    tokenRefusal,
 } from "./plan-checkout";
 
 /** The plan picked on saroh.in, after onboarding (plan U27). */
@@ -39,6 +41,23 @@ function calls(
 }
 
 describe("startPlanCheckout", () => {
+    it("a token checkout's window, with no page link, is paid in Settings › Plan (U7)", async () => {
+        const c = calls(
+            { ok: true, data: { kind: "NEW" } },
+            {
+                ok: true,
+                data: {
+                    kind: "NEW",
+                    authorisationUrl: null,
+                    handoff: { orderId: "order_1" },
+                },
+            },
+        );
+        await expect(startPlanCheckout(GROW, c)).resolves.toEqual({
+            kind: "window",
+        });
+    });
+
     it("quotes, then starts the change, then goes to the provider's page", async () => {
         const c = calls(
             { ok: true, data: { kind: "NEW" } },
@@ -186,5 +205,63 @@ describe("planIntentNote and checkoutIntent", () => {
         };
         expect(planIntentNote(intent)).toBeNull();
         expect(checkoutIntent(intent)).toMatchObject({ plan: "grow" });
+    });
+});
+
+describe("a token change's result kinds (U11)", () => {
+    const handoff = {
+        provider: "RAZORPAY",
+        keyId: "rzp_test_1",
+        orderId: "order_1",
+        amountPaise: 9_824,
+        currency: "INR",
+    };
+
+    it("a setup opens recurring; a one-time payment doesn't", () => {
+        expect(
+            tokenCheckoutResult({
+                kind: "NEW",
+                handoff: { ...handoff, recurring: true },
+            }),
+        ).toMatchObject({ kind: "SETUP", handoff: { recurring: true } });
+        const paid = tokenCheckoutResult({ kind: "CHANGE", handoff });
+        expect(paid?.kind).toBe("PAID");
+        expect(
+            paid && "handoff" in paid ? paid.handoff.recurring : null,
+        ).toBeUndefined();
+    });
+
+    it("a bill of 0, a move at the cycle's end, an undo", () => {
+        expect(
+            tokenCheckoutResult({
+                kind: "CHANGE",
+                billId: "cbill1",
+                handoff: null,
+            }),
+        ).toEqual({
+            kind: "FREE_BILL",
+        });
+        expect(
+            tokenCheckoutResult({
+                kind: "SCHEDULED",
+                effectiveOn: "2030-07-16",
+            }),
+        ).toEqual({ kind: "SCHEDULED", effectiveOn: "2030-07-16" });
+        expect(tokenCheckoutResult({ kind: "NONE" })).toEqual({
+            kind: "UNDONE",
+        });
+    });
+
+    it("refused while collecting or while a bill is open, in the boards' words", () => {
+        const words = (d: string) => (d === "2030-07-16" ? "16 Jul" : d);
+        expect(tokenRefusal("renewal-in-flight", "2030-07-16", words)).toEqual({
+            kind: "REFUSED_COLLECTING",
+            error: "Your renewal is being collected. Try again after 16 Jul.",
+        });
+        expect(tokenRefusal("open-bill-first", undefined, words)).toEqual({
+            kind: "REFUSED_DUE",
+            error: "Pay the open bill first.",
+        });
+        expect(tokenRefusal("something-else", undefined, words)).toBeNull();
     });
 });

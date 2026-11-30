@@ -3602,3 +3602,77 @@ Also decided 9 Oct (#886): each admin console deploys only its own environment; 
 - **The products list's "sold lately"** (units and money in the last 30 days) counts only the orders of the storefronts a location's team works on, by the same rule as its orders list (`orderLocationSql`). Everyone else still sees the whole business.
 - **Customers, for a location's team given "See customers"** (the role doesn't hold it by default; an owner can add it): the list and its Not linked payers open on the first location the person works on and may be switched only to another of theirs. The location picker offers only theirs; another location is a 404; someone on no location is refused. Before, the list showed every location's people, order counts and last storefront.
 - **A booking's refund lines, for someone who reads no money**, say what happened ("Refunded to how they paid", "Refund failed") without the amount, currency or refund id.
+
+## DEC-283 Saroh works out every bill; Razorpay only collects it
+
+**Status: Accepted — 2026-11-29, to design then build** · owner · supersedes how
+DEC-093 and DEC-161 collect money (Razorpay Subscriptions, plans, add-ons and the fixed-count
+autopay term), DEC-161's "approve the new price" step, and the Razorpay Offer half of the launch
+offer (#1430); keeps DEC-064, DEC-114, DEC-164, DEC-167, DEC-210, DEC-211, DEC-227 and DEC-239's
+yearly offer price
+
+- Decision (owner, 28–29 Nov 2026): Saroh's own billing stops using Razorpay Subscriptions. Saroh
+  works out every amount itself, and Razorpay is used only to collect it.
+    - **One bill, worked out by Saroh:** plan, offer, packs and seats, credit for unused days, any
+      custom price or one-time line an admin adds, and GST. The amount on the screen, the amount
+      taken and the tax invoice are the same. A bill is frozen when it is made and invoiced exactly
+      as frozen; the tax invoice and its number exist only once the money arrives.
+    - **Prepaid cycles, anchored on their start day.** Paying starts the cycle and raises limits; a
+      cycle renews on the same day the next month (the month's last day when it is shorter).
+      Buying a pack or seat, or moving to a dearer plan, is paid at once: the unused part of the
+      current cycle is a minus line on the new tax invoice, GST is on the net, and the cycle
+      restarts that day. Removing a pack or moving to a cheaper plan takes effect at the end of the
+      cycle; what is over the new plan's limits pauses then (DEC-114), and the screen says what
+      will pause. No refunds.
+    - **Yearly plans.** Buying a pack or seat never restarts the year. Packs and seats on a yearly
+      plan run on their own monthly cycle, from the day the first one is bought; an unpaid packs
+      bill ends only the packs. A dearer yearly plan costs the difference to the year's end.
+    - **Place of supply.** A change of billing state or GSTIN applies from the next cycle, so a
+      credit line never mixes two places of supply. No credit note is issued for a change.
+    - **Collection, India:** autopay by UPI Autopay or card, approved once up to a limit per plan.
+      The approval screen says "We only ever charge your bill." A change that needs a higher limit
+      sets up a new autopay whose first payment is the new bill; the old one is cancelled once the
+      new one is confirmed. Any other change is paid once and the current autopay continues from
+      the new cycle date. Razorpay sends the pre-debit notice and runs its retries.
+    - **Pay by link.** A bill above the RBI limit for automatic debits, a business with autopay off
+      or paused, a yearly plan and a failed charge are paid on Saroh's own pay page. A change that
+      takes the monthly bill above that limit is paid once now, then by monthly link, and the
+      business is told before paying. The emailed link pays that one bill, works without signing
+      in, shows only the amount and the business name, and expires when the bill lapses.
+    - **Bill to pay is not a failure.** A bill meant to be paid by link opens ahead of the renewal
+      ("Pay by ‹date›"). Only a bill still unpaid on the renewal date, or a charge that finally
+      failed, starts DEC-210's grace; after it the business moves to Free and the tax invoice is
+      issued only if it pays.
+    - **Collection, Global:** each month's bill by card on the same pay page, because Razorpay's
+      autopay takes rupees only.
+    - **Offers and prices live in Saroh's admin.** No Razorpay Offers or plans. A business's offer
+      is fixed when it first pays, so publishing a new catalogue never takes it away; offers,
+      trials and coupons stay once per person and per GSTIN (DEC-227), and a refused business is
+      told "The launch offer has already been used on an account linked to you or your GSTIN, so
+      this plan is at the regular price." A typed coupon and the launch offer never stack. Admins
+      can set a custom price and limits for one business, or a one-time credit or charge on its
+      next bill, with a reason, audited, never on a business they belong to.
+    - **Price changes** (amends DEC-161): the business is told ahead by email, as DEC-161 says. No
+      new approval is asked when the new bill fits the autopay limit; otherwise the business
+      approves a higher limit or pays by link. The end of the launch offer is told the same way,
+      shortly before the first full-price cycle.
+    - **Cancel and close:** the plan runs to the cycle's end, autopay is cancelled at once, packs
+      end with the plan, no refund. Closing the business does the same.
+    - **Disputes:** while open, the plan continues and admin sees it; lost, the cycle's bill is
+      unpaid and DEC-210's grace runs; won, nothing changes.
+    - **Who sees billing:** only the Owner and roles with the billing permission see or change
+      bills, autopay and invoices; everyone else sees the plan name and its limits.
+    - **Max** is built in this round and stays hidden in production until the owner shows it from
+      admin, after a check on development.
+    - **Alerts** reach Saroh's operators as admin Needs-action rows, Health rows and an email to an
+      address list set in the API's environment, never written in code.
+- Why: Razorpay Subscriptions refuses add-ons and plan changes on UPI, and its Offers stop applying
+  after every catalogue publish, so the launch offer could silently fail and packs would error for
+  most Indian businesses.
+- Built behind a switch that picks the path for new checkouts; a business renews on the path it
+  paid on. A second switch stops renewal charges: every renewal becomes a bill to pay. Off in
+  production until the owner's test-mode walkthrough on development; in Live the check is DEC-064's
+  small autopay check, not a real plan payment. Once production has switched, the Subscriptions
+  code for Saroh's billing is removed in two releases (code, then tables). Merchant-side autopay is
+  unchanged.
+- Plan: `docs/plans/2026-11-28-001-feat-saroh-billing-tokens-plan.md` (behaviour only).

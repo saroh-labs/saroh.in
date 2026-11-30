@@ -21,6 +21,7 @@ import {
     BillingProviderError,
 } from "./providers/billing-provider.port";
 import { samePeriodWindow } from "./saroh-invoice-terms";
+import { collectionOf } from "./tokens/collection";
 
 type Tx = Prisma.TransactionClient;
 
@@ -79,6 +80,14 @@ export async function queueAddonChargesInTx(
     },
 ): Promise<number> {
     if (input.lines.length === 0) return 0;
+    // Switch point 13 (billing map U7): a business on tokens has no provider charge to add to.
+    const sub = await tx.subscription.findUnique({
+        where: { id: input.subscriptionId },
+        select: { collection: true, providerSubscriptionId: true },
+    });
+    if (collectionOf(sub) === "TOKENS") {
+        throw new Error("TOKENS business in queueAddonChargesInTx");
+    }
     await tx.subscriptionAddonCharge.createMany({
         data: input.lines.map((l) => ({
             organizationId: input.organizationId,

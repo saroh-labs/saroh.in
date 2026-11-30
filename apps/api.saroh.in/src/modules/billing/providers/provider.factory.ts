@@ -1,13 +1,15 @@
 import type { Provider } from "@nestjs/common";
 import { NotFoundException } from "@nestjs/common";
 
+import { FeatureFlagService } from "../../feature-flags/feature-flags.service";
+
 import type {
     BillingProvider,
     BillingProviderFactory,
 } from "./billing-provider.port";
 import { BILLING_PROVIDER_FACTORY } from "./billing-provider.port";
 import { CashfreeBillingProvider } from "./cashfree.provider";
-import { RazorpayBillingProvider } from "./razorpay.provider";
+import { razorpayBillingProvider } from "./fake-tokens-stack";
 
 /**
  * Default {@link BillingProviderFactory}: resolves a provider name to its
@@ -31,8 +33,19 @@ export class DefaultBillingProviderFactory implements BillingProviderFactory {
     }
 }
 
-function defaultProviders(): BillingProvider[] {
-    return [new RazorpayBillingProvider(), new CashfreeBillingProvider()];
+/**
+ * With the flags service, Razorpay also bills by token (billing map U6);
+ * `SAROH_TOKENS_FAKE` (test only) puts that on the fake.
+ */
+export function defaultProviders(
+    flags?: Pick<FeatureFlagService, "isEnabled">,
+    // Whether the browser stack's fake token provider is on; a spec says.
+    fakeOn?: () => boolean,
+): BillingProvider[] {
+    return [
+        razorpayBillingProvider(flags, fakeOn),
+        new CashfreeBillingProvider(),
+    ];
 }
 
 /**
@@ -42,6 +55,7 @@ function defaultProviders(): BillingProvider[] {
  */
 export const billingProviderFactoryProvider: Provider = {
     provide: BILLING_PROVIDER_FACTORY,
-    useFactory: (): BillingProviderFactory =>
-        new DefaultBillingProviderFactory(),
+    inject: [FeatureFlagService],
+    useFactory: (flags: FeatureFlagService): BillingProviderFactory =>
+        new DefaultBillingProviderFactory(defaultProviders(flags)),
 };

@@ -279,7 +279,8 @@ jobs:
                       echo off > "$RUNNER_TEMP/prelaunch-off"
                     fi
                   fi
-                  if [ "${{ matrix.pkg }}" = web ] || [ "${{ matrix.pkg }}" = sites ]; then
+                  # The workspace signs a Saroh bill's pay link calls (billing map U8).
+                  if [ "${{ matrix.pkg }}" = web ] || [ "${{ matrix.pkg }}" = sites ] || [ "${{ matrix.pkg }}" = application ]; then
                     [ -n "$SITE_RELAY_SECRET" ] || { echo "::error::SITE_RELAY_SECRET is missing"; exit 1; }
                     names+=(SITE_RELAY_SECRET)
                   fi

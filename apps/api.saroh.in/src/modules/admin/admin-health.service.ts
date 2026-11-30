@@ -6,6 +6,8 @@ import {
 } from "@saroh/database";
 
 import { env } from "../../env";
+import { billingRowReaders } from "../billing/billing-health";
+import { FeatureFlagService } from "../feature-flags/feature-flags.service";
 import { HealthService } from "../health/health.service";
 import { WhatsappSignInHealth } from "../messaging/whatsapp-signin-health";
 import { AdminMachineryService } from "./admin-machinery.service";
@@ -55,6 +57,9 @@ export class AdminHealthService {
         // Not a DI provider: its counts live in Redis, shared with the senders.
         @Optional()
         private readonly whatsapp: WhatsappSignInHealth = new WhatsappSignInHealth(),
+        // Saroh billing's keys row reads SAROH_BILLING_TOKENS (U14).
+        @Optional()
+        private readonly flags?: FeatureFlagService,
     ) {}
 
     async board(): Promise<{ checkedAt: Date; checks: HealthCheck[] }> {
@@ -77,6 +82,10 @@ export class AdminHealthService {
             this.safe("whatsapp-signin", "WhatsApp sign-in codes", () =>
                 this.whatsappSignIn(),
             ),
+            // Saroh's own bills (billing map U14), in their fixed order.
+            ...billingRowReaders(
+                this.flags ?? { isEnabled: () => Promise.resolve(false) },
+            ).map(([key, label, read]) => this.safe(key, label, read)),
         ]);
         return { checkedAt: new Date(), checks };
     }

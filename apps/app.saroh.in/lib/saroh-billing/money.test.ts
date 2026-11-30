@@ -36,3 +36,15 @@ describe("plan money by edition", () => {
         expect(taxSum(10_000, 1_800, 11_800)).toMatch(/ \+ .* GST = /);
     });
 });
+
+describe("a bill's amounts (U11)", () => {
+    it("prints two decimals in the bill's currency, a credit with its minus", async () => {
+        const { billMoney, textMoney } = await import("./money");
+        expect(billMoney(9_824, "INR")).toBe("₹98.24");
+        expect(billMoney(1_100, "INR")).toBe("₹11.00");
+        expect(billMoney(-600, "INR")).toBe("−₹6.00");
+        expect(billMoney(1_650, "USD")).toBe("$16.50");
+        expect(textMoney(1_100, "INR")).toBe("₹11");
+        expect(textMoney(-7_832, "INR")).toBe("−₹78.32");
+    });
+});

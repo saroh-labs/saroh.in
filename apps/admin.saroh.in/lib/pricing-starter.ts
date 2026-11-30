@@ -22,8 +22,9 @@ import { planTaxed } from "@/lib/plan-money";
 /**
  * The public sample catalogue's shape (its plans, row groups, modules and
  * which plan includes what) with nothing of its numbers: every price ₹0,
- * every limit cleared, no trials and no add-ons. A cell that described its
- * limit says "Included" instead, so no row claims a number nobody chose.
+ * every limit cleared, no trials, add-ons, launch offer or autopay steps.
+ * A cell that described its limit says "Included" instead, so no row
+ * claims a number nobody chose.
  */
 export function starterCatalog(): Catalog {
     const c = structuredClone(SEED_CATALOG);
@@ -31,9 +32,13 @@ export function starterCatalog(): Catalog {
     // Global's.
     Object.assign(c, PROFILE.sarohPlanMoney);
     if (!planTaxed()) c.yearly.on = false;
+    // No launch offer or autopay steps: they are numbers too.
+    delete c.offer;
+    c.autopay = { charges: c.autopay.charges };
     for (const p of c.plans) {
         p.pricePaise = 0;
         delete p.trial;
+        delete p.autopayStepPaise;
     }
     for (const m of c.modules) {
         for (const [planId, cell] of Object.entries(m.cells)) {
@@ -64,6 +69,8 @@ export function blankCatalog(): Catalog {
                 cta: "Start free",
                 featured: false,
                 retired: false,
+                hidden: false,
+                yearlyOff: false,
             },
         ],
         groups: [{ id: "features", name: "Features" }],

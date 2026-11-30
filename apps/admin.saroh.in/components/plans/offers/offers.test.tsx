@@ -15,12 +15,18 @@ import {
     addonProspects,
     addonReach,
     addonSummary,
+    blankOffer,
     canAddKind,
+    dayOfText,
+    dayText,
     gstExample,
+    messagesUnder,
     modulesSomePlanLacks,
     newAddon,
     newAddonId,
+    offerablePlans,
     paidPlans,
+    setOfferPrice,
     toggleAddonPlan,
     yearlyLines,
 } from "./offers";
@@ -495,5 +501,47 @@ describe("coupons", () => {
         expect(refusedField({ field: "code" })).toBe("code");
         expect(refusedField({ field: "nope" })).toBeNull();
         expect(refusedField(["Validation failed"])).toBeNull();
+    });
+});
+
+describe("the launch offer (billing map U3)", () => {
+    it("prices paid, unretired plans, hidden ones included", () => {
+        const c = fakeCatalog();
+        c.plans[2] = { ...c.plans[2], hidden: true };
+        expect(offerablePlans(c).map((p) => p.id)).toEqual(["b", "c"]);
+        c.plans[2] = { ...c.plans[2], retired: true };
+        expect(offerablePlans(c).map((p) => p.id)).toEqual(["b"]);
+    });
+
+    it("sets and clears a plan's prices; a yearly one needs a monthly one", () => {
+        const o = blankOffer("2030-12-31");
+        setOfferPrice(o, "b", "year", 88_800);
+        expect(o.plans).toEqual({});
+        setOfferPrice(o, "b", "month", 8_325);
+        setOfferPrice(o, "b", "year", 88_800);
+        expect(o.plans.b).toEqual({ monthlyPaise: 8_325, yearlyPaise: 88_800 });
+        setOfferPrice(o, "b", "year", 0);
+        expect(o.plans.b).toEqual({ monthlyPaise: 8_325 });
+        setOfferPrice(o, "b", "month", 0);
+        expect(o.plans).toEqual({});
+    });
+
+    it("reads and writes the last day as the operator's calendar day", () => {
+        expect(dayText(new Date(2030, 11, 31))).toBe("2030-12-31");
+        expect(dayOfText("2030-12-31")?.getDate()).toBe(31);
+        expect(dayOfText("someday")).toBeUndefined();
+    });
+
+    it("picks the draft's messages under a path", () => {
+        const errors = new Map([
+            ["offer.id", "Bad id"],
+            ["offer.plans.b.monthlyPaise", "Too dear"],
+            ["offers", "Not this one"],
+            ["autopay.stepsPaise", "Autopay steps must go up"],
+        ]);
+        expect(messagesUnder(errors, "offer")).toEqual(["Bad id", "Too dear"]);
+        expect(messagesUnder(errors, "autopay.stepsPaise")).toEqual([
+            "Autopay steps must go up",
+        ]);
     });
 });

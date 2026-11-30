@@ -7,6 +7,7 @@ import {
 import type { Prisma } from "@saroh/database";
 import { prisma } from "@saroh/database";
 import type { Edition } from "@saroh/edition";
+import { addDays, istDayOf, istStartOf } from "../billing/bill-dates";
 
 import type { PlatformAdminInfo } from "../../common/decorators/platform-admin-context.decorator";
 import {
@@ -19,6 +20,8 @@ import {
     REFUNDED_AUDIT_ACTION,
 } from "../billing/double-charge";
 import { renderSarohInvoicePdf } from "../billing/saroh-invoice-paper";
+import { collectionOf } from "../billing/tokens/collection";
+import type { Collection } from "../billing/tokens/values";
 import { teammateName } from "../saroh-leads/lead-views";
 import type {
     InvoiceStatus,
@@ -169,6 +172,8 @@ export interface AdminSubscriptionRow {
     /** When the owner chose to end it at the period's end. */
     freeChosenAt: string | null;
     pending: { plan: PlanBrief; from: string | null } | null;
+    /** How it pays Saroh (U10): `TOKENS` is Saroh's own bills, with no `sub_`. */
+    collection: Collection | null;
     provider: string | null;
     providerSubscriptionId: string | null;
     providerCustomerId: string | null;
@@ -207,6 +212,15 @@ export interface SubscriptionSummary {
     /** ACTIVE on a plan with a list price above nothing: Free is not counted. */
     paying: number;
     currency: string;
+    /** Saroh's own bills (billing map U14): the operator's daily glance. */
+    tokens: TokenGlance;
+}
+
+export interface TokenGlance {
+    /** Renewal bills due within 2 days, by how they are collected. */
+    renewalsSoon: { total: number; autopay: number; link: number };
+    /** Bills to pay whose renewal has come; the oldest's age in IST days. */
+    paymentDue: { count: number; oldestDays: number };
 }
 
 /** How many rows each Billing tab holds (R25). */
@@ -914,13 +928,26 @@ export class AdminBillingService {
                     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
                     take: 25,
                 }),
-                // A custom price staff gave it, still standing (an offer).
+                // A custom price staff gave it, still standing (an offer); one not started yet isn't.
                 prisma.entitlementOverride.findFirst({
                     where: {
                         organizationId,
                         kind: "price",
                         revokedAt: null,
-                        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+                        AND: [
+                            {
+                                OR: [
+                                    { expiresAt: null },
+                                    { expiresAt: { gt: now } },
+                                ],
+                            },
+                            {
+                                OR: [
+                                    { startsAt: null },
+                                    { startsAt: { lte: now } },
+                                ],
+                            },
+                        ],
                     },
                     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
                     select: { value: true, expiresAt: true },
@@ -958,7 +985,7 @@ export class AdminBillingService {
         now: Date,
         edition: Edition | null,
     ): Promise<SubscriptionSummary> {
-        const [groups, endingSoon] = await Promise.all([
+        const [groups, endingSoon, tokens] = await Promise.all([
             prisma.subscription.groupBy({
                 by: ["planId", "status"],
                 where: viaBusiness(edition),
@@ -972,6 +999,7 @@ export class AdminBillingService {
                     ],
                 },
             }),
+            tokenGlance(now, edition),
         ]);
         const plans = await prisma.plan.findMany({
             where: { id: { in: [...new Set(groups.map((g) => g.planId))] } },
@@ -1018,6 +1046,7 @@ export class AdminBillingService {
             endingSoon,
             paying,
             currency: plans[0]?.currency ?? "INR",
+            tokens,
         };
     }
 
@@ -1067,6 +1096,7 @@ export class AdminBillingService {
                           from: s.pendingFrom?.toISOString() ?? null,
                       }
                     : null,
+                collection: collectionOf(s),
                 provider: s.provider,
                 providerSubscriptionId: s.providerSubscriptionId,
                 providerCustomerId: s.providerCustomerId,
@@ -1488,4 +1518,71 @@ function stringRefs(value: Prisma.JsonValue): Record<string, string> {
         }
     }
     return out;
+}
+
+const GLANCE_DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * "Renewals due in 2 days" and "Payment due now" on the subscriptions tab
+ * (billing map U14): open renewal bills whose cycle starts today to two
+ * days ahead, by AUTOPAY or PAY_LINK, and the pay-link bills past their
+ * "Pay by". Counts only.
+ */
+export async function tokenGlance(
+    now: Date,
+    edition: Edition | null,
+): Promise<TokenGlance> {
+    const today = istDayOf(now);
+    const day = (d: string) => new Date(`${d}T00:00:00.000Z`);
+    const [soon, due] = await Promise.all([
+        prisma.sarohBill.groupBy({
+            by: ["collectBy"],
+            where: {
+                kind: "RENEWAL",
+                status: "OPEN",
+                cycleStart: { gte: day(today), lte: day(addDays(today, 2)) },
+                ...viaBusiness(edition),
+            },
+            _count: { _all: true },
+        }),
+        prisma.sarohBill.findFirst({
+            where: {
+                status: "OPEN",
+                collectBy: "PAY_LINK",
+                payBy: { lte: now },
+                ...viaBusiness(edition),
+            },
+            orderBy: { payBy: "asc" },
+            select: { payBy: true },
+        }),
+    ]);
+    const by = (c: string) =>
+        soon.find((g) => g.collectBy === c)?._count._all ?? 0;
+    const dueCount = due
+        ? await prisma.sarohBill.count({
+              where: {
+                  status: "OPEN",
+                  collectBy: "PAY_LINK",
+                  payBy: { lte: now },
+                  ...viaBusiness(edition),
+              },
+          })
+        : 0;
+    return {
+        renewalsSoon: {
+            total: soon.reduce((sum, g) => sum + g._count._all, 0),
+            autopay: by("AUTOPAY"),
+            link: by("PAY_LINK"),
+        },
+        paymentDue: {
+            count: dueCount,
+            oldestDays: due?.payBy
+                ? Math.round(
+                      (istStartOf(today).getTime() -
+                          istStartOf(istDayOf(due.payBy)).getTime()) /
+                          GLANCE_DAY_MS,
+                  )
+                : 0,
+        },
+    };
 }

@@ -12,6 +12,16 @@ import type { CheckoutHandoff } from "./plan-view";
  */
 export type WindowOutcome = "paid" | "closed" | "unavailable";
 
+/** Said when the window was closed before paying (billing map U11). */
+export const NOT_FINISHED = "Payment not finished. Nothing was charged.";
+
+/** What Razorpay's handler hands back on a paid order (U7): the confirm checks it. */
+export interface WindowReturn {
+    razorpay_order_id?: string;
+    razorpay_payment_id?: string;
+    razorpay_signature?: string;
+}
+
 const SDK = "https://checkout.razorpay.com/v1/checkout.js";
 
 interface RazorpayWindow {
@@ -71,6 +81,8 @@ export const CARD_ONLY = {
 export async function openRazorpayWindow(
     handoff: CheckoutHandoff,
     description: string,
+    /** Given Razorpay's return on a paid order, before the window settles. */
+    onReturn?: (returned: WindowReturn) => void,
 ): Promise<WindowOutcome> {
     if (!(await loadSdk())) return "unavailable";
     const Razorpay = (window as SdkWindow).Razorpay;
@@ -94,6 +106,8 @@ export async function openRazorpayWindow(
                           ...(handoff.customerId
                               ? { customer_id: handoff.customerId }
                               : {}),
+                          // An autopay setup's first payment (U7).
+                          ...(handoff.recurring ? { recurring: "1" } : {}),
                       }),
                 name: "Saroh",
                 description,
@@ -104,7 +118,14 @@ export async function openRazorpayWindow(
                     : {}),
                 // Razorpay keeps the window open after a failed attempt so
                 // it can be tried again; only success or closing settles.
-                handler: () => settle("paid"),
+                handler: (response?: WindowReturn) => {
+                    onReturn?.({
+                        razorpay_order_id: response?.razorpay_order_id,
+                        razorpay_payment_id: response?.razorpay_payment_id,
+                        razorpay_signature: response?.razorpay_signature,
+                    });
+                    settle("paid");
+                },
                 modal: { ondismiss: () => settle("closed") },
             });
             rzp.open();

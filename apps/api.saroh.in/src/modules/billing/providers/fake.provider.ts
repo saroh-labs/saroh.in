@@ -28,9 +28,11 @@ import type {
     ProviderStatusCapability,
     SubscriptionStanding,
     SubscriptionStatus,
+    TokenChange,
     WebhookHeaders,
 } from "./billing-provider.port";
 import { BillingProviderError, headerValue } from "./billing-provider.port";
+import { FakeBillingTokens } from "./fake-tokens";
 
 /**
  * The fake's provider plans (U15): kept by reference, so `findPlan` finds
@@ -458,6 +460,7 @@ export class FakeBillingProvider implements BillingProvider {
     readonly paymentNotes = new FakeProviderPaymentNotes();
     readonly refunds = new FakeProviderRefunds();
     readonly reconcile = new FakeProviderReconcile();
+    readonly tokens = new FakeBillingTokens();
     /** The public key Checkout would open with; null: no window. */
     publicKeyValue: string | null = null;
     /** The next `createSubscription` fails with this, once. */
@@ -557,6 +560,8 @@ export class FakeBillingProvider implements BillingProvider {
             providerCustomerId?: string;
             refund?: ProviderRefundEvent;
             dispute?: ProviderDisputeEvent;
+            providerOrderId?: string;
+            token?: TokenChange;
         };
         return {
             type: body.type ?? "unknown",
@@ -595,6 +600,11 @@ export class FakeBillingProvider implements BillingProvider {
                 : {}),
             ...(body.refund ? { refund: body.refund } : {}),
             ...(body.dispute ? { dispute: body.dispute } : {}),
+            // Saroh's bills on tokens (billing map U9).
+            ...(body.providerOrderId
+                ? { providerOrderId: body.providerOrderId }
+                : {}),
+            ...(body.token ? { token: body.token } : {}),
         };
     }
 }

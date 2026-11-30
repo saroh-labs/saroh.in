@@ -286,6 +286,8 @@ export function addPlan(catalog: Catalog, now?: number): string {
         cta: "Choose plan",
         featured: false,
         retired: false,
+        hidden: false,
+        yearlyOff: false,
     });
     return id;
 }

@@ -20,22 +20,32 @@
  *   on to the month's end by Saroh's own date.
  */
 
+import { collectionOf } from "./tokens/collection";
+
 /** The subscription, as much as these rules need. */
 export interface TimedSubscription {
     status: string;
     provider: string | null;
     providerSubscriptionId: string | null;
+    /** `SUBSCRIPTIONS` | `TOKENS` | null (billing map U5). */
+    collection: string | null;
     currentPeriodEnd: Date | null;
     plan: { priceCents: number };
 }
 
-/** The subscription is billed by Saroh's provider, and still running. */
+/**
+ * The subscription is billed by Saroh's provider, and still running: on a
+ * provider subscription (the old path), or on Saroh's own bills charged to
+ * a token (`TOKENS`) with a renewal date set (switch point 11).
+ */
 export function billedByProvider(sub: TimedSubscription | null): boolean {
     return Boolean(
         sub &&
         sub.status !== "CANCELLED" &&
         sub.provider &&
-        sub.providerSubscriptionId &&
+        (Boolean(sub.providerSubscriptionId) ||
+            (collectionOf(sub) === "TOKENS" &&
+                sub.currentPeriodEnd !== null)) &&
         sub.plan.priceCents > 0,
     );
 }

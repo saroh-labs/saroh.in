@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 
 import { LegalText } from "@/components/legal/legal-text";
-import { LEGAL_PAGES, isLive } from "@/content/resources";
+import { LEGAL_PAGES, isLive, legalUpdatedOn } from "@/content/resources";
 import { formatDay } from "@/lib/format/day";
 import { parseLegal } from "@/lib/legal-markdown";
 import { resourcesContext } from "@/lib/resources-context";
@@ -20,19 +20,23 @@ export function LegalPage({
     id,
     title,
     body,
+    tokenBilling = false,
 }: {
     id: string;
     title: string;
     body: string;
+    /** The token-billing text is drawn (its claim switch, U14): its own "Last updated". */
+    tokenBilling?: boolean;
 }) {
     const page = LEGAL_PAGES.find((p) => p.id === id);
     if (!page || !isLive(page, resourcesContext())) notFound();
+    const updated = legalUpdatedOn(page, tokenBilling);
     return (
         <LegalFrame title={title}>
             <p className="m-0 text-[14px] text-muted-foreground">
                 Last updated{" "}
-                <time dateTime={page.publishOn}>
-                    {formatDay(page.publishOn, { month: "long", year: true })}
+                <time dateTime={updated}>
+                    {formatDay(updated, { month: "long", year: true })}
                 </time>
             </p>
             <LegalText blocks={parseLegal(body)} />

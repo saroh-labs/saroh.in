@@ -334,6 +334,49 @@ describe("business overrides (DB, U11)", () => {
         ).rejects.toMatchObject({ status: 409 });
     });
 
+    it("refuses every override on a business the staff member belongs to (DEC-283)", async () => {
+        const o = await org("Own business");
+        await subscribe(o.id, "grow");
+        const granted = await service.setModuleOverride(
+            cmd(o.id, { kind: "grant", moduleKey: "invoicing" }),
+        );
+        await prisma.membership.create({
+            data: { organizationId: o.id, userId: staffId, role: "OWNER" },
+        });
+        const publish = {
+            staff: staff([
+                AdminPermission.PricingOverride,
+                AdminPermission.PricingPublish,
+            ]),
+        };
+        for (const attempt of [
+            service.setModuleOverride(
+                cmd(o.id, { kind: "grant", moduleKey: "invoicing" }),
+            ),
+            service.setPrice({
+                ...(cmd(o.id, { pricePaise: 1 }) as object),
+                ...publish,
+            } as never),
+            service.setPlan(
+                cmd(o.id, {
+                    planKey: "grow",
+                    expiresAt: new Date(Date.now() + DAY).toISOString(),
+                }),
+            ),
+            service.removeOverride({
+                ...(cmd(o.id, { overrideId: granted.id }) as object),
+                ...publish,
+            } as never),
+        ]) {
+            await expect(attempt).rejects.toMatchObject({ status: 403 });
+        }
+        expect(
+            await prisma.entitlementOverride.count({
+                where: { organizationId: o.id, revokedAt: null },
+            }),
+        ).toBe(1);
+    });
+
     it("puts a business on a plan until a date, and extends it by replacing the old one", async () => {
         const o = await org("Kept on B");
         await subscribe(o.id, "free");

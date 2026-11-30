@@ -36,6 +36,7 @@ function sub(over: Partial<QuoteSubscription> = {}): QuoteSubscription {
         status: "ACTIVE",
         provider: "RAZORPAY",
         providerSubscriptionId: "sub_1",
+        collection: null,
         currentPeriodEnd: END,
         pendingPlanId: null,
         pendingFrom: null,

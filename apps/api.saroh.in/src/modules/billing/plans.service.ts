@@ -55,14 +55,16 @@ export class PlansService {
      * A catalogue plan's billable row on the LIVE version, for a cycle
      * (checkout, U15): the one place the `NOT_CATALOGUE_PLAN` filter is
      * lifted. 404 when no version is live or the version has no such plan;
-     * a retired plan (`active` false) comes back for the caller to refuse.
+     * a retired plan (`active` false) comes back for the caller to refuse,
+     * and so does a hidden one (`hidden`, billing map U3), which only a
+     * business already on it may keep buying.
      */
     async resolveCatalogue(
         edition: Edition,
         planId: string,
         cycle: BillingCycle,
         now: Date = new Date(),
-    ): Promise<Plan & { liveVersion: number }> {
+    ): Promise<Plan & { liveVersion: number; hidden: boolean }> {
         // The business's own edition's live version (stage 9, KTD1): a plan
         // of the other edition is never found.
         const live = await liveCatalogueVersion(prisma, edition, now);
@@ -80,6 +82,14 @@ export class PlansService {
         if (!live || !row) {
             throw new NotFoundException(`There's no plan "${planId}" to buy.`);
         }
-        return { ...row, liveVersion: live.version };
+        // The snapshot's own mark; a version from before U3 has none.
+        const plans = (live.catalog as { plans?: unknown } | null)?.plans;
+        const hidden =
+            Array.isArray(plans) &&
+            plans.some(
+                (p: { id?: unknown; hidden?: unknown } | null) =>
+                    p?.id === planId && p.hidden === true,
+            );
+        return { ...row, liveVersion: live.version, hidden };
     }
 }

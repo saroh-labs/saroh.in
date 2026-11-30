@@ -2085,3 +2085,40 @@ options, items, more }` and a sentence with the count, the first
   Payments), and checks its own sums in SQL (`docs/architecture/LOCAL_DEV.md`).
   Rye & Co. and Pulse carry every state the rebuilt invoice screens draw
   ("Payments on an invoice are a ledger" → Demo data, #1129).
+
+## Saroh billing by tokens: behaviour and support — **Current** (billing map U14)
+
+Saroh works out every bill and Razorpay only collects it. A paid cycle is
+paid at its start; monthly plans in India renew by autopay (UPI or card, a
+token approved once up to a monthly limit) or by a bill to pay with a
+single-bill link; yearly plans, Global plans and any bill above the limit
+or with autopay off are paid by link. A change mid-cycle is paid at once
+with a credit for the unused days and starts a new cycle; a removal or a
+move down applies at the cycle's end. An unpaid bill gives 7 days, then the
+plan moves to Free. `SAROH_BILLING_TOKEN_CHARGES` off makes every renewal a
+bill to pay. Health's billing rows and the daily money check watch it
+(`devops-observability.md` → Saroh billing by tokens).
+
+**Support.** Start from Admin › Businesses › the business › Billing, then
+Razorpay's dashboard by the order id shown there. Never ask for card or UPI
+details.
+
+- **"I was charged twice."** In order: the small autopay check, refunded
+  automatically (show the refund id); a change made while a renewal bill
+  was open, refunded with its own audit row and email; a UPI "pending" that
+  failed and was then paid by link (nothing was taken twice); two captures
+  on one bill (the double-charge claim; if
+  `billing_double_charge_refund_given_up`, refund by hand, then "Check the
+  refund again").
+- **"Autopay failed."** Read the token's status and the last charge's
+  reason. Paused or cancelled in the UPI app: Pay now (or Send pay link),
+  then Set up autopay. Above the limit: pay by link, then Set up autopay at
+  the higher limit. Card expired: Set up autopay. Notice failed: the bill
+  and its link. Declined: Pay now. The plan keeps working until the due
+  date, and paying keeps the renewal date. Many at once: the
+  `saroh-autopay` row, then an incident.
+- **"I can't see my invoice."** A bill to pay isn't an invoice until it is
+  paid. Captured with no invoice: `saroh_captured_without_invoice`, then
+  "Check again", never an invoice by hand. No email: the `billing.email`
+  job and who holds `billing:manage`. The PDF must read token invoices;
+  escalate if only they fail. The invoice equals the frozen bill.

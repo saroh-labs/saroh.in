@@ -122,3 +122,74 @@ export async function retryBillingJobAction(
         },
     };
 }
+
+/** A business's Billing tab, after a write on Saroh's own bills (U10). */
+function refreshBusiness(organizationId: string) {
+    revalidatePath(`/businesses/${organizationId}/billing`);
+}
+
+/** Add a one-time credit or charge to the business's next Saroh bill (U10). */
+export async function addAdjustmentAction(
+    input: OperatorInput & {
+        organizationId: string;
+        direction: "CREDIT" | "CHARGE";
+        amountPaise: number;
+    },
+) {
+    const { organizationId, ...body } = input;
+    const result = await write<{
+        ok: true;
+        adjustmentId: string;
+        appliesTo: { billId: string | null; cycleStart: string };
+        refrozen: boolean;
+        waitsForNextBill: boolean;
+    }>(
+        `/billing/organizations/${encodeURIComponent(organizationId)}/adjustments`,
+        body,
+        "Could not add it to the next bill.",
+    );
+    if (result.ok) refreshBusiness(organizationId);
+    return result;
+}
+
+/** Withdraw an adjustment no paid bill has used (U10). */
+export async function cancelAdjustmentAction(
+    input: OperatorInput & { organizationId: string; adjustmentId: string },
+) {
+    const { organizationId, adjustmentId, ...body } = input;
+    const result = await write<{ ok: true; changed: boolean }>(
+        `/billing/adjustments/${encodeURIComponent(adjustmentId)}/cancel`,
+        body,
+        "Could not withdraw it.",
+    );
+    if (result.ok) refreshBusiness(organizationId);
+    return result;
+}
+
+/** Email the business a fresh link to pay its open bill (U10). */
+export async function sendPayLinkAction(
+    input: OperatorInput & { organizationId: string; billId: string },
+) {
+    const { organizationId, billId, ...body } = input;
+    const result = await write<{ ok: true; sentAt: string }>(
+        `/billing/bills/${encodeURIComponent(billId)}/send-pay-link`,
+        body,
+        "Could not send the link.",
+    );
+    if (result.ok) refreshBusiness(organizationId);
+    return result;
+}
+
+/** Cancel autopay on Saroh's own bills: the plan goes on, bills come by link (U10). */
+export async function cancelTokenAutopayAction(
+    input: OperatorInput & { organizationId: string; subscriptionId: string },
+) {
+    const { organizationId, subscriptionId, ...body } = input;
+    const result = await write<{ ok: true; changed: boolean }>(
+        `/billing/subscriptions/${encodeURIComponent(subscriptionId)}/end-autopay`,
+        body,
+        "Could not cancel the autopay.",
+    );
+    if (result.ok) refreshBusiness(organizationId);
+    return result;
+}

@@ -35,6 +35,8 @@ export interface OverviewOffer {
     planKey: string | null;
     key: string;
     value: number | null;
+    /** A custom price that waits for a later cycle (U10); null applies now. */
+    startsAt: Date | null;
     /** Null lasts until someone removes it. */
     expiresAt: Date | null;
 }
@@ -317,6 +319,7 @@ export class AdminOrganizationOverviewService {
                     moduleKey: true,
                     planKey: true,
                     value: true,
+                    startsAt: true,
                     expiresAt: true,
                 },
                 orderBy: [{ createdAt: "desc" }, { id: "desc" }],
@@ -338,7 +341,10 @@ export class AdminOrganizationOverviewService {
             : null;
 
         const effective = effectivePlan(access);
-        const price = rows.find((r) => r.kind === "price");
+        // The price charged now: a custom price not started yet isn't it.
+        const price = rows.find(
+            (r) => r.kind === "price" && (!r.startsAt || r.startsAt <= now),
+        );
         const catalogue = access.source === "catalogue" ? access : null;
 
         return {

@@ -1,6 +1,7 @@
 "use client";
 
 import { CopyButton } from "@saroh/ui/copy-button";
+import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { canEndAutopay } from "@/lib/billing-action-words";
@@ -64,15 +65,28 @@ export function SubscriptionSummary({
                         ),
                     ],
                     ["Billing email", profile ? profile.billingEmail : "—"],
-                    [
-                        "Razorpay subscription",
-                        <CopyableId
-                            key="sub"
-                            id={sub.providerSubscriptionId}
-                            provider={sub.provider}
-                            what="subscription id"
-                        />,
-                    ],
+                    sub.collection === "TOKENS"
+                        ? [
+                              "Collection",
+                              <span key="tokens">
+                                  Saroh tokens ·{" "}
+                                  <Link
+                                      href={`/businesses/${encodeURIComponent(sub.organization.id)}/billing`}
+                                      className="underline underline-offset-4"
+                                  >
+                                      Open its Billing tab
+                                  </Link>
+                              </span>,
+                          ]
+                        : [
+                              "Razorpay subscription",
+                              <CopyableId
+                                  key="sub"
+                                  id={sub.providerSubscriptionId}
+                                  provider={sub.provider}
+                                  what="subscription id"
+                              />,
+                          ],
                     [
                         "Razorpay customer",
                         <CopyableId
@@ -95,8 +109,16 @@ export function SubscriptionSummary({
                 {canAct ? (
                     <div className="grid gap-3 sm:grid-cols-2">
                         <ActionCard
-                            title="End autopay"
-                            line={`Stop the charges. ${sub.organization.name} keeps ${sub.plan.name} to the end of what it paid for, then moves to Free.`}
+                            title={
+                                sub.collection === "TOKENS"
+                                    ? "Cancel autopay"
+                                    : "End autopay"
+                            }
+                            line={
+                                sub.collection === "TOKENS"
+                                    ? `Stop the autopay. ${sub.organization.name} keeps ${sub.plan.name}; the next renewal is a bill to pay by link.`
+                                    : `Stop the charges. ${sub.organization.name} keeps ${sub.plan.name} to the end of what it paid for, then moves to Free.`
+                            }
                         >
                             {canEndAutopay(sub) ? (
                                 <EndAutopay
@@ -104,9 +126,12 @@ export function SubscriptionSummary({
                                     businessName={sub.organization.name}
                                     planName={sub.plan.name}
                                     paidUntil={sub.currentPeriodEnd}
+                                    collection={sub.collection}
                                     onDone={() =>
                                         onDone?.(
-                                            `${sub.organization.name}'s autopay ended. They keep ${sub.plan.name} to ${istDate(sub.currentPeriodEnd)}.`,
+                                            sub.collection === "TOKENS"
+                                                ? `${sub.organization.name}'s autopay cancelled. ${sub.plan.name} continues, paid by link.`
+                                                : `${sub.organization.name}'s autopay ended. They keep ${sub.plan.name} to ${istDate(sub.currentPeriodEnd)}.`,
                                         )
                                     }
                                 />

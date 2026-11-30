@@ -25,6 +25,8 @@ export interface OverviewOffer {
     planKey: string | null;
     key: string;
     value: number | null;
+    /** A custom price waiting for a later cycle (absent or null: now). */
+    startsAt?: string | null;
     expiresAt: string | null;
 }
 
@@ -263,7 +265,9 @@ export function offerLine(
         case "plan":
             return `On ${planName(offer.planKey ?? "")} ${until}`;
         case "price":
-            return `Custom price ${formatPaise(offer.value ?? 0)} a month ${until}`;
+            return offer.startsAt && Date.parse(offer.startsAt) > Date.now()
+                ? `Custom price ${formatPaise(offer.value ?? 0)} a month from ${formatDate(offer.startsAt)} ${until}`
+                : `Custom price ${formatPaise(offer.value ?? 0)} a month ${until}`;
         case "grant":
             return `${camelToWords(row)} given ${until}`;
         case "remove":

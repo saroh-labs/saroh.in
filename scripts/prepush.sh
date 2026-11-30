@@ -453,6 +453,9 @@ e2e_stack() {
     # calling Stripe; only the signed webhook settles. Test only, as above;
     # the stripe-checkout spec runs when the runner sees it too.
     export STRIPE_FAKE=1
+    # Saroh's own bills on the fake token provider, as CI (test only). Run
+    # the token journeys with E2E_SAROH_TOKENS=1 in the environment.
+    export SAROH_TOKENS_FAKE=1
     # Email keys connect without asking Resend, as CI (test only).
     export COMMS_KEYS_FAKE=1
     export PAYMENTS_ENC_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef # gitleaks:allow (test key, as in the API specs)
@@ -985,6 +988,7 @@ bg_step deploy-env pnpm run check:deploy-env
 bg_step blocks pnpm run check:blocks
 bg_step site-motion pnpm run check:site-motion
 bg_step cycles pnpm run check:cycles
+bg_step private-terms-test pnpm run check:private-terms
 bg_step e2e-covers pnpm run check:e2e-covers
 bg_step merchant-site-tracking pnpm run check:merchant-site-tracking
 bg_step migration-ids pnpm run check:migration-ids

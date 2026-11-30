@@ -4,11 +4,20 @@ import {
     AUTOPAY_CHARGES_MAX,
     AUTOPAY_CHARGES_MIN,
     autopayCharges,
+    catalogMoney,
 } from "@saroh/pricing-catalog";
+import { Button } from "@saroh/ui/button";
+import { useMemo } from "react";
 
+import { planCurrencySign } from "@/lib/plan-money";
 import { useDraft } from "../draft-store";
-import { WholeField } from "./number-field";
+import { errorsByPath } from "../plans/catalog-edits";
+import { RupeesField, WholeField } from "./number-field";
+import { messagesUnder } from "./offers";
 import { ChangedDot, OfferCard } from "./parts";
+
+/** The most steps a ladder holds (the schema's rule). */
+const MAX_STEPS = 5;
 
 /**
  * How many monthly charges one autopay approval covers (DEC-161): before it
@@ -17,10 +26,24 @@ import { ChangedDot, OfferCard } from "./parts";
  * published; those already approved keep theirs. Not a price promise.
  */
 export function OfferAutopay() {
-    const { catalog, live, edit, canEdit } = useDraft();
+    const { catalog, live, edit, canEdit, check } = useDraft();
+    const errors = useMemo(() => errorsByPath(check.errors), [check.errors]);
     if (!catalog) return null;
     const charges = autopayCharges(catalog);
-    const changed = !!live && autopayCharges(live.catalog) !== charges;
+    const steps = catalog.autopay.stepsPaise ?? [];
+    const changed =
+        !!live &&
+        (autopayCharges(live.catalog) !== charges ||
+            JSON.stringify(live.catalog.autopay.stepsPaise ?? []) !==
+                JSON.stringify(steps));
+    // Tokens are rupees only: no ladder on a dollar catalogue.
+    const rupees = catalogMoney(catalog).currency === "INR";
+    const setSteps = (next: number[]) =>
+        edit((c) => {
+            if (next.length) c.autopay.stepsPaise = next;
+            else delete c.autopay.stepsPaise;
+        });
+    const problems = messagesUnder(errors, "autopay.stepsPaise");
 
     return (
         <OfferCard label="Autopay">
@@ -39,7 +62,7 @@ export function OfferAutopay() {
                     className="w-20"
                     onValue={(n) =>
                         edit((c) => {
-                            c.autopay = { charges: n };
+                            c.autopay = { ...c.autopay, charges: n };
                         })
                     }
                 />
@@ -50,6 +73,81 @@ export function OfferAutopay() {
                 one. A new count applies to autopays approved after this version
                 goes live; Razorpay takes up to {AUTOPAY_CHARGES_MAX}.
             </span>
+            {rupees ? (
+                <section aria-label="Autopay steps" className="grid gap-2">
+                    <span className="font-semibold">
+                        Autopay steps ({planCurrencySign()})
+                    </span>
+                    <span className="text-[12.5px] leading-normal text-muted-foreground">
+                        The most one autopay charge may take, lowest first. Each
+                        plan picks its step in its sheet; a plan that
+                        doesn&apos;t takes the lowest.
+                    </span>
+                    {steps.map((paise, i) => (
+                        <div
+                            // Steps have no id of their own; their place is it.
+                            key={i}
+                            className="flex flex-wrap items-center gap-2 text-[12.5px] text-muted-foreground"
+                        >
+                            Step {i + 1}
+                            <span>{planCurrencySign()}</span>
+                            <RupeesField
+                                aria-label={`Autopay step ${i + 1}`}
+                                paise={paise}
+                                disabled={!canEdit}
+                                className="w-28"
+                                onPaise={(v) =>
+                                    setSteps(
+                                        steps.map((x, j) => (j === i ? v : x)),
+                                    )
+                                }
+                            />
+                            {canEdit ? (
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() =>
+                                        setSteps(
+                                            steps.filter((_, j) => j !== i),
+                                        )
+                                    }
+                                >
+                                    Remove
+                                    <span className="sr-only">
+                                        {" "}
+                                        step {i + 1}
+                                    </span>
+                                </Button>
+                            ) : null}
+                        </div>
+                    ))}
+                    {canEdit && steps.length < MAX_STEPS ? (
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="justify-self-start"
+                            // A new step starts at the top one; the operator
+                            // raises it (no amount is written into the console).
+                            onClick={() =>
+                                setSteps([...steps, steps.at(-1) ?? 0])
+                            }
+                        >
+                            Add a step
+                        </Button>
+                    ) : null}
+                </section>
+            ) : null}
+            {problems.map((m) => (
+                <span
+                    key={m}
+                    role="alert"
+                    className="text-[12px] text-destructive"
+                >
+                    {m}
+                </span>
+            ))}
         </OfferCard>
     );
 }

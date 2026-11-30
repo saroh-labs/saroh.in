@@ -27,11 +27,31 @@ import {
     quoteChangeAction,
 } from "@/lib/saroh-billing/billing-actions";
 import type { ChangeQuote, Cycle } from "@/lib/saroh-billing/plan-view";
+import { RadioCards } from "@saroh/ui/choice-group";
+
+import { formatDay, localDateKey } from "@/lib/format/datetime";
+import {
+    tokenDoneWords,
+    tokenRefusal,
+} from "@/lib/saroh-billing/plan-checkout";
 import {
     endingAddonsNote,
     quoteSummary,
 } from "@/lib/saroh-billing/quote-words";
-import { openRazorpayWindow } from "@/lib/saroh-billing/razorpay-window";
+import type {
+    TokenQuote,
+    TokenQuoteSummary,
+} from "@/lib/saroh-billing/quote-words-tokens";
+import {
+    isTokenQuote,
+    tokenQuoteSummary,
+} from "@/lib/saroh-billing/quote-words-tokens";
+import type { WindowReturn } from "@/lib/saroh-billing/razorpay-window";
+import {
+    NOT_FINISHED,
+    openRazorpayWindow,
+} from "@/lib/saroh-billing/razorpay-window";
+import { BILL_ZONE, PAY_NOW_HREF } from "@/lib/saroh-billing/token-view";
 
 import { runAction } from "@/lib/api/run-action";
 import { afterSettingsSave } from "@/lib/query/invalidate";
@@ -51,6 +71,8 @@ import {
     InvoiceDetailsFields,
     needsDetails,
 } from "./invoice-details";
+import { PacksNext } from "./packs-next";
+import { BILLING_HREF } from "./styles";
 import { useCheckoutConfirm } from "./use-checkout-confirm";
 
 /** The plan picked: which, on which cycle, and what the row's button said. */
@@ -139,9 +161,13 @@ export function ChangePlanDialog({
     // Paying: hidden while Razorpay's window is up (a dialog over it would
     // trap its focus), then back to say it's confirming.
     const [paying, setPaying] = useState<"no" | "away" | "confirming">("no");
-    const { phase, confirm: confirmPaid } = useCheckoutConfirm(
-        picked?.name ?? "",
-    );
+    const {
+        phase,
+        confirm: confirmPaid,
+        takeNext,
+    } = useCheckoutConfirm(picked?.name ?? "");
+    // U16 Y1, Y3: a yearly plan paid, its packs' first monthly bill offered next.
+    const [packs, setPacks] = useState<TokenQuote | null>(null);
     const [answer, setAnswer] = useState<Answer | null>(null);
     const [dropped, setDropped] = useState<{
         code: string;
@@ -152,6 +178,20 @@ export function ChangePlanDialog({
     const detailsRef = useRef<HTMLDetailsElement>(null);
     const [pending, start] = useTransition();
     const [attempt, setAttempt] = useState(0);
+    // Saroh's own bills (board 2): how the months after are paid, UPI first.
+    const [autopay, setAutopay] = useState<"UPI" | "CARD" | "OFF">("UPI");
+    // A new plan or cycle starts on UPI again: an old choice may not be offered there.
+    const pickedFor = picked ? `${picked.planId}:${picked.cycle}` : "";
+    const [autopayFor, setAutopayFor] = useState(pickedFor);
+    if (autopayFor !== pickedFor) {
+        setAutopayFor(pickedFor);
+        setAutopay("UPI");
+    }
+    // A token change refused before anything was made (board 3).
+    const [blocked, setBlocked] = useState<{
+        error: string;
+        pay: boolean;
+    } | null>(null);
     // Who Saroh bills, read when the business has no profile to bill.
     const [choosing, setChoosing] = useState<BusinessBillingProfile | null>(
         null,
@@ -180,7 +220,7 @@ export function ChangePlanDialog({
 
     const code = coupon;
     const key = picked
-        ? `${picked.planId}:${picked.cycle}:${code}:${attempt}`
+        ? `${picked.planId}:${picked.cycle}:${code}:${autopay}:${attempt}`
         : "";
     // Loading until the answer for this very request has landed.
     const quoting: Quoting =
@@ -199,6 +239,7 @@ export function ChangePlanDialog({
             plan: picked.planId,
             cycle: picked.cycle,
             coupon: code || undefined,
+            autopay,
         }).then((res) => {
             if (!live) return;
             if (res.ok) {
@@ -219,10 +260,30 @@ export function ChangePlanDialog({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [key]);
 
-    const summary =
-        quoting.state === "ready"
-            ? quoteSummary(quoting.quote, { currentPlan })
+    // Saroh's own bills: the bill as the API froze or previewed it (U11).
+    const tokenQuote =
+        quoting.state === "ready" && isTokenQuote(quoting.quote)
+            ? quoting.quote
             : null;
+    const tokenSummary: TokenQuoteSummary | null = tokenQuote
+        ? tokenQuoteSummary(tokenQuote, {
+              currentPlan,
+              today: localDateKey(new Date(), BILL_ZONE),
+          })
+        : null;
+    // Pay by link isn't offered on this quote: never send a choice the page doesn't show.
+    if (
+        tokenSummary?.chooses &&
+        !tokenSummary.chooses.link &&
+        autopay === "OFF"
+    ) {
+        setAutopay("UPI");
+    }
+    const summary =
+        tokenSummary ??
+        (quoting.state === "ready"
+            ? quoteSummary(quoting.quote, { currentPlan })
+            : null);
     // What the change takes away, said before Confirm (DEC-157).
     const endingAddons =
         quoting.state === "ready" && summary?.confirm
@@ -272,13 +333,22 @@ export function ChangePlanDialog({
                     plan: picked.planId,
                     cycle: picked.cycle,
                     coupon: code || undefined,
+                    ...(tokenQuote ? { autopay } : {}),
                     ...detailsSent(details, asked),
                     ...(sharedWith ? { confirmSharedProfile: true } : {}),
                 }),
             );
             if (!res) return;
             if (!res.ok) {
-                if (res.profile) {
+                const refusal = tokenRefusal(res.reason, res.date, (d) =>
+                    formatDay(d),
+                );
+                if (refusal) {
+                    setBlocked({
+                        error: refusal.error,
+                        pay: refusal.kind === "REFUSED_DUE",
+                    });
+                } else if (res.profile) {
                     setRefused({ key, error: res.error, profile: res.profile });
                 } else if (res.field === "billing-profile") {
                     // Asked in place, then quoted again.
@@ -295,6 +365,44 @@ export function ChangePlanDialog({
                 } else showError(res.error);
                 return;
             }
+            if (res.data.kind === "TOKENS") {
+                const r = res.data.result;
+                if (r.kind === "SETUP" || r.kind === "PAID") {
+                    setPaying("away");
+                    let returned: WindowReturn | undefined;
+                    const outcome = await openRazorpayWindow(
+                        r.handoff,
+                        `${picked.name}, ${picked.cycle === "year" ? "yearly" : "monthly"}`,
+                        (got) => (returned = got),
+                    );
+                    if (outcome === "paid") {
+                        setPaying("confirming");
+                        const state = await confirmPaid(8, undefined, returned);
+                        if (state !== "waiting") {
+                            setPaying("no");
+                            const next = takeNext();
+                            if (state === "completed" && next) {
+                                setPacks(next);
+                                return;
+                            }
+                            onClose();
+                            onChanged();
+                        }
+                        return;
+                    }
+                    setPaying("no");
+                    showError(
+                        outcome === "closed"
+                            ? NOT_FINISHED
+                            : "Razorpay's payment window couldn't open, so nothing was charged.",
+                    );
+                    return;
+                }
+                showSuccess(tokenDoneWords(r, picked.name, formatDay));
+                onClose();
+                changed();
+                return;
+            }
             if (res.data.kind === "TO_FREE") {
                 const zone = viewerTimeZone();
                 const on = new Date(res.data.effectiveAt) > new Date();
@@ -309,13 +417,15 @@ export function ChangePlanDialog({
             }
             if (res.data.handoff) {
                 setPaying("away");
+                let returned: WindowReturn | undefined;
                 const outcome = await openRazorpayWindow(
                     res.data.handoff,
                     `${picked.name}, ${picked.cycle === "year" ? "yearly" : "monthly"}`,
+                    (r) => (returned = r),
                 );
                 if (outcome === "paid") {
                     setPaying("confirming");
-                    const state = await confirmPaid(8);
+                    const state = await confirmPaid(8, undefined, returned);
                     if (state !== "waiting") {
                         setPaying("no");
                         onClose();
@@ -346,6 +456,19 @@ export function ChangePlanDialog({
             if (returnTo) window.history.replaceState(null, "", returnTo);
             window.location.assign(res.data.authorisationUrl);
         });
+    }
+
+    if (packs) {
+        return (
+            <PacksNext
+                quote={packs}
+                onDone={() => {
+                    setPacks(null);
+                    onClose();
+                    onChanged();
+                }}
+            />
+        );
     }
 
     if (paying === "confirming") {
@@ -502,6 +625,62 @@ export function ChangePlanDialog({
                         {note}
                     </p>
                 ))}
+                {tokenSummary?.notice ? (
+                    <Notice tone="info" role="note">
+                        <p className="text-pretty">{tokenSummary.notice}</p>
+                    </Notice>
+                ) : null}
+                {tokenSummary?.notes.map((note) => (
+                    <p
+                        key={note}
+                        role="note"
+                        className="text-pretty text-[12.5px] text-foreground/80"
+                    >
+                        {note}
+                    </p>
+                ))}
+                {tokenSummary?.chooses ? (
+                    <RadioCards
+                        label="How to pay each month"
+                        options={[
+                            {
+                                value: "UPI",
+                                label: "UPI autopay",
+                                note: "Approve it in your UPI app.",
+                            },
+                            {
+                                value: "CARD",
+                                label: "Card autopay",
+                                note: "Approve it with your bank.",
+                            },
+                            ...(tokenSummary.chooses.link
+                                ? [
+                                      {
+                                          value: "OFF" as const,
+                                          label: "Pay each month by link",
+                                          note: "Pay now by any method. Each month we email you a bill.",
+                                      },
+                                  ]
+                                : []),
+                        ]}
+                        value={autopay}
+                        onChange={setAutopay}
+                    />
+                ) : null}
+                {blocked ? (
+                    <Notice tone="warning" role="alert">
+                        <p className="text-pretty">{blocked.error}</p>
+                        {blocked.pay ? (
+                            <p>
+                                <Button asChild variant="outline" size="sm">
+                                    <a href={`${BILLING_HREF}${PAY_NOW_HREF}`}>
+                                        Pay now
+                                    </a>
+                                </Button>
+                            </p>
+                        ) : null}
+                    </Notice>
+                ) : null}
                 {quoting.state === "ready" &&
                 summary?.toPayment &&
                 quoting.quote.cycle === "year" ? (

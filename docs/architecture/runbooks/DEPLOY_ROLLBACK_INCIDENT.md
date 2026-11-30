@@ -232,6 +232,24 @@ With this page:
    build. The learning added the Workers runtime check
    (`scripts/check-cf-runtime.sh`) to CI and `pnpm prepush`.
 
+## Saroh billing by tokens: never roll the API back past it
+
+Once one business pays Saroh on token billing (`Subscription.collection` =
+`TOKENS`), **never roll the API image back past the release that added
+token billing**: fix forward. Before that first business, a normal image
+rollback is safe (its migrations only add). From that point the host
+rollout script's floor list carries the token billing migration, so the
+script refuses such a rollback.
+
+For an incident about Saroh charging businesses, the kill switch is the
+admin flag `SAROH_BILLING_TOKEN_CHARGES` **off**: every renewal from then
+becomes a bill with a pay link and no autopay order is made (a UPI notice
+already sent isn't recalled, so its words say "from the next renewal on").
+`SAROH_BILLING_TOKENS` off stops new token checkouts; businesses already on
+tokens keep renewing on them, and the pricing page's token-billing switch
+goes off with it. No rollback undoes captured money, invoice numbers,
+tokens at the bank, notices or emails sent, offer stamps or cycle anchors.
+
 ## After every production deploy: the watch list
 
 Run it after each release (and after a rollback), within about 15 minutes.
@@ -249,5 +267,10 @@ Read-only: use a test business, never save on the demo stores.
 | Errors             | PostHog errors, before and after the deploy                                            | No new error, no jump in count          |
 | Jobs               | Admin console › Operations › Jobs, and the Health page                                 | Backlog and oldest unclaimed job normal |
 | Job signals        | API logs: lease lost (WARN), no handler (ERROR), `job_failed_final`                    | None new                                |
+| Saroh billing keys | Health › `saroh-billing-keys`                                                          | live, ok                                |
+| Billing webhooks   | Health › "Webhook deliveries" and `billing-webhooks-quiet`                             | None failed; events seen                |
+| Webhook signatures | Health › `billing-webhook-signatures`                                                  | ok                                      |
+| Saroh renewals     | Health › `saroh-renewals`                                                              | ok; nothing due without a bill          |
+| Saroh money        | Health › `saroh-money`, and Admin › Billing › Needs action                             | No new rows                             |
 
 If a check fails, go to "When something breaks" above.

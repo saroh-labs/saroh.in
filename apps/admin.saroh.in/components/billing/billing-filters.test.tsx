@@ -111,6 +111,34 @@ describe("Billing's status cards", () => {
             screen.getByRole("button", { name: "What this counts" }),
         ).toBeTruthy();
     });
+
+    it("glances at Saroh's own bills: renewals due in 2 days and payment due (U14)", () => {
+        render(
+            <StatusCards
+                mrrPaise={0}
+                currency="INR"
+                counts={COUNTS}
+                glance={{
+                    renewalsSoon: { total: 3, autopay: 2, link: 1 },
+                    paymentDue: { count: 1, oldestDays: 4 },
+                }}
+            />,
+        );
+        const list = screen.getByRole("list", { name: "Saroh's own bills" });
+        expect(list.textContent).toContain(
+            "Renewals due in 2 days: 3 (autopay 2, link 1)",
+        );
+        expect(list.textContent).toContain(
+            "Payment due now: 1 (oldest 4 days)",
+        );
+    });
+
+    it("leaves the glance out when the API sends none", () => {
+        render(<StatusCards mrrPaise={0} currency="INR" counts={COUNTS} />);
+        expect(
+            screen.queryByRole("list", { name: "Saroh's own bills" }),
+        ).toBeNull();
+    });
 });
 
 describe("plan and search combine", () => {

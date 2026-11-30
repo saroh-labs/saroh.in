@@ -109,6 +109,7 @@ export interface QuoteSubscription {
     status: string;
     provider: string | null;
     providerSubscriptionId: string | null;
+    collection: string | null;
     currentPeriodEnd: Date | null;
     pendingPlanId: string | null;
     pendingFrom: Date | null;

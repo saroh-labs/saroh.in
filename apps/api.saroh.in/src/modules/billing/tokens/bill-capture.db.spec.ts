@@ -1,0 +1,657 @@
+/**
+ * A captured payment applied to its Saroh bill against a real Postgres
+ * (billing map U4): the subscription moved onto tokens and the bill's
+ * cycle, the offer and coupon stamped once, the invoice exactly the frozen
+ * bill; the same payment twice, a payment for a dead bill, a wrong amount,
+ * a renewal, a free bill, a yearly plan with packs, and the year-end
+ * merge's dropped credit. Sample catalogue only. Integration project
+ * (TEST_DATABASE_URL); run under TEST_RLS=on too.
+ */
+import { prisma } from "@saroh/database";
+
+import type { TokenBusiness } from "../../../../test/fixtures/token-bills";
+import {
+    installCatalogue,
+    payBillDirectly,
+    sampleBill,
+    storeBill,
+    TEST_SELLER,
+    tokenBusiness,
+} from "../../../../test/fixtures/token-bills";
+import { istStartOf } from "../bill-dates";
+import { BILLING_REFUND_TYPE } from "../double-charge";
+import { SarohInvoicesService } from "../saroh-invoices.service";
+import type { CapturedPayment } from "./bill-capture";
+import { applyBillCaptureInTx, applyFreeBillInTx } from "./bill-capture";
+import type { BillInputsRequest } from "./bill-inputs";
+import { lapseDueBillInTx } from "./bill-to-pay";
+import type { ChooseCollection, FreezeResult } from "./bills";
+import { freezeBillInTx } from "./bills";
+
+const NOW = new Date("2030-06-16T06:00:00Z");
+const OFFER = { offerId: "sample-launch", endsOn: "2030-08-01" };
+const invoices = new SarohInvoicesService(TEST_SELLER);
+let rows: Map<string, string>;
+let n = 0;
+
+beforeAll(async () => {
+    rows = await installCatalogue(301);
+});
+
+const oneTime: ChooseCollection = () => ({ collectBy: "ONE_TIME" });
+const payLink: ChooseCollection = () => ({
+    collectBy: "PAY_LINK",
+    payLinkReason: "AUTOPAY_OFF",
+    payBy: istStartOf("2030-07-01"),
+    dueAt: istStartOf("2030-07-08"),
+});
+
+const freeze = (
+    request: Omit<BillInputsRequest, "now">,
+    choose: ChooseCollection = oneTime,
+    now = NOW,
+) =>
+    prisma.$transaction((tx) =>
+        freezeBillInTx(tx, { now, ...request }, choose),
+    );
+
+/** The provider made an order for the bill's charge (U6's step). */
+async function ordered(frozen: FreezeResult): Promise<string> {
+    let charge = frozen.charge;
+    if (!charge) {
+        charge = await prisma.sarohCharge.create({
+            data: {
+                organizationId: frozen.bill.organizationId,
+                billId: frozen.bill.id,
+                kind: "PAY_LINK",
+                key: `sb_${frozen.bill.id}_1`,
+                attempt: 1,
+                amountPaise: frozen.bill.totalPaise,
+                currency: frozen.bill.currency,
+            },
+        });
+    }
+    const providerOrderId = `order_u4_${++n}_${Date.now()}`;
+    await prisma.sarohCharge.update({
+        where: { id: charge.id },
+        data: { providerOrderId, status: "ORDERED" },
+    });
+    return providerOrderId;
+}
+
+const pay = (providerOrderId: string, over: Partial<CapturedPayment> = {}) =>
+    prisma.$transaction((tx) =>
+        applyBillCaptureInTx(
+            tx,
+            {
+                providerOrderId,
+                providerPaymentId: `pay_${providerOrderId}`,
+                amountPaise: 0,
+                currency: "INR",
+                capturedAt: NOW,
+                method: "upi",
+                via: "CONFIRM",
+                ...over,
+            },
+            invoices,
+        ),
+    );
+
+const total = async (billId: string) =>
+    (await prisma.sarohBill.findUniqueOrThrow({ where: { id: billId } }))
+        .totalPaise;
+
+/** A monthly `b` business in the offer, its June bill (1 Jun–1 Jul, basis 8,325) paid. */
+async function juneInOffer(): Promise<TokenBusiness> {
+    const row = rows.get("b:month")!;
+    const b = await tokenBusiness({
+        planRowId: row,
+        sub: {
+            collection: "TOKENS",
+            provider: "RAZORPAY",
+            anchorDay: 1,
+            currentPeriodEnd: istStartOf("2030-07-01"),
+            offerId: OFFER.offerId,
+            offerEndsAt: new Date(`${OFFER.endsOn}T00:00:00.000Z`),
+            offerStampedAt: new Date("2030-06-01T06:00:00Z"),
+        },
+    });
+    const june = await storeBill(
+        b,
+        row,
+        sampleBill({ kind: "FIRST", offer: OFFER, catalogueVersion: 301 }),
+    );
+    await payBillDirectly(june.id, new Date("2030-06-01T06:00:00Z"));
+    return b;
+}
+
+describe("applyBillCaptureInTx (billing map U4)", () => {
+    it("a first bill paid: tokens, the plan and packs, the cycle, the offer stamped once, the invoice as frozen", async () => {
+        const b = await tokenBusiness({ planRowId: rows.get("a:month")! });
+        const frozen = await freeze({
+            organizationId: b.organizationId,
+            kind: "FIRST",
+            stream: "PLAN",
+            target: {
+                planId: "b",
+                cycle: "month",
+                addons: [{ addonId: "more-things", quantity: 1 }],
+            },
+        });
+        expect(frozen.bill.holdsOfferId).toBe("sample-launch");
+        const order = await ordered(frozen);
+        const outcome = await pay(order, {
+            amountPaise: frozen.bill.totalPaise,
+        });
+        expect(outcome).toMatchObject({
+            outcome: "APPLIED",
+            billId: frozen.bill.id,
+        });
+        const sub = await prisma.subscription.findUniqueOrThrow({
+            where: { id: b.subscriptionId },
+            include: { addons: true },
+        });
+        expect(sub).toMatchObject({
+            collection: "TOKENS",
+            provider: "RAZORPAY",
+            providerSubscriptionId: null,
+            status: "ACTIVE",
+            planId: rows.get("b:month"),
+            billingCycle: "month",
+            anchorDay: 16,
+            currentPeriodEnd: istStartOf("2030-07-16"),
+            offerId: "sample-launch",
+            offerEndsAt: new Date("2030-11-16T00:00:00.000Z"),
+        });
+        expect(sub.addons.map((a) => [a.addonId, a.quantity])).toEqual([
+            ["more-things", 1],
+        ]);
+        const invoice = await prisma.sarohInvoice.findUniqueOrThrow({
+            where: { id: outcome.invoiceId! },
+            include: { lines: { orderBy: { position: "asc" } } },
+        });
+        expect(invoice.totalPaise).toBe(frozen.bill.totalPaise);
+        expect(invoice.source).toBe("NEW");
+        expect(invoice.lines.map((l) => [l.kind, l.taxablePaise])).toEqual(
+            frozen.periodBill.lines.map((l) => [l.kind, l.taxablePaise]),
+        );
+        expect(
+            await prisma.sarohCharge.findUniqueOrThrow({
+                where: { id: frozen.charge!.id },
+            }),
+        ).toMatchObject({ status: "CAPTURED", method: "upi" });
+    });
+
+    it("AE2's change paid: its credit line on the invoice; the same payment again changes nothing", async () => {
+        const b = await juneInOffer();
+        const frozen = await freeze({
+            organizationId: b.organizationId,
+            kind: "CHANGE",
+            stream: "PLAN",
+            target: {
+                planId: "b",
+                cycle: "month",
+                addons: [{ addonId: "more-things", quantity: 1 }],
+            },
+        });
+        expect(frozen.bill.totalPaise).toBe(7_832);
+        const order = await ordered(frozen);
+        const first = await pay(order, { amountPaise: 7_832 });
+        const invoice = await prisma.sarohInvoice.findUniqueOrThrow({
+            where: { id: first.invoiceId! },
+            include: { lines: { orderBy: { position: "asc" } } },
+        });
+        expect(
+            invoice.lines.map(
+                ({
+                    id: _i,
+                    invoiceId: _v,
+                    organizationId: _o,
+                    position: _p,
+                    ...l
+                }) => l,
+            ),
+        ).toEqual(frozen.periodBill.lines.map(({ ref: _r, ...l }) => l));
+        expect(invoice.lines[2]).toMatchObject({
+            kind: "CREDIT",
+            taxablePaise: -4_163,
+            taxPaise: -750,
+        });
+        // The offer was stamped before; it stays as it was.
+        expect(
+            await prisma.subscription.findUniqueOrThrow({
+                where: { id: b.subscriptionId },
+            }),
+        ).toMatchObject({
+            offerEndsAt: new Date("2030-08-01T00:00:00.000Z"),
+        });
+
+        for (const via of ["WEBHOOK", "RECONCILE"] as const) {
+            expect(await pay(order, { amountPaise: 7_832, via })).toEqual({
+                outcome: "ALREADY_APPLIED",
+                billId: frozen.bill.id,
+                invoiceId: first.invoiceId,
+            });
+        }
+        expect(
+            await prisma.sarohInvoice.count({
+                where: { billId: frozen.bill.id },
+            }),
+        ).toBe(1);
+    });
+
+    it("a payment for a voided bill is refunded, with no invoice", async () => {
+        const b = await juneInOffer();
+        const frozen = await freeze(
+            {
+                organizationId: b.organizationId,
+                kind: "RENEWAL",
+                stream: "PLAN",
+            },
+            payLink,
+        );
+        const order = await ordered(frozen);
+        await prisma.sarohBill.update({
+            where: { id: frozen.bill.id },
+            data: { status: "VOID", voidedAt: NOW, voidReason: "REFROZEN" },
+        });
+        expect(
+            await pay(order, { amountPaise: frozen.bill.totalPaise }),
+        ).toEqual({
+            outcome: "REFUND_CLAIMED",
+            billId: frozen.bill.id,
+        });
+        expect(
+            await prisma.job.count({ where: { type: BILLING_REFUND_TYPE } }),
+        ).toBe(1);
+        expect(
+            await prisma.sarohInvoice.count({
+                where: { billId: frozen.bill.id },
+            }),
+        ).toBe(0);
+    });
+
+    it("a payment of another amount is raised; the bill stays open with no invoice", async () => {
+        const b = await juneInOffer();
+        const frozen = await freeze(
+            {
+                organizationId: b.organizationId,
+                kind: "RENEWAL",
+                stream: "PLAN",
+            },
+            payLink,
+        );
+        const order = await ordered(frozen);
+        expect(await pay(order, { amountPaise: 1 })).toEqual({
+            outcome: "MISMATCH",
+            billId: frozen.bill.id,
+        });
+        expect(
+            await prisma.billingAction.count({
+                where: { code: "saroh_bill_amount_mismatch" },
+            }),
+        ).toBe(1);
+        expect(
+            await prisma.sarohBill.findUniqueOrThrow({
+                where: { id: frozen.bill.id },
+            }),
+        ).toMatchObject({ status: "OPEN", invoiceId: null });
+    });
+
+    it("an invoice that would be refused moves nothing: the bill stays open, never lapses, the plan unmoved (review 30 Nov)", async () => {
+        const b = await juneInOffer();
+        const frozen = await freeze(
+            {
+                organizationId: b.organizationId,
+                kind: "RENEWAL",
+                stream: "PLAN",
+            },
+            payLink,
+        );
+        const order = await ordered(frozen);
+        const facts = {
+            currency: "USD",
+            international: true,
+            baseAmount: null,
+            baseCurrency: null,
+        };
+        expect(
+            await pay(order, {
+                amountPaise: await total(frozen.bill.id),
+                via: "WEBHOOK",
+                facts,
+            }),
+        ).toEqual({ outcome: "MISMATCH", billId: frozen.bill.id });
+        expect(
+            await prisma.subscription.findUniqueOrThrow({
+                where: { id: b.subscriptionId },
+            }),
+        ).toMatchObject({ currentPeriodEnd: istStartOf("2030-07-01") });
+        expect(
+            await prisma.billingAction.count({
+                where: {
+                    organizationId: b.organizationId,
+                    code: "billing_payment_currency_mismatch",
+                },
+            }),
+        ).toBe(1);
+        // Past its due date it never lapses: money was taken.
+        expect(
+            await prisma.$transaction((tx) =>
+                lapseDueBillInTx(tx, frozen.bill.id, istStartOf("2030-07-20")),
+            ),
+        ).toBe(false);
+        expect(
+            await prisma.sarohBill.findUniqueOrThrow({
+                where: { id: frozen.bill.id },
+            }),
+        ).toMatchObject({ status: "OPEN", invoiceId: null });
+    });
+
+    it("applied by confirm first, the webhook's facts still raise the refusal (review 30 Nov)", async () => {
+        const b = await juneInOffer();
+        const frozen = await freeze(
+            {
+                organizationId: b.organizationId,
+                kind: "RENEWAL",
+                stream: "PLAN",
+            },
+            payLink,
+        );
+        const order = await ordered(frozen);
+        const amountPaise = await total(frozen.bill.id);
+        expect((await pay(order, { amountPaise })).outcome).toBe("APPLIED");
+        expect(
+            (
+                await pay(order, {
+                    amountPaise,
+                    via: "WEBHOOK",
+                    facts: {
+                        currency: "USD",
+                        international: true,
+                        baseAmount: null,
+                        baseCurrency: null,
+                    },
+                })
+            ).outcome,
+        ).toBe("ALREADY_APPLIED");
+        expect(
+            await prisma.billingAction.count({
+                where: {
+                    organizationId: b.organizationId,
+                    code: "billing_payment_currency_mismatch",
+                },
+            }),
+        ).toBe(1);
+    });
+
+    it("a profile's state moved between freeze and capture: invoiced as frozen, raised", async () => {
+        const b = await juneInOffer();
+        const frozen = await freeze(
+            {
+                organizationId: b.organizationId,
+                kind: "RENEWAL",
+                stream: "PLAN",
+            },
+            payLink,
+        );
+        await prisma.billingProfile.update({
+            where: { id: b.billingProfileId },
+            data: { gstState: "27" },
+        });
+        const outcome = await pay(await ordered(frozen), {
+            amountPaise: frozen.bill.totalPaise,
+        });
+        expect(
+            await prisma.sarohInvoice.findUniqueOrThrow({
+                where: { id: outcome.invoiceId! },
+            }),
+        ).toMatchObject({ placeOfSupply: frozen.bill.placeOfSupply });
+        expect(
+            await prisma.billingAction.count({
+                where: { code: "saroh_bill_supply_changed" },
+            }),
+        ).toBe(1);
+    });
+
+    it("a renewal paid leaves the plan and quantities for its cycle start", async () => {
+        const b = await juneInOffer();
+        await prisma.subscriptionAddon.create({
+            data: {
+                organizationId: b.organizationId,
+                subscriptionId: b.subscriptionId,
+                addonId: "more-things",
+                quantity: 2,
+                pendingQuantity: 1,
+            },
+        });
+        await prisma.subscription.update({
+            where: { id: b.subscriptionId },
+            data: {
+                pendingPlanId: rows.get("c:month")!,
+                pendingFrom: istStartOf("2030-07-01"),
+            },
+        });
+        const frozen = await freeze(
+            {
+                organizationId: b.organizationId,
+                kind: "RENEWAL",
+                stream: "PLAN",
+            },
+            payLink,
+        );
+        expect(frozen.bill.planId).toBe(rows.get("c:month"));
+        await pay(await ordered(frozen), {
+            amountPaise: frozen.bill.totalPaise,
+        });
+        const sub = await prisma.subscription.findUniqueOrThrow({
+            where: { id: b.subscriptionId },
+            include: { addons: true },
+        });
+        expect(sub).toMatchObject({
+            planId: rows.get("b:month"),
+            pendingPlanId: rows.get("c:month"),
+            currentPeriodEnd: istStartOf("2030-08-01"),
+        });
+        expect(sub.addons[0]).toMatchObject({
+            quantity: 2,
+            pendingQuantity: 1,
+        });
+    });
+
+    it("a free bill is paid with a total-0 invoice and no payment id", async () => {
+        const b = await juneInOffer();
+        await prisma.sarohBillAdjustment.create({
+            data: {
+                organizationId: b.organizationId,
+                direction: "CREDIT",
+                amountPaise: 8_325,
+                currency: "INR",
+                reason: "A month on us",
+                createdByUserId: b.ownerUserId,
+                auditEventId: "audit-u4-free",
+            },
+        });
+        const frozen = await freeze(
+            {
+                organizationId: b.organizationId,
+                kind: "RENEWAL",
+                stream: "PLAN",
+            },
+            payLink,
+        );
+        expect(frozen.bill.totalPaise).toBe(0);
+        expect(frozen.charge).toBeNull();
+        const id = await prisma.$transaction((tx) =>
+            applyFreeBillInTx(tx, frozen.bill.id, NOW, invoices),
+        );
+        expect(
+            await prisma.sarohInvoice.findUniqueOrThrow({ where: { id: id! } }),
+        ).toMatchObject({ totalPaise: 0, providerPaymentId: null });
+        expect(
+            await prisma.sarohBillAdjustment.findFirstOrThrow({
+                where: { organizationId: b.organizationId },
+            }),
+        ).toMatchObject({ billId: frozen.bill.id, consumedAt: NOW });
+        await expect(
+            prisma.$transaction((tx) =>
+                applyFreeBillInTx(tx, frozen.bill.id, NOW, invoices),
+            ),
+        ).resolves.toBe(id);
+    });
+
+    it("refuses a bill with something to pay as free", async () => {
+        const b = await juneInOffer();
+        const frozen = await freeze(
+            {
+                organizationId: b.organizationId,
+                kind: "RENEWAL",
+                stream: "PLAN",
+            },
+            payLink,
+        );
+        await expect(
+            prisma.$transaction((tx) =>
+                applyFreeBillInTx(tx, frozen.bill.id, NOW, invoices),
+            ),
+        ).rejects.toThrow(/isn't free/);
+    });
+
+    it("monthly → yearly paid with a pack held: the pack stays for its own cycle", async () => {
+        const b = await juneInOffer();
+        await prisma.subscriptionAddon.create({
+            data: {
+                organizationId: b.organizationId,
+                subscriptionId: b.subscriptionId,
+                addonId: "more-things",
+                quantity: 1,
+            },
+        });
+        const frozen = await freeze({
+            organizationId: b.organizationId,
+            kind: "CHANGE",
+            stream: "PLAN",
+            target: { planId: "b", cycle: "year", addons: [] },
+        });
+        expect(frozen.periodBill.autopay.reason).toBe("YEARLY");
+        await pay(await ordered(frozen), {
+            amountPaise: frozen.bill.totalPaise,
+        });
+        const sub = await prisma.subscription.findUniqueOrThrow({
+            where: { id: b.subscriptionId },
+            include: { addons: true },
+        });
+        expect(sub).toMatchObject({
+            planId: rows.get("b:year"),
+            billingCycle: "year",
+            anchorDay: 16,
+            currentPeriodEnd: istStartOf("2031-06-16"),
+            addonAnchorDay: null,
+            addonPeriodEnd: null,
+        });
+        expect(sub.addons.map((a) => a.quantity)).toEqual([1]);
+    });
+
+    it("a coupon that lost to the offer this cycle is stamped with nothing taken off", async () => {
+        const b = await tokenBusiness({ planRowId: rows.get("a:month")! });
+        const coupon = await prisma.pricingCoupon.create({
+            data: {
+                code: `U4TEN${Date.now()}`,
+                discountPaise: 0,
+                percentOff: 10,
+                months: 3,
+                planIds: ["b"],
+                maxRedemptions: 5,
+            },
+        });
+        const frozen = await freeze({
+            organizationId: b.organizationId,
+            kind: "FIRST",
+            stream: "PLAN",
+            target: { planId: "b", cycle: "month", addons: [] },
+            couponCode: coupon.code,
+        });
+        expect(frozen.periodBill.applied).toMatchObject({
+            offer: true,
+            coupon: false,
+        });
+        await pay(await ordered(frozen), {
+            amountPaise: frozen.bill.totalPaise,
+        });
+        expect(
+            await prisma.pricingCouponRedemption.findFirstOrThrow({
+                where: { couponId: coupon.id },
+            }),
+        ).toMatchObject({
+            organizationId: b.organizationId,
+            discountPaise: 0,
+            endsAt: new Date("2030-09-16T00:00:00.000Z"),
+        });
+    });
+
+    it("the year-end merge with its credit dropped: no credit line, nothing credited, raised once", async () => {
+        const yearRow = rows.get("b:year")!;
+        const b = await tokenBusiness({
+            planRowId: yearRow,
+            sub: {
+                collection: "TOKENS",
+                billingCycle: "year",
+                anchorDay: 1,
+                currentPeriodEnd: istStartOf("2031-04-01"),
+                pendingPlanId: rows.get("b:month")!,
+                pendingFrom: istStartOf("2031-04-01"),
+                addonAnchorDay: 15,
+                addonPeriodEnd: istStartOf("2031-04-15"),
+            },
+        });
+        await prisma.subscriptionAddon.create({
+            data: {
+                organizationId: b.organizationId,
+                subscriptionId: b.subscriptionId,
+                addonId: "more-things",
+                quantity: 1,
+            },
+        });
+        const addons = await storeBill(
+            b,
+            yearRow,
+            sampleBill({
+                stream: "ADDONS",
+                kind: "RENEWAL",
+                cycle: "year",
+                catalogueVersion: 301,
+                cycleStart: "2031-03-15",
+                addons: [{ addonId: "more-things", quantity: 1 }],
+            }),
+        );
+        await payBillDirectly(addons.id);
+        await prisma.billingProfile.update({
+            where: { id: b.billingProfileId },
+            data: { gstState: "27" },
+        });
+        const frozen = await freeze(
+            {
+                organizationId: b.organizationId,
+                kind: "RENEWAL",
+                stream: "PLAN",
+            },
+            payLink,
+            new Date("2031-03-25T06:00:00Z"),
+        );
+        expect(frozen.bill.creditedBillId).toBeNull();
+        expect(frozen.periodBill.lines.map((l) => l.kind)).toEqual([
+            "CHARGE",
+            "CHARGE",
+        ]);
+        expect(
+            await prisma.billingAction.count({
+                where: {
+                    dedupeKey: `saroh_bill_supply_changed:bill:${frozen.bill.id}`,
+                },
+            }),
+        ).toBe(1);
+        expect(await total(frozen.bill.id)).toBe(
+            frozen.periodBill.totals.totalPaise,
+        );
+    });
+});

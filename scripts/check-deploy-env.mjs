@@ -50,7 +50,8 @@ function workflowSecrets(pkg, environment) {
     const names = [];
     if (environment === "development" && pkg !== "sites")
         names.push("DEV_ACCESS_KEY");
-    if (pkg === "web" || pkg === "sites") names.push("SITE_RELAY_SECRET");
+    if (pkg === "web" || pkg === "sites" || pkg === "application")
+        names.push("SITE_RELAY_SECRET");
     return names;
 }
 /**
@@ -62,7 +63,7 @@ const NO_REQUIRED_VARS = new Set(["docs"]);
 
 const WORKFLOW_CONDITIONS = [
     '[ "${{ matrix.env }}" = development ] && [ "${{ matrix.pkg }}" != sites ]',
-    '[ "${{ matrix.pkg }}" = web ] || [ "${{ matrix.pkg }}" = sites ]',
+    '[ "${{ matrix.pkg }}" = web ] || [ "${{ matrix.pkg }}" = sites ] || [ "${{ matrix.pkg }}" = application ]',
     "DEV_ACCESS_KEY: ${{ secrets.DEV_ACCESS_KEY }}",
     "SITE_RELAY_SECRET: ${{ secrets.SITE_RELAY_SECRET }}",
     'node scripts/cf-env.mjs "${{ matrix.dir }}" "${{ matrix.env }}" >> "$GITHUB_ENV"',

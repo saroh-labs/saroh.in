@@ -420,6 +420,11 @@ export interface CheckoutHandoff {
     customerId?: string | null;
     /** Who is billed, shown on the provider's payment record. */
     notes?: Record<string, string>;
+    /**
+     * The order sets up autopay (billing map U7): the window is opened
+     * with `recurring: "1"` and the customer. Absent: false.
+     */
+    recurring?: boolean;
 }
 
 /**
@@ -487,7 +492,35 @@ export interface ParsedBillingEvent {
     refund?: ProviderRefundEvent;
     /** A `payment.dispute.*` event's dispute (DEC-166). */
     dispute?: ProviderDisputeEvent;
+    // Saroh's own bills on tokens (billing map U9): what routes the event
+    // to a charge or a token. Notes are a cross-check, never the key.
+    /** The order a payment, order or notice event is about. */
+    providerOrderId?: string;
+    /** The token a setup payment made (token events name no order). */
+    paymentTokenId?: string;
+    /** The payment's method, lower case (upi, card, ...). */
+    paymentMethod?: string;
+    /** A failed payment's reason, as a short code only. */
+    paymentFailureReason?: string;
+    /** Saroh's ids from the payment's notes, only when cuid-shaped. */
+    sarohRef?: { billId?: string; mandateId?: string };
+    /** A `token.*` event's token: a masked hint or last four only. */
+    token?: TokenChange;
+    /** An `order.notification.*` event: the pre-debit notice's fate. */
+    notification?: { providerOrderId: string; status: "DELIVERED" | "FAILED" };
 }
+
+/** A token's state from an event or a read (billing map U9). */
+export type TokenChange = Pick<
+    ProviderToken,
+    | "status"
+    | "providerTokenId"
+    | "method"
+    | "maxAmountPaise"
+    | "expiresAt"
+    | "displayHint"
+    | "failureReason"
+>;
 
 /**
  * A refund on a payment, as the provider's `refund.*` webhook reports it
@@ -531,6 +564,158 @@ export interface ProviderReconcileCapability {
     paidCharges(ref: string, oneTime: boolean): Promise<ProviderPaidCharge[]>;
 }
 
+/**
+ * Saroh billing on Razorpay tokens (billing map U6): autopay set up with
+ * its first payment, renewal debits, token read and cancel, and one-time
+ * bill orders, all on Saroh's platform keys. Every method takes the
+ * business and resolves the keys itself. Errors are
+ * {@link BillingProviderError} `REFUSED` or `UNKNOWN` only (a debit asked
+ * too soon is the `NOT_YET` status, never a throw).
+ */
+export type TokenMethod = "UPI" | "CARD";
+
+export interface TokenSetupInput {
+    organizationId: string;
+    /** A bill's first payment, or the ₹1 check of a mandate. */
+    purpose: { billId: string; attempt: number } | { mandateId: string };
+    method: TokenMethod;
+    /** The billing profile's Razorpay customer (DEC-167). */
+    providerCustomerId: string;
+    /** Required for CARD; only checked, never sent. */
+    customerPhone: string | null;
+    firstAmountPaise: number;
+    maxAmountPaise: number;
+    /** The first renewal instant. */
+    startAt: Date;
+    description: string;
+}
+
+export interface TokenSetupResult {
+    setupOrderId: string;
+    providerCustomerId: string;
+    clientParams: {
+        razorpayOrderId: string;
+        razorpayCustomerId: string;
+        recurring: true;
+        method: string;
+    };
+}
+
+export interface BillOrderInput {
+    organizationId: string;
+    billId: string;
+    attempt: number;
+    amountPaise: number;
+    /** INR or USD. */
+    currency: string;
+}
+
+export interface GetTokenInput {
+    organizationId: string;
+    providerCustomerId: string;
+    providerTokenId: string | null;
+    setupOrderId: string | null;
+}
+
+export interface ProviderToken {
+    status: "PENDING" | "ACTIVE" | "PAUSED" | "CANCELLED" | "FAILED";
+    providerTokenId: string | null;
+    method: TokenMethod | null;
+    maxAmountPaise: number | null;
+    expiresAt: Date | null;
+    displayHint: string | null;
+    failureReason: string | null;
+    setupPayment: { providerPaymentId: string; captured: boolean } | null;
+}
+
+export interface PrepareTokenChargeInput {
+    organizationId: string;
+    billId: string;
+    attempt: number;
+    providerTokenId: string;
+    providerCustomerId: string;
+    method: TokenMethod;
+    amountPaise: number;
+    maxAmountPaise: number;
+    debitAt: Date;
+}
+
+export interface PreparedTokenCharge {
+    providerOrderId: string;
+    notice: "ORDER" | "NONE";
+    notificationStatus: "PENDING" | "DELIVERED" | "FAILED" | "NOT_NEEDED";
+    debitAfter: Date;
+}
+
+export interface TokenChargeInput {
+    organizationId: string;
+    billId: string;
+    attempt: number;
+    providerOrderId: string;
+    providerTokenId: string;
+    providerCustomerId: string;
+    amountPaise: number;
+    /** The token's limit, checked before any call. */
+    maxAmountPaise: number;
+}
+
+export interface TokenChargeResult {
+    status: "PENDING" | "SUCCEEDED" | "FAILED" | "NOT_YET";
+    providerPaymentId: string | null;
+}
+
+/** A prepared order's debit, as Razorpay has it now (the merchant `FoundMandateCharge`). */
+export interface FoundTokenCharge {
+    status: "NONE" | "PENDING" | "SUCCEEDED" | "FAILED";
+    providerPaymentId: string | null;
+    amountPaise?: number | null;
+    currency?: string | null;
+}
+
+/**
+ * A captured payment's money facts, read from Razorpay for the confirm and
+ * reconcile paths, so they decide an invoice as the webhook's facts do
+ * (review 30 Nov; stage 9, KTD5). Null where Razorpay doesn't say.
+ */
+export interface TokenPaymentFacts {
+    currency: string | null;
+    international: boolean | null;
+    baseAmount: number | null;
+    baseCurrency: string | null;
+    /** Lower case (upi, card, ...), only when code-shaped. */
+    method: string | null;
+}
+
+export interface BillingTokenCapability {
+    /** One payment's facts (`GET /payments/:id`); read-only. */
+    paymentFacts(input: {
+        organizationId: string;
+        providerPaymentId: string;
+    }): Promise<TokenPaymentFacts>;
+    createSetup(input: TokenSetupInput): Promise<TokenSetupResult>;
+    createBillOrder(
+        input: BillOrderInput,
+    ): Promise<{ providerOrderId: string }>;
+    getToken(input: GetTokenInput): Promise<ProviderToken>;
+    prepareCharge(input: PrepareTokenChargeInput): Promise<PreparedTokenCharge>;
+    charge(input: TokenChargeInput): Promise<TokenChargeResult>;
+    findCharge(input: {
+        organizationId: string;
+        providerOrderId: string;
+    }): Promise<FoundTokenCharge>;
+    cancelToken(input: {
+        organizationId: string;
+        providerCustomerId: string;
+        providerTokenId: string;
+    }): Promise<void>;
+    /** Checkout's handler signature over `order_id|payment_id`; no call, no flag. */
+    verifyReturn(input: {
+        providerOrderId: string;
+        providerPaymentId: string;
+        signature: string;
+    }): Promise<boolean>;
+}
+
 export interface BillingProvider {
     readonly name: string;
     /** Create the org's subscription with the provider (real adapters: HTTP). */
@@ -558,6 +743,8 @@ export interface BillingProvider {
     readonly refunds?: ProviderRefundCapability;
     /** What it took, for the daily reconcile (DEC-166); absent: never asked. */
     readonly reconcile?: ProviderReconcileCapability;
+    /** Saroh billing on tokens (billing map U6); absent: no token path. */
+    readonly tokens?: BillingTokenCapability;
     /**
      * The public key the browser opens the provider's checkout with, or
      * null when there's no such window (the page link is used instead).
@@ -569,6 +756,8 @@ export interface BillingProvider {
      * `false` so the caller rejects with 401 BEFORE parsing or any DB write.
      */
     verifyWebhook(rawBody: Buffer, headers: WebhookHeaders): boolean;
+    /** True when the webhook secret is unset, so every webhook fails (U9). */
+    webhookSecretMissing?(): boolean;
     /**
      * Normalize an ALREADY-VERIFIED payload into a {@link ParsedBillingEvent}.
      * `providerEventId` must be unique per DELIVERY, not per event type: the

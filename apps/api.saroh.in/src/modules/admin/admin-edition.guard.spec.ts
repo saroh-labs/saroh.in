@@ -10,6 +10,8 @@ jest.mock("@saroh/database", () => ({
         domain: { findUnique: jest.fn() },
         billingAction: { findUnique: jest.fn() },
         sarohLead: { findUnique: jest.fn() },
+        sarohBill: { findUnique: jest.fn() },
+        sarohBillAdjustment: { findUnique: jest.fn() },
     },
 }));
 
@@ -79,6 +81,21 @@ describe("AdminEditionGuard", () => {
         );
         lead.mockResolvedValue({ edition: "GLOBAL" });
         await expect(run("GLOBAL", { leadId: "l" })).resolves.toBe(true);
+    });
+
+    it("hides another edition's Saroh bill and bill adjustment (send pay link, withdraw)", async () => {
+        const bill = prisma.sarohBill.findUnique as jest.Mock;
+        const adjustment = prisma.sarohBillAdjustment.findUnique as jest.Mock;
+        bill.mockResolvedValue({ organization: { edition: "INDIA" } });
+        await expect(run("GLOBAL", { billId: "b" })).rejects.toBeInstanceOf(
+            NotFoundException,
+        );
+        await expect(run("INDIA", { billId: "b" })).resolves.toBe(true);
+        adjustment.mockResolvedValue({ organization: { edition: "INDIA" } });
+        await expect(
+            run("GLOBAL", { adjustmentId: "a" }),
+        ).rejects.toBeInstanceOf(NotFoundException);
+        await expect(run("INDIA", { adjustmentId: "a" })).resolves.toBe(true);
     });
 
     it("leaves a missing row to the route's own 404", async () => {

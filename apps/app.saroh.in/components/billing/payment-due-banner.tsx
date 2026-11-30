@@ -1,13 +1,23 @@
 import { Button } from "@saroh/ui/button";
 import { IntentLink } from "@saroh/ui/intent-link";
 import { Notice } from "@saroh/ui/notice";
+import { usePathname } from "next/navigation";
 
 import { ViewerDate } from "@/components/shared/dates/viewer-date";
 import type { BillingAccessView } from "@/lib/billing/access";
 import { plansShown } from "@/lib/saroh-billing/plans-shown";
+import type { TokenBanner } from "@/lib/saroh-billing/token-view";
 
 /** Where Pay now goes: Plan and billing, opened on the payment that's due. */
 export const PAY_DUE_HREF = "/settings/billing#pay-due";
+
+/** Where Set up autopay goes: Plan and billing, its setup open. */
+export const SET_UP_HREF = "/settings/billing#set-up-autopay";
+
+type Props =
+    | { due: BillingAccessView["paymentDue"] | undefined }
+    /** Saroh's own bills (U11, board 7): why, in the words built for it. */
+    | TokenBanner;
 
 /**
  * A renewal that wasn't paid (DEC-210): the card or autopay it was paid
@@ -16,12 +26,11 @@ export const PAY_DUE_HREF = "/settings/billing#pay-due";
  * now. Nothing when nothing is due, the role can't read billing, or plans
  * aren't shown (DEC-136).
  */
-export function PaymentDueBanner({
-    due,
-}: {
-    due: BillingAccessView["paymentDue"] | undefined;
-}) {
-    if (!due || !plansShown()) return null;
+export function PaymentDueBanner(props: Props) {
+    if (!plansShown()) return null;
+    if ("why" in props) return <BillBanner {...props} />;
+    const { due } = props;
+    if (!due) return null;
     return (
         <Notice
             tone="warning"
@@ -41,6 +50,49 @@ export function PaymentDueBanner({
                 </p>
                 <Button asChild size="sm" className="shrink-0">
                     <IntentLink href={PAY_DUE_HREF}>Pay now</IntentLink>
+                </Button>
+            </div>
+        </Notice>
+    );
+}
+
+/**
+ * A Saroh bill's banner (billing map U11, board 7), one `why` at a time:
+ * `failed` (the only one that says a payment didn't go through), a bill to
+ * pay, a bill due, the packs bill, or what autopay needs (a higher limit,
+ * a card expiring). "Attention", never an error: paying on time by link is
+ * how some businesses pay.
+ */
+function BillBanner({ why, words, action }: TokenBanner) {
+    const href = action === "pay" ? PAY_DUE_HREF : SET_UP_HREF;
+    // On Plan and billing itself a plain hash link fires hashchange, which opens the sheet.
+    const here = usePathname() === href.split("#")[0];
+    return (
+        <Notice
+            tone="warning"
+            layout="banner"
+            data-ph-unmask=""
+            align="center"
+            data-why={why}
+        >
+            <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
+                <p className="min-w-0 flex-[1_1_320px] text-pretty text-[13px] font-semibold leading-normal text-foreground">
+                    {words}
+                </p>
+                <Button
+                    asChild
+                    size="sm"
+                    className="shrink-0 max-sm:min-h-11 max-sm:w-full"
+                >
+                    {here ? (
+                        <a href={`#${href.split("#")[1]}`}>
+                            {action === "pay" ? "Pay now" : "Set up autopay"}
+                        </a>
+                    ) : (
+                        <IntentLink href={href}>
+                            {action === "pay" ? "Pay now" : "Set up autopay"}
+                        </IntentLink>
+                    )}
                 </Button>
             </div>
         </Notice>

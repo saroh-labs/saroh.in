@@ -198,3 +198,35 @@ describe("Cancel plan", () => {
         expect(dialog()).toBeNull();
     });
 });
+
+describe("Cancel plan on Saroh's own bills (U11, board 12)", () => {
+    it("says what stops, when, what pauses, and that nothing is refunded", async () => {
+        await openConfirm({
+            ok: true,
+            data: {
+                collection: "TOKENS",
+                kind: "TO_FREE",
+                plan: { id: "a", name: "Plan A", version: 3 },
+                cycle: "month",
+                bill: null,
+                next: null,
+                collect: null,
+                offer: { applied: false, endsOn: null, refusal: null },
+                coupon: null,
+                effectiveOn: "2031-11-13",
+                pausesOnMove: ["2 team members"],
+                message: null,
+                then: null,
+            },
+        });
+        const text = dialog()?.textContent ?? "";
+        // Board 12: "Choose Free", never "Cancel plan", beside Turn off autopay (R30).
+        expect(text).toContain("Choose Free");
+        expect(buttonNamed("Choose Free", dialog())).toBeTruthy();
+        expect(text).not.toContain("Cancel your plan?");
+        expect(text).toContain(
+            "Plan B stays until 12 Nov 2031, then Plan A. Autopay stops now and nothing more is charged. Packs end with the plan. Payments aren't refunded.",
+        );
+        expect(text).toContain("These pause on 13 Nov 2031: 2 team members.");
+    });
+});

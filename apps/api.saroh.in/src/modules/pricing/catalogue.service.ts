@@ -113,6 +113,8 @@ export interface AdminPlanCount {
     planId: string;
     name: string;
     retired: boolean;
+    /** Not shown or sold; businesses on it keep it (billing map U3). */
+    hidden: boolean;
     businesses: number;
     /** Of those, on a catalogue version other than the live one. */
     olderVersion: number;
@@ -140,6 +142,11 @@ export interface AdminPricing {
      * (DEC-177), as this build has them.
      */
     styles: FreeStyleChoices;
+    /**
+     * `SAROH_BILLING_TOKENS` is on (billing map U10): new checkouts are
+     * Saroh's own bills, so a coupon needs no Razorpay Offer.
+     */
+    tokensOn: boolean;
 }
 
 /** `GET /admin/pricing/impact`. */
@@ -476,6 +483,7 @@ export class CatalogueService {
                     planId: p.id,
                     name: p.name,
                     retired: p.retired,
+                    hidden: p.hidden,
                     businesses: list.length,
                     olderVersion: list.filter(
                         (b) =>
@@ -510,6 +518,7 @@ export class CatalogueService {
             usage,
             businesses: { total: businesses.length, measured: [...measured] },
             styles: freeStyleChoices(),
+            tokensOn: await this.flags.isEnabled(FlagKey.SAROH_BILLING_TOKENS),
         };
     }
 

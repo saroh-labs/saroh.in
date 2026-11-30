@@ -43,6 +43,7 @@ import type { PublishContext } from "@/content/resources";
 import {
     isPublished,
     LEGAL_PAGES,
+    legalUpdatedOn,
     resourcePaths,
     routeExists,
 } from "@/content/resources";
@@ -63,6 +64,7 @@ import {
     UPDATED as LIBRARY_UPDATED,
 } from "@/content/website-library";
 import { docPages } from "@/lib/docs-pages";
+import { claimOn } from "@/lib/feature-switches";
 import { helpArticles } from "@/lib/help-docs";
 import { integrationMeta } from "@/lib/integration-docs";
 import type { LaunchMode } from "@/lib/links";
@@ -238,7 +240,8 @@ export function lastModified(
         return days.sort().at(-1);
     }
     const legal = LEGAL_PAGES.find((p) => p.href === path);
-    if (legal) return dayInIndia(legal.publishOn);
+    if (legal)
+        return dayInIndia(legalUpdatedOn(legal, claimOn("token-billing")));
     const entry = CHANGELOG_ENTRIES.find((e) => changelogHref(e.slug) === path);
     if (entry) return dayInIndia(entry.publishOn);
     const article = helpArticles().find((a) => helpHref(a.slug) === path);

@@ -15,6 +15,8 @@
  * that actually needs a secret fails loudly (secret-free error) if it is absent.
  */
 
+import type { ProviderCredentials } from "../../payments/providers/provider.port";
+
 /** The env var names this module may read. All are `SAROH_*` platform keys. */
 export const RAZORPAY_KEY_ID = "SAROH_RAZORPAY_KEY_ID";
 export const RAZORPAY_KEY_SECRET = "SAROH_RAZORPAY_KEY_SECRET";
@@ -22,6 +24,14 @@ export const RAZORPAY_WEBHOOK_SECRET = "SAROH_RAZORPAY_WEBHOOK_SECRET";
 export const CASHFREE_CLIENT_ID = "SAROH_CASHFREE_CLIENT_ID";
 export const CASHFREE_CLIENT_SECRET = "SAROH_CASHFREE_CLIENT_SECRET";
 export const CASHFREE_WEBHOOK_SECRET = "SAROH_CASHFREE_WEBHOOK_SECRET";
+
+/** Saroh's own Razorpay keys, for the token adapter (billing map U6). */
+export function platformRazorpayCredentials(): ProviderCredentials {
+    return {
+        keyId: requirePlatformSecret(RAZORPAY_KEY_ID),
+        keySecret: requirePlatformSecret(RAZORPAY_KEY_SECRET),
+    };
+}
 
 /** Read a platform secret, or `undefined` when unset. Never logs the value. */
 export function readPlatformSecret(name: string): string | undefined {

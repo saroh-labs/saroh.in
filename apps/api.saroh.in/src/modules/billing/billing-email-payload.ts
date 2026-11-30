@@ -3,6 +3,90 @@ import type { DomainWords } from "./domain-plan";
 import type { PlanEndingStage } from "./plan-ending";
 import { PLAN_ENDING_NOTICE_DAYS } from "./plan-ending";
 
+/**
+ * The token path's billing mail (billing map U8). Each names its bill,
+ * token or subscription; the job re-reads it and sends nothing once the
+ * moment has passed (bill paid, void or re-frozen, token replaced).
+ */
+export type TokenBillEmailPayload =
+    | {
+          kind: "BILL_TO_PAY";
+          organizationId: string;
+          billId: string;
+          /** REMINDER: a yearly bill by link, 7 and 1 days before the year ends. */
+          moment: "OPENED" | "RENEWAL_DAY" | "REMINDER";
+          stage?: number;
+      }
+    | { kind: "PAYMENT_DUE_REMINDER"; organizationId: string; billId: string }
+    | {
+          kind: "CARD_EXPIRING";
+          organizationId: string;
+          mandateId: string;
+          /** The renewal it expires before, ISO. */
+          renewsAt: string;
+      }
+    | {
+          kind: "OFFER_ENDING";
+          organizationId: string;
+          subscriptionId: string;
+          stream: "PLAN" | "ADDONS";
+          offerId: string;
+      }
+    | { kind: "AUTOPAY_OFF"; organizationId: string; mandateId: string }
+    | { kind: "ADDONS_LAPSED"; organizationId: string; billId: string };
+
+export const TOKEN_BILL_EMAIL_KINDS = [
+    "BILL_TO_PAY",
+    "PAYMENT_DUE_REMINDER",
+    "CARD_EXPIRING",
+    "OFFER_ENDING",
+    "AUTOPAY_OFF",
+    "ADDONS_LAPSED",
+] as const;
+
+export function isTokenBillEmail(
+    p: BillingEmailPayload,
+): p is TokenBillEmailPayload {
+    return (TOKEN_BILL_EMAIL_KINDS as readonly string[]).includes(p.kind);
+}
+
+/** A token-path payload, checked; null when it isn't one. */
+function tokenBillPayload(
+    p: Record<string, unknown>,
+): TokenBillEmailPayload | null {
+    const str = (k: string) => typeof p[k] === "string";
+    switch (p.kind) {
+        case "BILL_TO_PAY":
+            return str("billId") &&
+                (p.moment === "OPENED" ||
+                    p.moment === "RENEWAL_DAY" ||
+                    p.moment === "REMINDER")
+                ? (p as unknown as TokenBillEmailPayload)
+                : null;
+        case "PAYMENT_DUE_REMINDER":
+        case "ADDONS_LAPSED":
+            return str("billId")
+                ? (p as unknown as TokenBillEmailPayload)
+                : null;
+        case "CARD_EXPIRING":
+            return str("mandateId") && str("renewsAt")
+                ? (p as unknown as TokenBillEmailPayload)
+                : null;
+        case "OFFER_ENDING":
+            return str("subscriptionId") &&
+                str("offerId") &&
+                (p.stream === "PLAN" || p.stream === "ADDONS")
+                ? (p as unknown as TokenBillEmailPayload)
+                : null;
+        case "AUTOPAY_OFF":
+            return str("mandateId")
+                ? (p as unknown as TokenBillEmailPayload)
+                : null;
+        default:
+            return null;
+    }
+}
+
 /** What a `billing.email` job carries (`billing-email.job.ts`). */
 export type BillingEmailPayload =
     | { kind: "INVOICE"; organizationId: string; invoiceId: string }
@@ -28,6 +112,8 @@ export type BillingEmailPayload =
           providerPaymentId: string;
           /** What was refunded, in paise, when the provider said. */
           amountPaise: number | null;
+          /** Which words (billing map U9); absent: charged twice for one period. */
+          customerReason?: "SAME_PERIOD" | "BILL_REPLACED" | "BILL_ENDED";
       }
     | {
           /**
@@ -40,6 +126,8 @@ export type BillingEmailPayload =
           planName: string;
           /** When the plan moves to Free, ISO: one email per end. */
           endsAt: string;
+          /** U10 on the token path: the plan continues, by bill to pay. */
+          collection?: "TOKENS";
       }
     | {
           kind: "TRIAL_ENDING";
@@ -54,7 +142,10 @@ export type BillingEmailPayload =
           subscriptionId: string;
           /** The period end it renews at, ISO: one email per renewal. */
           renewsAt: string;
+          /** The token path's frozen renewal bill (billing map U8). */
+          billId?: string;
       }
+    | TokenBillEmailPayload
     | {
           kind: "PLAN_ENDING";
           organizationId: string;
@@ -97,6 +188,23 @@ export type BillingEmailPayload =
           pendingPlanId: string;
           /** The move's date, ISO: one email per move. */
           pendingFrom: string;
+      }
+    | {
+          /**
+           * A custom price Saroh agreed with a business on tokens rises
+           * (billing map U10, DEC-161): told today, at least 30 days ahead.
+           * Re-read when sent: an override revoked or replaced since says
+           * nothing.
+           */
+          kind: "PRICE_CHANGE";
+          variant: "custom";
+          organizationId: string;
+          subscriptionId: string;
+          overrideId: string;
+          /** When it starts, ISO: one email per override. */
+          startsAt: string;
+          /** The bill from then is above the current autopay limit. */
+          aboveToken: boolean;
       }
     | {
           kind: "MOVE_DOWN";
@@ -174,6 +282,9 @@ export function parseBillingEmailPayload(
     if (!payload || typeof payload !== "object") return null;
     const p = payload as Record<string, unknown>;
     if (typeof p.organizationId !== "string") return null;
+    if ((TOKEN_BILL_EMAIL_KINDS as readonly unknown[]).includes(p.kind)) {
+        return tokenBillPayload(p);
+    }
     if (p.kind === "INVOICE" && typeof p.invoiceId === "string") {
         return p as unknown as BillingEmailPayload;
     }
@@ -196,6 +307,11 @@ export function parseBillingEmailPayload(
             ...(p as object),
             amountPaise:
                 typeof p.amountPaise === "number" ? p.amountPaise : null,
+            customerReason:
+                p.customerReason === "BILL_REPLACED" ||
+                p.customerReason === "BILL_ENDED"
+                    ? p.customerReason
+                    : undefined,
         } as never;
     }
     if (
@@ -246,6 +362,15 @@ export function parseBillingEmailPayload(
             pauses: pausesOf(p),
             domain: domainOf(p),
         } as never;
+    }
+    if (
+        p.kind === "PRICE_CHANGE" &&
+        p.variant === "custom" &&
+        typeof p.subscriptionId === "string" &&
+        typeof p.overrideId === "string" &&
+        typeof p.startsAt === "string"
+    ) {
+        return { ...(p as object), aboveToken: p.aboveToken === true } as never;
     }
     if (
         p.kind === "PRICE_CHANGE" &&

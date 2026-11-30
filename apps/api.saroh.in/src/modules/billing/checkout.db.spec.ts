@@ -350,6 +350,43 @@ describe("checkout from Free", () => {
         expect(fake.createCalls).toHaveLength(0);
     });
 
+    it("refuses a hidden plan to a business not on it; one on it renews as before (billing map U3)", async () => {
+        await install(1);
+        const onC = await business();
+        await onPaidPlan(onC, "c");
+        // Version 2 hides Plan C.
+        await install(
+            2,
+            fakeCatalog((c) => {
+                c.plans[2]!.hidden = true;
+            }),
+            { goLiveAt: new Date(Date.now() - DAY / 2) },
+        );
+
+        const fresh = await business();
+        await expect(
+            checkout.changePlan(fresh, { plan: "c", cycle: "month" }),
+        ).rejects.toMatchObject({
+            status: 404,
+            message: "This plan isn't available.",
+        });
+        expect(fake.createCalls).toHaveLength(1);
+
+        const before = await sub(onC.organizationId);
+        const next = new Date(Date.now() + 50 * DAY);
+        await deliver(before.providerSubscriptionId as string, "charged", {
+            currentPeriodEnd: next,
+        });
+        expect(await sub(onC.organizationId)).toMatchObject({
+            planId: before.planId,
+            status: "ACTIVE",
+            currentPeriodEnd: next,
+        });
+        expect(await access.resolve(onC.organizationId)).toMatchObject({
+            planId: "c",
+        });
+    });
+
     it("a second checkout replaces the open one and cancels its provider subscription; an abandoned one lapses", async () => {
         await install(1);
         const ctx = await business();
