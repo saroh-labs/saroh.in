@@ -164,6 +164,10 @@ export async function generateMetadata({
             // when it has one), whichever host this request came on.
             metadataBase: new URL(siteOriginFor(resolved, domain)),
             ...(verification ? { verification } : {}),
+            // A showcase business's site is never indexed (DEC-284).
+            ...(resolved?.noindex
+                ? { robots: { index: false, follow: false } }
+                : {}),
         },
     );
 }

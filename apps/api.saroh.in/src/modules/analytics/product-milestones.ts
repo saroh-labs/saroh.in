@@ -132,7 +132,7 @@ export interface MilestoneSource {
 export interface MilestoneFacts extends MilestoneSource {
     planKey: string | null;
     businessKind: string | null;
-    /** A demo business (DEC-188) sends no milestone. */
+    /** A public demo (DEC-188) or a showcase business (DEC-284) sends no milestone. */
     isDemo?: boolean;
 }
 
@@ -151,6 +151,7 @@ const readFacts: MilestoneFactsReader = (organizationId) =>
                 select: {
                     kind: true,
                     isDemo: true,
+                    isShowcase: true,
                     signupSource: true,
                     referredByOrganization: {
                         select: { referralCode: true },
@@ -177,7 +178,9 @@ const readFacts: MilestoneFactsReader = (organizationId) =>
         return {
             planKey: subscription?.plan.key ?? null,
             businessKind: organization?.kind ?? null,
-            isDemo: organization?.isDemo === true,
+            isDemo:
+                organization?.isDemo === true ||
+                organization?.isShowcase === true,
             signupSource: signupSourceOf(organization?.signupSource),
             referrerCode: referralCodeOf(
                 organization?.referredByOrganization?.referralCode,

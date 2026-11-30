@@ -209,7 +209,9 @@ describe("the service checks the permission itself", () => {
             expect.objectContaining({
                 where: expect.objectContaining({
                     AND: expect.arrayContaining([
-                        { organization: { isDemo: false } },
+                        {
+                            organization: { isDemo: false, isShowcase: false },
+                        },
                     ]),
                 }),
             }),

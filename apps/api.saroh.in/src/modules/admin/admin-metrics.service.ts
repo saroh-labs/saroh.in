@@ -2,7 +2,13 @@ import { Injectable } from "@nestjs/common";
 import { prisma } from "@saroh/database";
 import type { Edition } from "@saroh/edition";
 
-import { editionWhere, peopleWhere, viaBusiness } from "./admin-edition";
+import {
+    editionWhere,
+    kindWhere,
+    peopleWhere,
+    REAL_PEOPLE,
+    viaRealBusiness,
+} from "./admin-edition";
 
 /** Platform-wide counts for the admin dashboard. Aggregates only. */
 export interface PlatformMetrics {
@@ -37,11 +43,13 @@ const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 export class AdminMetricsService {
     async summary(edition: Edition | null = null): Promise<PlatformMetrics> {
         const since = new Date(Date.now() - THIRTY_DAYS_MS);
-        const businesses = editionWhere(edition);
-        const people = peopleWhere(edition);
-        const owned = viaBusiness(edition);
+        // Real businesses and their people only (DEC-284): a showcase
+        // business or a public demo is no one's number.
+        const businesses = { ...editionWhere(edition), ...kindWhere() };
+        const people = { AND: [peopleWhere(edition), REAL_PEOPLE] };
+        const owned = viaRealBusiness(edition);
         // An order's own business link is nullable; its store's never is.
-        const orderOwned = edition ? { store: viaBusiness(edition) } : {};
+        const orderOwned = { store: viaRealBusiness(edition) };
 
         const [
             organizations,

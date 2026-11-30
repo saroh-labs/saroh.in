@@ -34,6 +34,7 @@ import {
     RevokeAdminAccessSessionDto,
     ScheduleDeletionDto,
     SetModuleDto,
+    ShowcaseDto,
     SuspendDto,
     TrialDto,
 } from "./dto";
@@ -79,6 +80,7 @@ export class AdminOrganizationsController {
                 moduleKey: query.module,
                 health: query.health,
                 legalHold: query.legalHold,
+                kind: query.kind,
                 cursor: query.cursor,
                 limit: query.limit,
             },
@@ -274,6 +276,32 @@ export class AdminOrganizationsController {
                     staff,
                     organizationId,
                     reason: dto.reason,
+                }),
+        );
+    }
+
+    /**
+     * Mark a business a showcase, or clear the mark (DEC-284): the
+     * dashboards then count it, or stop counting it, as a real business.
+     */
+    @Post("organizations/:organizationId/showcase")
+    @RequireAdminPermission(AdminPermission.OrganizationLifecycleWrite)
+    setShowcase(
+        @PlatformAdminContext() staff: PlatformAdminInfo,
+        @Param("organizationId") organizationId: string,
+        @Body() dto: ShowcaseDto,
+    ) {
+        return this.once(
+            "organization.showcase",
+            staff,
+            organizationId,
+            dto,
+            () =>
+                this.lifecycle.setShowcase({
+                    staff,
+                    organizationId,
+                    reason: dto.reason,
+                    showcase: dto.showcase,
                 }),
         );
     }
