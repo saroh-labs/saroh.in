@@ -358,6 +358,22 @@ export async function confirmCheckoutAction(
     return { ok: true, data: d };
 }
 
+/**
+ * Give up the open checkout before its payment window opened (the pack
+ * checkout's Cancel), so "Your plan" says nothing is waiting. Nothing open
+ * is nothing; a failure leaves it to lapse on its own.
+ */
+export async function abandonCheckoutAction(): Promise<
+    ApiResult<{ abandoned: boolean }>
+> {
+    const res = await send<{ abandoned: boolean }>(
+        "/billing/checkout/abandon",
+        "We couldn't cancel that payment just now. It lapses on its own.",
+        { method: "POST" },
+    );
+    return res.ok ? res : { ok: false, error: res.error };
+}
+
 /** What a coupon checked on Apply comes to (UX-046). */
 export interface CouponCheck {
     code: string;

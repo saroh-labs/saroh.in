@@ -511,4 +511,19 @@ describe("CheckoutPending", () => {
         expect(html).toContain("Checking your payment for Plan B with");
         expect(html).not.toMatch(/start again/i);
     });
+
+    it("a pack's checkout is said as packs, never as a move to the plan", () => {
+        const html = renderToStaticMarkup(
+            <CheckoutPending
+                pending={{
+                    planName: "Plan B",
+                    addons: true,
+                    expiresAt: "2026-10-08T00:00:00.000Z",
+                    handoff: null,
+                }}
+            />,
+        );
+        expect(html).toContain("Checking your payment for your packs with");
+        expect(html).not.toContain("Plan B");
+    });
 });

@@ -246,7 +246,13 @@ export interface TermView {
 }
 
 export interface CheckoutsView {
-    open: (CheckoutView & { handoff?: CheckoutHandoff | null }) | null;
+    open:
+        | (CheckoutView & {
+              handoff?: CheckoutHandoff | null;
+              /** Packs for the plan it's on, not a move (Saroh's own bills). */
+              addons?: boolean;
+          })
+        | null;
     scheduled: CheckoutView | null;
     term?: TermView | null;
 }
@@ -424,6 +430,8 @@ export function cancelOffer(input: {
 
 export interface PendingCheckout {
     planName: string;
+    /** Packs for the plan it's on: said as packs, never as a move. */
+    addons?: boolean;
     expiresAt: string;
     /** Reopens the same payment window; null when there's none to open. */
     handoff: CheckoutHandoff | null;
@@ -750,6 +758,7 @@ export function yourPlan(input: {
         pending: open
             ? {
                   planName: open.plan.name,
+                  addons: open.addons === true,
                   expiresAt: open.expiresAt,
                   handoff: open.handoff ?? null,
               }

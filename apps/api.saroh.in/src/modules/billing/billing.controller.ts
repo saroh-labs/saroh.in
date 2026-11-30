@@ -3,6 +3,7 @@ import {
     Controller,
     Get,
     Header,
+    HttpCode,
     Param,
     Post,
     Put,
@@ -192,6 +193,20 @@ export class BillingController {
         @Body() dto: ConfirmCheckoutDto,
     ): Promise<ConfirmView> {
         return this.confirmer.confirm(ctx, new Date(), dto);
+    }
+
+    /**
+     * The open checkout given up before its payment window opened (the
+     * pack checkout's Cancel), so nothing reads as waiting. Nothing open
+     * is nothing. `billing:manage`.
+     */
+    @Post("checkout/abandon")
+    @HttpCode(200)
+    @LifecycleWrite("lower-charges")
+    async abandonCheckout(
+        @OrgContext() ctx: OrganizationContext,
+    ): Promise<{ abandoned: boolean }> {
+        return { abandoned: await this.checkouts.routeAbandon(ctx) };
     }
 
     /**
