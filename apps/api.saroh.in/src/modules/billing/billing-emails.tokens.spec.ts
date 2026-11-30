@@ -44,7 +44,7 @@ describe("token-path billing mail (billing map U8)", () => {
             "next month of Plan B is ₹127.45, GST included. Pay by 16 Jul 2030 to keep going without a break.",
         );
         expect(text(e.html)).toContain(
-            "it shows only the amount and your business name",
+            "It shows only the amount and your business name.",
         );
         expect(e.html).toContain("Pay ₹127.45");
         expect(text(e.html)).not.toMatch(/fail|due/i);
@@ -185,7 +185,7 @@ describe("token-path billing mail (billing map U8)", () => {
             "From 16 Aug 2030, Plan B is ₹131.00 a month, GST included.",
         );
         expect(text(offer.html)).toContain(
-            "Your autopay pays it; nothing to do.",
+            "Your autopay pays it. Nothing to do.",
         );
         const off = autopayOffEmail({
             businessName: "B",
@@ -208,7 +208,7 @@ describe("token-path billing mail (billing map U8)", () => {
             cycle: "month",
         });
         expect(text(e.html)).toContain(
-            "Your plan continues; from 16 Jul 2030 you'll get a bill to pay each month.",
+            "Your plan continues. From 16 Jul 2030 you'll get a bill to pay each month.",
         );
     });
 });

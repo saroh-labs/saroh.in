@@ -1,3 +1,5 @@
+import { MONEY_LOCALE } from "@saroh/ui/lib/money";
+
 /**
  * How Admin › Billing reads its query string and says money, dates and
  * states (DEC-179). Client-safe: no server imports, so a client component
@@ -580,7 +582,7 @@ export interface TokenGlance {
 
 /** "Renewals due in 2 days: 3 (autopay 2, link 1)" and "Payment due now: 1 (oldest 4 days)". */
 export function tokenGlanceLines(glance: TokenGlance): [string, string] {
-    const nf = new Intl.NumberFormat("en-IN");
+    const nf = new Intl.NumberFormat(MONEY_LOCALE);
     const f = (v: number) => nf.format(v);
     const { renewalsSoon: r, paymentDue: d } = glance;
     return [

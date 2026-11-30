@@ -4,9 +4,10 @@ import { expect, test } from "@playwright/test";
 import { expectNothingHiddenSideways } from "../fixtures/hidden-sideways";
 import { useSession } from "../fixtures/sessions";
 import {
+    bankConfirmsAutopay,
+    tokenBusiness,
     TOKENS_SKIP_WHY,
     TOKENS_STACK,
-    tokenBusiness,
 } from "../fixtures/tokens";
 
 /**
@@ -43,10 +44,10 @@ test("a plan that ends soon says when above the page, and leads to choosing a pl
 });
 
 /**
- * A move down on Saroh's own bills (billing map U11, board 13): the change
- * dialog says the day and what pauses on it, nothing is charged; the plan
- * page's note says when, with Undo, and Undo takes it away. Skips until
- * the stack's API runs on the fake token provider.
+ * A move down on Saroh's own bills (billing map U11, board 13), Pro to
+ * Grow: the change dialog says the day and what pauses on it, nothing is
+ * charged; the plan page's note says when, with Undo, and Undo takes it
+ * away. Skips until the stack's API runs on the fake token provider.
  */
 test("a move down lists what pauses and offers Undo; Undo removes the note", async ({
     page,
@@ -54,25 +55,31 @@ test("a move down lists what pauses and offers Undo; Undo removes the note", asy
 }, testInfo) => {
     test.skip(!TOKENS_STACK, TOKENS_SKIP_WHY);
     test.setTimeout(120_000);
-    await tokenBusiness(page, browser, testInfo);
+    // On Pro, a move down to Grow (the second card) at the cycle's end.
+    await tokenBusiness(page, browser, testInfo, 2);
+    // Autopay on, as the board draws it: its "being set up" note would
+    // stand in front of the move's (one message at a time).
+    await bankConfirmsAutopay(page);
     await page.goto("/settings/billing/plans");
-    // Free is the first card: a move down to it at the cycle's end.
     await page
         .locator("[data-plan]")
         .filter({ visible: true })
-        .first()
+        .nth(1)
         .getByRole("button")
         .first()
         .click();
     const dialog = page.getByRole("dialog");
     await expect(dialog).toContainText("Nothing is charged now");
     await dialog.getByRole("button", { name: /^(Change|Move) to / }).click();
+    // The dialog closes once the change is saved.
+    await expect(dialog).toBeHidden();
     await page.goto("/settings/billing");
     const note = page.getByRole("note").filter({ hasText: /^Moves to / });
     await expect(note).toBeVisible();
     await note.getByRole("link", { name: "Undo" }).click();
     const undo = page.getByRole("dialog");
     await undo.getByRole("button", { name: "Undo the change" }).click();
+    await expect(undo).toBeHidden();
     await page.goto("/settings/billing");
     await expect(
         page.getByRole("note").filter({ hasText: /^Moves to / }),

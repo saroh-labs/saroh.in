@@ -2,6 +2,8 @@
 
 import { Input } from "@saroh/ui/input";
 import { Label } from "@saroh/ui/label";
+import { moneySign } from "@saroh/ui/lib/money";
+import { Segmented } from "@saroh/ui/segmented";
 import { useId, useState } from "react";
 
 import { OperatorDialog } from "@/components/operator-dialog";
@@ -32,9 +34,9 @@ interface Opened {
     onDone: (message: string) => void;
 }
 
-/** Minor units from what was typed: "1360", "1,360.50", "₹1360", "$11". */
+/** Minor units from what was typed: "1360", "1,360.50", "$11", any currency sign. */
 export function toMinor(value: string | undefined): number | null {
-    const text = (value ?? "").replace(/[₹$,\s]/g, "");
+    const text = (value ?? "").replace(/[\p{Sc},\s]/gu, "");
     const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(text);
     if (!match) return null;
     const [, whole, cents = ""] = match;
@@ -49,13 +51,13 @@ export function AddAdjustment({
     ...opened
 }: Opened & {
     organizationId: string;
-    /** "Grow, 16 Jul to 15 Aug, ₹1,604.80 now". */
+    /** "Grow, 16 Jul to 15 Aug, 1,604.80 now", with the currency's sign. */
     goesOn: string;
     currency: string;
 }) {
     const id = useId();
     const [direction, setDirection] = useState<"CREDIT" | "CHARGE">("CREDIT");
-    const sign = currency === "INR" ? "₹" : "$";
+    const sign = moneySign(currency);
     return (
         <OperatorDialog
             trigger={
@@ -71,32 +73,24 @@ export function AddAdjustment({
             submitLabel={direction === "CREDIT" ? "Add credit" : "Add charge"}
             fields={
                 <div className="grid gap-3">
-                    <fieldset className="grid gap-1.5">
-                        <legend className="mb-1.5 text-sm font-medium">
-                            Credit or charge
-                        </legend>
-                        <div
-                            role="radiogroup"
-                            className="inline-flex w-fit gap-0.5 rounded-[10px] bg-muted p-[3px]"
+                    <div className="grid gap-1.5">
+                        <span
+                            id={`${id}-direction`}
+                            className="text-sm font-medium"
                         >
-                            {(["CREDIT", "CHARGE"] as const).map((d) => (
-                                <button
-                                    key={d}
-                                    type="button"
-                                    role="radio"
-                                    aria-checked={direction === d}
-                                    onClick={() => setDirection(d)}
-                                    className={`h-[30px] cursor-pointer rounded-lg px-3 text-[13px] font-medium ${
-                                        direction === d
-                                            ? "bg-background font-semibold text-foreground shadow-sm"
-                                            : "text-muted-foreground"
-                                    }`}
-                                >
-                                    {d === "CREDIT" ? "Credit" : "Charge"}
-                                </button>
-                            ))}
-                        </div>
-                    </fieldset>
+                            Credit or charge
+                        </span>
+                        <Segmented
+                            label="Credit or charge"
+                            aria-labelledby={`${id}-direction`}
+                            value={direction}
+                            onValueChange={setDirection}
+                            options={[
+                                { value: "CREDIT", label: "Credit" },
+                                { value: "CHARGE", label: "Charge" },
+                            ]}
+                        />
+                    </div>
                     <div className="grid gap-1.5">
                         <Label htmlFor={`${id}-amount`}>Amount ({sign})</Label>
                         <Input
@@ -155,7 +149,7 @@ export function SendPayLink({
     organizationId: string;
     billId: string;
     businessName: string;
-    /** "₹1,604.80". */
+    /** The bill's amount, with its currency's sign. */
     amount: string;
 }) {
     return (
@@ -222,7 +216,7 @@ export function WithdrawAdjustment({
 }: {
     organizationId: string;
     adjustmentId: string;
-    /** "Credit ₹200". */
+    /** "Credit 200", with the currency's sign. */
     what: string;
     onDone: (message: string) => void;
     disabledReason?: string | null;

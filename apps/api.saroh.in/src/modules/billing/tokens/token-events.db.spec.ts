@@ -890,17 +890,19 @@ describe("the token branch under a held lock (billing map U9)", () => {
         const eventId = `evt_locked_${bill.id}`;
         let release!: () => void;
         const held = new Promise<void>((r) => (release = r));
-        let locked = false;
+        let onLocked!: () => void;
+        const locked = new Promise<void>((r) => (onLocked = r));
         const holding = prisma.$transaction(
             async (tx) => {
                 await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${billingCycleLock(b.organizationId)}))`;
-                locked = true;
+                onLocked();
                 await held;
             },
             { timeout: 20_000 },
         );
         try {
-            while (!locked) await new Promise((r) => setTimeout(r, 10));
+            // The lock is held once the holder says so; it failing fails here.
+            await Promise.race([locked, holding]);
             await expect(
                 send(
                     w,

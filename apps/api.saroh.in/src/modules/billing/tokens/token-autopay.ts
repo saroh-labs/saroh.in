@@ -12,6 +12,7 @@
 import { ConflictException, ServiceUnavailableException } from "@nestjs/common";
 import type { SarohMandate } from "@saroh/database";
 import { prisma } from "@saroh/database";
+import { editionProfile } from "@saroh/edition";
 import { autopayStepsOf } from "@saroh/pricing-catalog";
 
 import type { OrganizationContext } from "../../../common/types/organization-context";
@@ -85,7 +86,7 @@ export async function setUpAutopay(
     // 1.
     authorize(ctx, "billing:manage");
     await assertSarohKeeps(ctx, now);
-    if ((ctx.edition ?? "INDIA") !== "INDIA") {
+    if (editionProfile(ctx.edition).sarohPlanMoney.currency !== "INR") {
         throw conflict(
             "Autopay is for rupee plans. Your bills come by email.",
             "not-inr",

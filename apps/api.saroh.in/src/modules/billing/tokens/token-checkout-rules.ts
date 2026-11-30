@@ -21,6 +21,7 @@ import {
 import type { CheckoutHandoff } from "../providers/billing-provider.port";
 import { CARD_NEEDS_PHONE } from "../providers/razorpay-tokens";
 import type { SarohBillTotals } from "../saroh-invoice-terms";
+import { SAROH_TIMEZONE } from "../saroh-invoice-terms";
 
 // ── Pure rules ─────────────────────────────────────────────────────────
 
@@ -274,7 +275,7 @@ export const START_FAILED =
     "We couldn't start the payment. Try again in a minute.";
 
 export const day = (d: IstDay) =>
-    dayWords(istStartOf(d), "Asia/Kolkata", { year: true });
+    dayWords(istStartOf(d), SAROH_TIMEZONE, { year: true });
 
 export function collectWords(
     c: CheckoutCollection,

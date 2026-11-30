@@ -10,7 +10,7 @@ import { urls } from "../playwright.config";
 /**
  * Plans & modules' Plans tab: the pricing table, edited in its cells (admin
  * redesign U11, R20), on the seeded stack's live catalogue (the sample
- * catalogue: Free, Grow highlighted, Pro; made-up prices and limits).
+ * catalogue: Free, Grow highlighted, Pro, Max; made-up prices and limits).
  *
  * Read-only on purpose: cells are opened and cancelled, never committed, so
  * no draft is started on the shared stack and nothing is published. Staff is
@@ -66,7 +66,7 @@ test.describe("the Plans tab's pricing table", () => {
         await page.keyboard.press("ArrowRight");
         expect((await where(page)).cell).toBe("Products on Grow");
         await page.keyboard.press("End");
-        expect((await where(page)).cell).toBe("Products on Pro");
+        expect((await where(page)).cell).toBe("Products on Max");
         await page.keyboard.press("Home");
         expect((await where(page)).cell).toBe("Products on Free");
 

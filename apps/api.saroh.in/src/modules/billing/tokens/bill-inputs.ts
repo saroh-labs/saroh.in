@@ -8,6 +8,7 @@
 import { ConflictException } from "@nestjs/common";
 import type { Prisma } from "@saroh/database";
 import { liveCatalogueVersion } from "@saroh/database";
+import { editionProfile } from "@saroh/edition";
 import type { Catalog, Override } from "@saroh/pricing-catalog";
 import {
     catalogPlanIdForKey,
@@ -305,7 +306,7 @@ export async function billInputsInTx(
     // The profile's supply now (an export abroad).
     const profile = org.billingProfile;
     const profileSupply: BillSupply =
-        edition === "GLOBAL"
+        editionProfile(edition).sarohPlanMoney.tax === "none"
             ? {
                   taxType: "EXPORT",
                   placeOfSupply: null,

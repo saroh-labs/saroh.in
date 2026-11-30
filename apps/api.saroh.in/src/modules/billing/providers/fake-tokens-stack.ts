@@ -34,6 +34,13 @@ export function sarohTokensFakeOn(): boolean {
 }
 
 /**
+ * The stack's webhook secret: a public test value, so a browser spec can
+ * sign the events Razorpay would send after the window (the token's
+ * payment and its confirmation). Never a real secret.
+ */
+export const STACK_WEBHOOK_SECRET = "whsec_stack_sample_only";
+
+/**
  * Razorpay's adapter with Saroh's token billing, its customers and its
  * window's key swapped for fakes (`FakeBillingTokens` in its stack mode:
  * a signed return pays). Everything else is the real adapter's, as on
@@ -51,6 +58,10 @@ export class StackTokensRazorpay extends RazorpayBillingProvider {
 
     override publicKey(): string | null {
         return "fake_key";
+    }
+
+    protected override webhookSecretOrNull(): string | null {
+        return STACK_WEBHOOK_SECRET;
     }
 }
 

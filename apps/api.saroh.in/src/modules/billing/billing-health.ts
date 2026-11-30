@@ -7,6 +7,7 @@
  */
 import { Logger } from "@nestjs/common";
 import { prisma } from "@saroh/database";
+import { editionProfile } from "@saroh/edition";
 
 import { env } from "../../env";
 import type { FeatureFlagService } from "../feature-flags/feature-flags.service";
@@ -42,7 +43,8 @@ export interface BillingRow extends BillingRowValue {
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
-const NUMBER = new Intl.NumberFormat("en-IN");
+// Saroh's own bills are India's, so their counts group as India's do.
+const NUMBER = new Intl.NumberFormat(editionProfile("INDIA").numberLocale);
 const n = (v: number) => NUMBER.format(v);
 const dayColumn = (day: string) => new Date(`${day}T00:00:00.000Z`);
 

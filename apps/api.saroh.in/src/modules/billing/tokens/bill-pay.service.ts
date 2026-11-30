@@ -145,7 +145,7 @@ const refused = (message: string, reason: string) =>
 
 const collecting = (bill: { cycleStart: Date }) =>
     refused(
-        `Your renewal is being collected; try again after ${day(istStartOf(addDays(dayColumn(bill.cycleStart), 1)))}.`,
+        `Your renewal is being collected. Try again after ${day(istStartOf(addDays(dayColumn(bill.cycleStart), 1)))}.`,
         "renewal-in-flight",
     );
 

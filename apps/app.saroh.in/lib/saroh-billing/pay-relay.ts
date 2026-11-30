@@ -79,7 +79,7 @@ export function relayFor(
         if (!warned) {
             warned = true;
             console.error(
-                "site_relay_secret_missing: pay link visitors share one limit (SITE_RELAY_SECRET)",
+                "site_relay_secret_missing: payment link visitors share one limit (SITE_RELAY_SECRET)",
             );
         }
         return {};

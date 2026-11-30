@@ -488,7 +488,8 @@ export const catalogSchema = catalogShape.superRefine((c, ctx) => {
             }
             if (o.yearlyPaise === undefined) continue;
             // planYearlySold (offer.ts) inlined: offer.ts imports this file.
-            if (!(c.yearly.on && !p.yearlyOff && !p.retired)) {
+            // A retired plan was turned away above.
+            if (!(c.yearly.on && !p.yearlyOff)) {
                 issue(
                     `${p.name} has no yearly price, so it can't have a yearly offer`,
                     [...path, "yearlyPaise"],

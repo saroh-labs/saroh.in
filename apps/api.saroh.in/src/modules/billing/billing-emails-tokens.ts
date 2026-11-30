@@ -99,7 +99,7 @@ export function billToPayOpenedEmail(
         html: wrapEmail(
             "Your bill is ready",
             [
-                `${w.businessName}'s next ${w.cycle} of ${w.planName} is ${w.amount}${gst(w)}. Pay by ${w.payBy} to keep going without a break. Anyone with this link can pay it; it shows only the amount and your business name.`,
+                `${w.businessName}'s next ${w.cycle} of ${w.planName} is ${w.amount}${gst(w)}. Pay by ${w.payBy} to keep going without a break. Anyone with this link can pay it. It shows only the amount and your business name.`,
                 ...(extra[w.reason] ? [extra[w.reason]] : []),
             ],
             [payButton(w)],
@@ -223,7 +223,7 @@ export function offerEndingEmail(w: {
 }): RenderedEmail {
     const how =
         w.collect === "AUTOPAY"
-            ? "Your autopay pays it; nothing to do."
+            ? "Your autopay pays it. Nothing to do."
             : w.collect === "ABOVE_TOKEN"
               ? "That's above your autopay limit, so set up autopay again or pay by link."
               : null;
@@ -273,7 +273,7 @@ export function autopayEndedTokenEmail(w: {
     return {
         subject: `We've stopped autopay for ${w.businessName}`,
         html: wrapEmail("Your autopay has been stopped", [
-            `We've stopped the autopay for ${w.businessName}'s ${w.planName} plan. Your plan continues; from ${w.renewsOn} you'll get a bill to pay each ${w.cycle}.`,
+            `We've stopped the autopay for ${w.businessName}'s ${w.planName} plan. Your plan continues. From ${w.renewsOn} you'll get a bill to pay each ${w.cycle}.`,
         ]),
     };
 }

@@ -55,20 +55,20 @@ test.describe("Users on the operator console", () => {
         await page.goto(`${ADMIN}/users`);
         await search(page, people.staff.email);
 
-        const chip = page.getByRole("button", { name: "No business yet" });
+        const chip = page.getByRole("button", { name: "Owners" });
         await expect(chip).toHaveAttribute("aria-pressed", "false");
         await chip.click();
         await expect(chip).toHaveAttribute("aria-pressed", "true");
-        await expect(page).toHaveURL(/filter=no-business/);
-        // Sam belongs to no business.
+        await expect(page).toHaveURL(/filter=owners/);
+        // Sam owns the seed's own-business refusal case (Token Studio Staff).
         await expect(
             page.getByRole("list", { name: "Users" }).getByRole("link", {
                 name: new RegExp(escape(people.staff.email)),
             }),
         ).toBeVisible();
 
-        // Sam owns nothing: both chips together leave nobody.
-        await page.getByRole("button", { name: "Owners" }).click();
+        // Sam has a business: both chips together leave nobody.
+        await page.getByRole("button", { name: "No business yet" }).click();
         await expect(page).toHaveURL(/filter=no-business%2Cowners/);
         await expect(page.getByRole("list", { name: "Users" })).toHaveCount(0);
         await page.getByRole("link", { name: "Clear filters" }).click();

@@ -9,6 +9,7 @@
  * Prices are before tax; each line's tax and the credits' share of it are
  * `taxSarohBill`'s (U17). Every division rounds half up, once.
  */
+import { editionProfile } from "@saroh/edition";
 import type { Catalog } from "@saroh/pricing-catalog";
 import {
     addonMaxQuantity,
@@ -442,7 +443,9 @@ function renewalTotal(input: PeriodBillInput, start: IstDay): number {
 /** The bill for one period of one stream. Throws `PeriodBillError`. */
 export function periodBill(input: PeriodBillInput): PeriodBill {
     const { catalog, credited, supply } = input;
-    if ((input.edition === "GLOBAL") !== (supply.taxType === "EXPORT")) {
+    // An edition whose plans carry no tax bills as an export, and only it.
+    const untaxed = editionProfile(input.edition).sarohPlanMoney.tax === "none";
+    if (untaxed !== (supply.taxType === "EXPORT")) {
         throw new PeriodBillError("SUPPLY_EDITION_MISMATCH");
     }
     const currency = catalog.currency;

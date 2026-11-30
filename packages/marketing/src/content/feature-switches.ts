@@ -7,7 +7,7 @@
  * This is the only module that reads `FEATURE_SLUGS` for what a site shows:
  * `shownFeatures` decides it (a test holds everything else to it). Pure: each
  * site passes its own env, with each name read literally so Next inlines the
- * value into browser code.
+ * value into browser code (the claim switches' reads are shared, `src/env.ts`).
  */
 import type { FeatureSlug } from "./types";
 import { FEATURE_SLUGS } from "./types";

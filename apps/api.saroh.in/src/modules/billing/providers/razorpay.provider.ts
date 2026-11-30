@@ -1188,7 +1188,7 @@ export class RazorpayBillingProvider implements BillingProvider {
         return Buffer.from(`${keyId}:${keySecret}`).toString("base64");
     }
 
-    private webhookSecretOrNull(): string | null {
+    protected webhookSecretOrNull(): string | null {
         const secret = globalThis.process.env[RAZORPAY_WEBHOOK_SECRET];
         return secret ?? null;
     }

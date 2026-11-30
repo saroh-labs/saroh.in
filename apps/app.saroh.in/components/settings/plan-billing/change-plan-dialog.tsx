@@ -51,7 +51,7 @@ import {
     NOT_FINISHED,
     openRazorpayWindow,
 } from "@/lib/saroh-billing/razorpay-window";
-import { PAY_NOW_HREF } from "@/lib/saroh-billing/token-view";
+import { BILL_ZONE, PAY_NOW_HREF } from "@/lib/saroh-billing/token-view";
 
 import { runAction } from "@/lib/api/run-action";
 import { afterSettingsSave } from "@/lib/query/invalidate";
@@ -261,7 +261,7 @@ export function ChangePlanDialog({
     const tokenSummary: TokenQuoteSummary | null = tokenQuote
         ? tokenQuoteSummary(tokenQuote, {
               currentPlan,
-              today: localDateKey(new Date(), "Asia/Kolkata"),
+              today: localDateKey(new Date(), BILL_ZONE),
           })
         : null;
     const summary =
@@ -643,7 +643,7 @@ export function ChangePlanDialog({
                                       {
                                           value: "OFF" as const,
                                           label: "Pay each month by link",
-                                          note: "Pay now by any method; each month we email you a bill.",
+                                          note: "Pay now by any method. Each month we email you a bill.",
                                       },
                                   ]
                                 : []),

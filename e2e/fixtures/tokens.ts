@@ -1,3 +1,5 @@
+import { createHmac } from "node:crypto";
+
 import type { Browser, Page, TestInfo } from "@playwright/test";
 import { expect } from "@playwright/test";
 
@@ -52,6 +54,12 @@ export async function fakeRazorpay(page: Page): Promise<void> {
                 return {
                     open: function () {
                         var paymentId = "pay_e2e" + Date.now();
+                        // For bankConfirmsAutopay, across the page change.
+                        sessionStorage.setItem("__razorpayPaid", JSON.stringify({
+                            orderId: options.order_id,
+                            paymentId: paymentId,
+                            amount: options.amount,
+                        }));
                         setTimeout(async function () {
                             options.handler({
                                 razorpay_order_id: options.order_id,
@@ -67,6 +75,92 @@ export async function fakeRazorpay(page: Page): Promise<void> {
             };`,
         }),
     );
+}
+
+/**
+ * The stack's Razorpay webhook secret (`STACK_WEBHOOK_SECRET` in
+ * `fake-tokens-stack.ts`): public, a test value that opens nothing.
+ */
+const STACK_WEBHOOK_SECRET = "whsec_stack_sample_only";
+
+/** One Razorpay event, signed as Razorpay signs it, to the stack's API. */
+async function sendWebhook(
+    page: Page,
+    type: string,
+    payload: Record<string, unknown>,
+): Promise<void> {
+    const body = JSON.stringify({
+        entity: "event",
+        event: type,
+        contains: Object.keys(payload),
+        payload,
+        created_at: Math.floor(Date.now() / 1000),
+    });
+    const res = await page.request.post(
+        `${urls.API_URL}/public/billing/webhooks/razorpay`,
+        {
+            headers: {
+                "content-type": "application/json",
+                "x-razorpay-signature": createHmac(
+                    "sha256",
+                    STACK_WEBHOOK_SECRET,
+                )
+                    .update(body)
+                    .digest("hex"),
+                "x-razorpay-event-id": `evt_e2e_${type}_${Date.now()}`,
+            },
+            data: body,
+        },
+    );
+    expect(res.ok(), `${type}: ${await res.text()}`).toBe(true);
+}
+
+/**
+ * The bank confirms the autopay set up in the window (stack only): what
+ * Razorpay sends after it, the setup payment naming its token and then
+ * `token.confirmed`. The fake names a setup's token after its order.
+ */
+export async function bankConfirmsAutopay(page: Page): Promise<void> {
+    const paid = await page.evaluate(() =>
+        sessionStorage.getItem("__razorpayPaid"),
+    );
+    expect(paid, "a window paid on this page").not.toBeNull();
+    const { orderId, paymentId, amount } = JSON.parse(paid ?? "{}") as {
+        orderId: string;
+        paymentId: string;
+        amount: number;
+    };
+    const tokenId = orderId.replace(/^fake_setup_/, "fake_token_");
+    await sendWebhook(page, "payment.captured", {
+        payment: {
+            entity: {
+                id: paymentId,
+                entity: "payment",
+                order_id: orderId,
+                amount,
+                currency: "INR",
+                status: "captured",
+                method: "upi",
+                token_id: tokenId,
+                notes: {},
+            },
+        },
+    });
+    await sendWebhook(page, "token.confirmed", {
+        token: {
+            entity: {
+                id: tokenId,
+                entity: "token",
+                method: "upi",
+                recurring: true,
+                recurring_details: {
+                    status: "confirmed",
+                    failure_reason: null,
+                },
+                vpa: { username: "sample", handle: "okbank" },
+            },
+        },
+    });
 }
 
 /** Roll the token switch out to this business alone, as Sam would in admin. */
@@ -104,16 +198,21 @@ export async function tokenBusiness(
     page: Page,
     browser: Browser,
     testInfo: TestInfo,
+    /** Which card: 1 is the first paid plan (Grow), 2 the next (Pro). */
+    plan = 1,
 ): Promise<OwnBusiness> {
     const b = await makeBusiness(page, testInfo, "tok");
     await tokensOn(browser, b, testInfo);
     await fakeRazorpay(page);
     await page.goto(`/open/${b.id}`);
     await page.goto("/settings/billing/plans");
-    const card = page.locator("[data-plan]").filter({ visible: true }).nth(1);
+    const card = page
+        .locator("[data-plan]")
+        .filter({ visible: true })
+        .nth(plan);
     await card.getByRole("button").first().click();
     const dialog = page.getByRole("dialog");
-    await expect(dialog.getByText("Pay now")).toBeVisible();
+    await expect(dialog.getByText("Pay now", { exact: true })).toBeVisible();
     await dialog.getByRole("button", { name: /^Pay / }).click();
     await page.waitForURL(/\/settings\/billing/);
     await expect(page.getByText(/^Next bill · /).first()).toBeVisible();

@@ -199,15 +199,18 @@ describe("DefaultBillingProviderFactory", () => {
 
     it("with the flags service, Razorpay bills by token and Cashfree doesn't (billing map U6)", () => {
         const flags = { isEnabled: jest.fn() };
+        // The real adapter, whatever SAROH_TOKENS_FAKE this run has.
         const factory = new DefaultBillingProviderFactory(
-            defaultProviders(flags),
+            defaultProviders(flags, () => false),
         );
         expect(factory.get("RAZORPAY").tokens).toBeInstanceOf(
             SarohRazorpayTokens,
         );
         expect(factory.get("CASHFREE").tokens).toBeUndefined();
         expect(
-            new DefaultBillingProviderFactory().get("RAZORPAY").tokens,
+            new DefaultBillingProviderFactory(
+                defaultProviders(undefined, () => false),
+            ).get("RAZORPAY").tokens,
         ).toBeUndefined();
         expect(flags.isEnabled).not.toHaveBeenCalled();
     });

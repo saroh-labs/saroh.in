@@ -26,6 +26,7 @@ import {
     isTokenQuote,
     tokenQuoteSummary,
 } from "@/lib/saroh-billing/quote-words-tokens";
+import { BILL_ZONE } from "@/lib/saroh-billing/token-view";
 import { asOrg, useSettingsSave } from "@/lib/settings/use-settings";
 import { ConfirmDialog } from "@saroh/ui/confirm-dialog";
 
@@ -67,7 +68,7 @@ export function CancelPlan({ offer }: { offer: CancelOffer }) {
             // Saroh's own bills (U11, board 12): its words and what pauses.
             const said = tokenQuoteSummary(res.data, {
                 currentPlan: offer.planName,
-                today: localDateKey(new Date(), "Asia/Kolkata"),
+                today: localDateKey(new Date(), BILL_ZONE),
             });
             setWords({
                 title: "Cancel your plan?",

@@ -204,7 +204,7 @@ describe("tokenNotes: one note per true state (U11, board 7)", () => {
         expect(tokenNotes(next, opts)).toMatchObject([
             {
                 kind: "setUpAutopay",
-                lead: "This card can't be used for autopay. You've paid for this month; set up autopay with UPI or another card before 16 Jul.",
+                lead: "This card can't be used for autopay. You've paid for this month. Set up autopay with UPI or another card before 16 Jul.",
                 action: { label: "Set up autopay" },
             },
         ]);

@@ -175,7 +175,7 @@ export function collectNote(q: TokenQuote, currency: string): string | null {
         case "ABOVE_TOP_STEP":
             // R37 (board 15); the token in use is cancelled (README a).
             return next?.renewalTotalPaise !== null && next
-                ? `This brings your monthly bill to ${textMoney(next.renewalTotalPaise, currency)}, above the limit banks allow for autopay. Pay ${total} now; from ${day(next.renewalOn)} we'll email you a bill each month to pay by link.${q.kind === "NEW" ? "" : " Your current autopay stops."}`
+                ? `This brings your monthly bill to ${textMoney(next.renewalTotalPaise, currency)}, above the limit banks allow for autopay. Pay ${total} now. From ${day(next.renewalOn)} we'll email you a bill each month to pay by link.${q.kind === "NEW" ? "" : " Your current autopay stops."}`
                 : q.message;
         case null:
             if (c.by !== "SETUP" || c.stepPaise === null) return q.message;

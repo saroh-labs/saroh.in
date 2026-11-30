@@ -38,7 +38,9 @@ async function open(
     name: string,
 ) {
     if (onPhone(testInfo)) {
-        await page.getByRole("button", { name: "Actions" }).click();
+        await page
+            .getByRole("button", { name: "Actions", exact: true })
+            .click();
         await page.getByRole("menuitem", { name }).click();
     } else {
         await row(page, rowId).getByRole("button", { name }).click();
@@ -128,7 +130,9 @@ test("on the business Sam belongs to, every action is off and says why", async (
     await page.goto(`${ADMIN}/businesses/${ORG.staff}/billing`);
     await expect(row(page, "collection")).toContainText("Saroh tokens");
     if (onPhone(testInfo)) {
-        await page.getByRole("button", { name: "Actions" }).click();
+        await page
+            .getByRole("button", { name: "Actions", exact: true })
+            .click();
         for (const name of [
             "Add credit or charge",
             "Cancel autopay",

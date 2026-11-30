@@ -680,7 +680,7 @@ describe("a change's quote on Saroh's own bills (U11, boards 2, 15)", () => {
                 "INR",
             ),
         ).toBe(
-            "This brings your monthly bill to ₹700, above the limit banks allow for autopay. Pay ₹22.12 now; from 16 Jul 2030 we'll email you a bill each month to pay by link. Your current autopay stops.",
+            "This brings your monthly bill to ₹700, above the limit banks allow for autopay. Pay ₹22.12 now. From 16 Jul 2030 we'll email you a bill each month to pay by link. Your current autopay stops.",
         );
     });
 

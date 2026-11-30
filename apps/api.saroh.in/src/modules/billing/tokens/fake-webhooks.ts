@@ -191,7 +191,7 @@ export class SarohWebhookFake extends FakeBillingProvider {
     constructor() {
         super("RAZORPAY");
         // The sample secret only; the real adapter reads it per call.
-        process.env[RAZORPAY_WEBHOOK_SECRET] = FAKE_WEBHOOK_SECRET;
+        globalThis.process.env[RAZORPAY_WEBHOOK_SECRET] = FAKE_WEBHOOK_SECRET;
     }
 
     override verifyWebhook(rawBody: Buffer, headers: WebhookHeaders): boolean {

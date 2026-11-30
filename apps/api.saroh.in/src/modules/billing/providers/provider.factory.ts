@@ -39,8 +39,13 @@ export class DefaultBillingProviderFactory implements BillingProviderFactory {
  */
 export function defaultProviders(
     flags?: Pick<FeatureFlagService, "isEnabled">,
+    // Whether the browser stack's fake token provider is on; a spec says.
+    fakeOn?: () => boolean,
 ): BillingProvider[] {
-    return [razorpayBillingProvider(flags), new CashfreeBillingProvider()];
+    return [
+        razorpayBillingProvider(flags, fakeOn),
+        new CashfreeBillingProvider(),
+    ];
 }
 
 /**

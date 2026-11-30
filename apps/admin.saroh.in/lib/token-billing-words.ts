@@ -1,3 +1,6 @@
+import { editionProfile, moneyLocaleOf } from "@saroh/edition";
+import { moneySign } from "@saroh/ui/lib/money";
+
 /**
  * A business's Billing tab on Saroh's own bills (billing map U10, board 8):
  * what `GET /admin/billing/organizations/:id/tokens` sends and how the
@@ -256,46 +259,50 @@ export function adjustmentState(a: {
     return a.billId ? "On bill" : "Waiting";
 }
 
-/** "₹1,604.80" (bills); "$11.00" on Global. */
+/** "1,604.80" with the currency's sign (bills), in the currency's grouping. */
 export function billMoney(minor: number, currency: string): string {
     const sign = minor < 0 ? "-" : "";
     const abs = Math.abs(Math.trunc(minor));
-    const whole = new Intl.NumberFormat(
-        currency === "INR" ? "en-IN" : "en-US",
-    ).format(Math.floor(abs / 100));
-    const symbol = currency === "INR" ? "₹" : "$";
+    const whole = new Intl.NumberFormat(moneyLocaleOf(currency)).format(
+        Math.floor(abs / 100),
+    );
+    const symbol = moneySign(currency);
     return `${sign}${symbol}${whole}.${String(abs % 100).padStart(2, "0")}`;
 }
 
-/** "₹5,000" in running text: no paise when whole. */
+/** The same in running text: no paise when whole. */
 export function textMoney(minor: number, currency: string): string {
     const full = billMoney(minor, currency);
     return full.endsWith(".00") ? full.slice(0, -3) : full;
 }
 
-const DAY = new Intl.DateTimeFormat("en-IN", {
+// Saroh's bills are cut on India's days on both editions (`bill-dates.ts`).
+const BILL_ZONE = editionProfile("INDIA").defaultZone;
+// Day first, as every console date is ("16 Jul 2030").
+const DATE_LOCALE = "en-GB";
+const DAY = new Intl.DateTimeFormat(DATE_LOCALE, {
     day: "numeric",
     month: "short",
-    timeZone: "Asia/Kolkata",
+    timeZone: BILL_ZONE,
 });
-const DAY_YEAR = new Intl.DateTimeFormat("en-IN", {
+const DAY_YEAR = new Intl.DateTimeFormat(DATE_LOCALE, {
     day: "numeric",
     month: "short",
     year: "numeric",
-    timeZone: "Asia/Kolkata",
+    timeZone: BILL_ZONE,
 });
-const TIME = new Intl.DateTimeFormat("en-IN", {
+const TIME = new Intl.DateTimeFormat(DATE_LOCALE, {
     hour: "2-digit",
     minute: "2-digit",
     hourCycle: "h23",
-    timeZone: "Asia/Kolkata",
+    timeZone: BILL_ZONE,
 });
 
 const yearOf = (d: Date) =>
     Number(
-        new Intl.DateTimeFormat("en-IN", {
+        new Intl.DateTimeFormat(DATE_LOCALE, {
             year: "numeric",
-            timeZone: "Asia/Kolkata",
+            timeZone: BILL_ZONE,
         }).format(d),
     );
 

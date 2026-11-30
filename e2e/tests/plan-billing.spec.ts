@@ -6,9 +6,10 @@ import { makeBusiness } from "../fixtures/own-business";
 import { stamp } from "../fixtures/own-data";
 import { useSession } from "../fixtures/sessions";
 import {
+    bankConfirmsAutopay,
+    tokenBusiness,
     TOKENS_SKIP_WHY,
     TOKENS_STACK,
-    tokenBusiness,
 } from "../fixtures/tokens";
 import { ignoreHTTPSErrors, urls } from "../playwright.config";
 
@@ -203,6 +204,8 @@ test.describe("Saroh's own bills (U11)", () => {
         test.skip(!TOKENS_STACK, TOKENS_SKIP_WHY);
         test.setTimeout(120_000);
         await tokenBusiness(page, browser, testInfo);
+        await bankConfirmsAutopay(page);
+        await page.reload();
         const bill = page.getByRole("region", { name: "Next bill" });
         await expect(bill.getByText(/^Total$/)).toBeVisible();
         await expect(bill.getByText(/^GST/)).toBeVisible();

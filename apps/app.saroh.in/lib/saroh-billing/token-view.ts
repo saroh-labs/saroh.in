@@ -1,3 +1,5 @@
+import { editionProfile } from "@saroh/edition";
+
 import { formatDate, formatDay, localDateKey } from "@/lib/format/datetime";
 
 import { billMoney, textMoney } from "./money";
@@ -15,7 +17,9 @@ import type { PlanNote, StatusPart } from "./plan-status";
  * (pay by, due) are said in India's time, where the bills are cut.
  */
 
-const ZONE = "Asia/Kolkata";
+/** The zone Saroh's bills are cut in: India's, on both editions (`bill-dates.ts`). */
+export const BILL_ZONE = editionProfile("INDIA").defaultZone;
+const ZONE = BILL_ZONE;
 
 // ── The API's shapes (`B/tokens/next-bill.ts`) ─────────────────────────
 
@@ -234,7 +238,7 @@ export function tokenNotes(
                 note(
                     "setUpAutopay",
                     next.cardRefused
-                        ? `This card can't be used for autopay. You've paid for this month; set up autopay with UPI or another card before ${day}.`
+                        ? `This card can't be used for autopay. You've paid for this month. Set up autopay with UPI or another card before ${day}.`
                         : "Autopay is off. Set it up, or pay each bill when we email it.",
                     "info",
                     setUp,
@@ -265,7 +269,7 @@ export function tokenNotes(
         out.push(
             note(
                 "settingUp",
-                "You've paid. Your bank is confirming autopay; this can take up to a day.",
+                "You've paid. Your bank is confirming autopay. This can take up to a day.",
                 "info",
             ),
         );
@@ -284,8 +288,8 @@ export function tokenNotes(
  */
 export function autopayApplies(bill: NextBill): boolean {
     return (
+        // A bill not in rupees (the API's GLOBAL reason) is paid by link.
         bill.currency === "INR" &&
-        bill.payLinkReason !== "GLOBAL" &&
         bill.payLinkReason !== "YEARLY" &&
         bill.payLinkReason !== "ABOVE_TOP_STEP"
     );
@@ -366,7 +370,8 @@ export function billRows(bill: NextBill, today?: string): BillRow[] {
 /** How the bill will be paid, under it (board 1, 4, 5). */
 export function billFoot(bill: NextBill, s: Said): string | null {
     const day = dayText(bill.renewsOn, s.today);
-    if (bill.payLinkReason === "GLOBAL" || bill.currency !== "INR") {
+    // Not in rupees: the API's GLOBAL pay-link reason, always by link.
+    if (bill.currency !== "INR") {
         return "Each month we email you a bill to pay by card.";
     }
     if (payable(bill)) return null;
@@ -447,7 +452,7 @@ export function autopayRow(
         next.plan?.payLinkReason === "YEARLY"
             ? next.addons
             : (next.plan ?? next.addons);
-    if (bill?.currency !== "INR" || bill.payLinkReason === "GLOBAL") {
+    if (bill?.currency !== "INR") {
         return null;
     }
     const day = dayText(bill.renewsOn, s.today);
