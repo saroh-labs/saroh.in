@@ -7492,3 +7492,11 @@ object doesn't prove the read carries the field.
 **Fix**: the showcase balances only `seed_` businesses. The same pass found `ensureSampleGlobalPaidPlans` failing on a fresh database (the sample catalogue's rupee-only autopay steps and offer in dollars); it now leaves them out.
 **Rule**: a seed write is scoped to the seed's own ids or businesses, even where the seed only ever ran locally: the showcase now runs on production (`backfill/showcase-businesses.ts`). A raw SQL write in `seed/` names an organization or a `seed_` prefix.
 **Category**: data · `packages/database`
+
+## Seeded people's example.com addresses could reach Saroh's SES (30 Nov 2026)
+
+**Symptom**: putting the showcase businesses on production (DEC-284) means mail to their seeded people, whose addresses are `example.com` and `*.test`, could leave through Saroh's SES, bounce and cost its sending reputation.
+**Cause**: nothing between a send and the transport knew that reserved names (RFC 2606, 6761) never take mail.
+**Fix**: `send` in `common/email.ts` drops recipients at reserved or test names, logs count and domains only, and returns `"skipped"` (not a failure, so nothing retries) when none is left (`common/reserved-email.ts`).
+**Rule**: a test that checks a real send uses a real-looking domain (`mail.saroh.dev`), not `example.com`; the guard drops the latter. `docs/patterns/backend-integrations.md`.
+**Category**: integrations · `api.saroh.in`

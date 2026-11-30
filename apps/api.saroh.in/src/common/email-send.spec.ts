@@ -47,13 +47,42 @@ function load(env: Record<string, string | undefined>) {
 
 const flush = () => new Promise((done) => setImmediate(done));
 
+describe("send: reserved and test names (DEC-284)", () => {
+    afterEach(() => jest.resetModules());
+
+    it("skips a mail whose only recipient is at example.com, without failing", async () => {
+        const { email, sendMail } = load(SMTP);
+        await expect(
+            email.send("INDIA", { to: "a@example.com", subject: "s" }),
+        ).resolves.toBe("skipped");
+        expect(sendMail).not.toHaveBeenCalled();
+    });
+
+    it("sends a mixed list to the real recipient only", async () => {
+        const { email, sendMail } = load(SMTP);
+        await expect(
+            email.send("INDIA", {
+                to: ["a@example.com", "b@mail.saroh.dev"],
+                subject: "s",
+            }),
+        ).resolves.toBe("sent");
+        expect(sendMail.mock.calls[0][0].to).toEqual(["b@mail.saroh.dev"]);
+    });
+
+    it("sends a real domain unchanged", async () => {
+        const { email, sendMail } = load(SMTP);
+        await email.send("INDIA", { to: "b@mail.saroh.dev", subject: "s" });
+        expect(sendMail.mock.calls[0][0].to).toBe("b@mail.saroh.dev");
+    });
+});
+
 describe("send: the sender by edition", () => {
     afterEach(() => jest.resetModules());
 
     it("sends Global mail from the default saroh.tech address when EMAIL_FROM_GLOBAL is unset", async () => {
         const { email, sendMail } = load(SMTP);
-        await email.send("GLOBAL", { to: "a@example.com", subject: "s" });
-        await email.send("INDIA", { to: "a@example.com", subject: "s" });
+        await email.send("GLOBAL", { to: "a@mail.saroh.dev", subject: "s" });
+        await email.send("INDIA", { to: "a@mail.saroh.dev", subject: "s" });
         expect(sendMail.mock.calls.map((c) => c[0].from)).toEqual([
             "Saroh <noreply@saroh.tech>",
             "Saroh <noreply@saroh.in>",
@@ -65,14 +94,14 @@ describe("send: the sender by edition", () => {
             ...SMTP,
             EMAIL_FROM_GLOBAL: "Saroh <hello@saroh.tech>",
         });
-        await email.send("GLOBAL", { to: "a@example.com", subject: "s" });
+        await email.send("GLOBAL", { to: "a@mail.saroh.dev", subject: "s" });
         expect(sendMail.mock.calls[0][0].from).toBe("Saroh <hello@saroh.tech>");
     });
 
     it("sends a code asked for through Global's instance from the Global sender", async () => {
         const { email, sendMail } = load(SMTP);
         await email.sendVerificationOtpEmail(
-            "a@example.com",
+            "a@mail.saroh.dev",
             "123456",
             "sign-in",
             600,
@@ -88,14 +117,14 @@ describe("send: the sender by edition", () => {
         const { email, sendMail } = load(SMTP);
         await expect(
             email.sendSarohBillingEmail({
-                to: ["owner@example.com"],
+                to: ["owner@mail.saroh.dev"],
                 subject: "Invoice",
                 html: "<p>x</p>",
                 edition: "GLOBAL",
             }),
         ).resolves.toBe("sent");
         await email.sendSarohBillingEmail({
-            to: ["owner@example.com"],
+            to: ["owner@mail.saroh.dev"],
             subject: "Invoice",
             html: "<p>x</p>",
         });
@@ -108,14 +137,14 @@ describe("send: the sender by edition", () => {
     it("sends a Global site code on the site-codes stream from Global's code address, in the business's name", async () => {
         const { email, sendMail } = load(SMTP);
         await expect(
-            email.sendSiteSignInCodeEmail("c@example.com", {
+            email.sendSiteSignInCodeEmail("c@mail.saroh.dev", {
                 code: "123456",
                 businessName: "Kavi Dental",
                 minutes: 10,
                 edition: "GLOBAL",
             }),
         ).resolves.toBe("sent");
-        await email.sendSiteSignInCodeEmail("c@example.com", {
+        await email.sendSiteSignInCodeEmail("c@mail.saroh.dev", {
             code: "123456",
             businessName: "Kavi Dental",
             minutes: 10,
@@ -133,7 +162,7 @@ describe("send: the sender by edition", () => {
             ...SMTP,
             SITE_CODES_EMAIL_FROM_GLOBAL: "signin@saroh.tech",
         });
-        await email.sendSiteEmailChangedEmail("c@example.com", {
+        await email.sendSiteEmailChangedEmail("c@mail.saroh.dev", {
             businessName: "Kavi Dental",
             edition: "GLOBAL",
         });
@@ -145,7 +174,7 @@ describe("send: the sender by edition", () => {
     it("retries once from India's sender when SES says Global's identity isn't verified, at ERROR", async () => {
         const { email, sendMail, logError } = load(SMTP);
         sendMail.mockRejectedValueOnce(unverified);
-        await email.send("GLOBAL", { to: "a@example.com", subject: "s" });
+        await email.send("GLOBAL", { to: "a@mail.saroh.dev", subject: "s" });
         expect(sendMail.mock.calls.map((c) => c[0].from)).toEqual([
             "Saroh <noreply@saroh.tech>",
             "Saroh <noreply@saroh.in>",
@@ -166,7 +195,7 @@ describe("send: the sender by edition", () => {
         );
         await email.send(
             "GLOBAL",
-            { to: "a@example.com", subject: "s", fromName: "Rye via Saroh" },
+            { to: "a@mail.saroh.dev", subject: "s", fromName: "Rye via Saroh" },
             "site-codes",
         );
         expect(sendMail).toHaveBeenCalledTimes(2);
@@ -176,7 +205,7 @@ describe("send: the sender by edition", () => {
         const { email, sendMail } = load(SMTP);
         sendMail.mockRejectedValueOnce(unverified);
         await expect(
-            email.sendSiteSignInCodeEmail("c@example.com", {
+            email.sendSiteSignInCodeEmail("c@mail.saroh.dev", {
                 code: "123456",
                 businessName: "Kavi Dental",
                 minutes: 10,
@@ -199,7 +228,7 @@ describe("send: the sender by edition", () => {
             sendMail.mockClear();
             sendMail.mockRejectedValueOnce(error);
             await expect(
-                email.send("GLOBAL", { to: "a@example.com", subject: "s" }),
+                email.send("GLOBAL", { to: "a@mail.saroh.dev", subject: "s" }),
             ).rejects.toBe(error);
             expect(sendMail).toHaveBeenCalledTimes(1);
         }
@@ -213,7 +242,7 @@ describe("send: the sender by edition", () => {
         const { email, sendMail } = load(SMTP);
         sendMail.mockRejectedValueOnce(unverified);
         await expect(
-            email.send("INDIA", { to: "a@example.com", subject: "s" }),
+            email.send("INDIA", { to: "a@mail.saroh.dev", subject: "s" }),
         ).rejects.toBe(unverified);
         expect(sendMail).toHaveBeenCalledTimes(1);
     });
@@ -223,7 +252,7 @@ describe("send: the sender by edition", () => {
         sendMail.mockRejectedValueOnce(new Error("Connection timeout"));
         await expect(
             email.sendVerificationOtpEmail(
-                "a@example.com",
+                "a@mail.saroh.dev",
                 "123456",
                 "sign-in",
                 600,
