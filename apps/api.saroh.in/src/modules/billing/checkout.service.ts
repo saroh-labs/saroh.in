@@ -393,6 +393,23 @@ export class CheckoutService {
         return this.tokens.quote(ctx, input, now);
     }
 
+    /**
+     * `POST …/billing/checkout/abandon`: the open checkout given up before
+     * paying (Saroh's own bills; the old path keeps its own until it
+     * lapses). `billing:manage`.
+     */
+    async routeAbandon(
+        ctx: OrganizationContext,
+        now: Date = new Date(),
+    ): Promise<boolean> {
+        authorize(ctx, "billing:manage");
+        await assertSarohKeeps(ctx, now);
+        if (!(await this.onTokens(ctx.organizationId)) || !this.tokens) {
+            return false;
+        }
+        return this.tokens.abandon(ctx, now);
+    }
+
     /** `GET …/billing/checkout`. */
     async routeCurrent(
         ctx: OrganizationContext,

@@ -1433,7 +1433,7 @@ export async function writeGstInvoices(
         if (Number(m[2]) <= (last.get(m[1]) ?? 0)) {
             throw new Error(
                 `${b.seller.sellerName} has an invoice issued by hand (${number}) that holds a ` +
-                    `number the showcase needs. Run db:seed:reset, then seed again.`,
+                    `number the showcase needs. Clear it with db:showcase-businesses --clear-test-data (or db:seed:reset on this machine), then seed again.`,
             );
         }
         handLast.set(m[1], Math.max(Number(m[2]), handLast.get(m[1]) ?? 0));

@@ -176,8 +176,10 @@ export class TokenCheckoutService {
         const handoff = allows(ctx, "billing:manage")
             ? await this.windowFor(ctx, bill, charge)
             : null;
+        const sub = await readSub(ctx.organizationId);
         return {
             open: {
+                addons: packsBill(bill, sub),
                 id: bill.id,
                 kind: bill.kind === "FIRST" ? "NEW" : "UPGRADE",
                 status: "OPEN",
@@ -626,6 +628,34 @@ export class TokenCheckoutService {
         );
     }
 
+    /**
+     * The open checkout given up before its payment window opened (the
+     * pack checkout's Cancel): its charge abandoned, its setup with it, so
+     * "Your plan" says nothing is waiting. One already paid is confirmed
+     * instead, and one still going through is left (both refused). None
+     * open is nothing (false). The caller has authorised `billing:manage`.
+     */
+    async abandon(
+        ctx: OrganizationContext,
+        now: Date = new Date(),
+    ): Promise<boolean> {
+        const open = await prisma.sarohBill.findFirst({
+            where: {
+                organizationId: ctx.organizationId,
+                status: "OPEN",
+                kind: { in: ["FIRST", "CHANGE"] },
+            },
+            include: { charges: { include: { mandate: true } } },
+            orderBy: { createdAt: "desc" },
+        });
+        const live = open?.charges.find(
+            (c) => c.status === "ORDERED" || c.status === "CREATED",
+        );
+        if (!open || !live) return false;
+        await this.clearInTheWay(ctx, open, live, now);
+        return true;
+    }
+
     /** An earlier checkout's charge that isn't this request's, let go (or found paid). */
     private async clearInTheWay(
         ctx: OrganizationContext,
@@ -877,3 +907,17 @@ export class TokenCheckoutService {
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** A bill for packs on the plan it's on: a yearly plan's ADDONS stream, or a CHANGE that keeps plan and cycle. */
+export function packsBill(
+    bill: Pick<SarohBill, "stream" | "kind" | "planId" | "cycle">,
+    sub: { planId: string; billingCycle: string } | null,
+): boolean {
+    if (bill.stream === "ADDONS") return true;
+    return (
+        bill.kind === "CHANGE" &&
+        sub !== null &&
+        bill.planId === sub.planId &&
+        bill.cycle === sub.billingCycle
+    );
+}

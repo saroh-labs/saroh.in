@@ -16,6 +16,7 @@ import { useState, useTransition } from "react";
 
 import { localDateKey } from "@/lib/format/datetime";
 import {
+    abandonCheckoutAction,
     confirmCheckoutAction,
     setAddonAction,
 } from "@/lib/saroh-billing/billing-actions";
@@ -78,6 +79,16 @@ export function AddonsCard({
     } | null>(null);
 
     const { confirm } = useCheckoutConfirm("your packs", PACKS_FAILED);
+
+    /**
+     * Cancel before paying: the checkout the − n + control opened is given
+     * up, so "Your plan" doesn't say a payment is waiting (nothing was
+     * charged; the window never opened).
+     */
+    function cancelPaying() {
+        setToPay(null);
+        void abandonCheckoutAction().then(() => afterSettingsSave());
+    }
 
     async function payFor(name: string, handoff: CheckoutHandoff) {
         let returned: WindowReturn | undefined;
@@ -245,7 +256,7 @@ export function AddonsCard({
             <Dialog
                 open={toPay !== null}
                 onOpenChange={(open) => {
-                    if (!open) setToPay(null);
+                    if (!open && toPay) cancelPaying();
                 }}
             >
                 <DialogContent size="md">
@@ -262,7 +273,7 @@ export function AddonsCard({
                         <Button
                             type="button"
                             variant="outline"
-                            onClick={() => setToPay(null)}
+                            onClick={cancelPaying}
                         >
                             {toPay?.summary.cancel ?? "Cancel"}
                         </Button>

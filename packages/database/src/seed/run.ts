@@ -1,3 +1,5 @@
+import type { PrismaClient } from "@prisma/client";
+
 import { holdOpenLines } from "../backfill/held-stock";
 import { assertDatabaseTarget } from "../database-target";
 import { alignOrderNumberSequence } from "../order-number";
@@ -1471,66 +1473,124 @@ async function seedAnalytics(prisma: Db, orgId: string, now: Date) {
 // --- teardown -----------------------------------------------------------
 
 /**
- * Remove exactly what the seed wrote.
+ * Remove what the seed wrote, and everything inside the businesses it made.
  *
- * Matching on the id prefix means a developer's own rows are never touched,
- * which a truncate-the-table teardown could not promise. Deletion runs
- * children-first because several relations are `Restrict` rather than
- * `Cascade`.
+ * Matching on the id prefix means a developer's own businesses are never
+ * touched, which a truncate-the-table teardown could not promise. Deletion
+ * runs children-first because several relations are `Restrict` rather than
+ * `Cascade`. One transaction: a failure part-way leaves everything as it
+ * was (dev, 30 Nov 2026: a reset that stopped half-way left the seeded
+ * businesses without their invoices and payments).
  */
 export async function reset(): Promise<void> {
     const target = assertDatabaseTarget();
     console.log(`[seed] resetting ${target.database} on ${target.host}`);
 
     const { prisma } = await import("../client");
-    const removed = await deleteSeeded(prisma, SEED_PREFIX);
+    const removed = await resetSeeded(prisma);
     console.log(`[seed] removed ${removed} seeded rows.`);
 }
 
+/** `deleteSeeded` for `prefix`, all or nothing. */
+export async function resetSeeded(
+    db: PrismaClient,
+    prefix: string = SEED_PREFIX,
+): Promise<number> {
+    return db.$transaction((tx) => deleteSeeded(tx as unknown as Db, prefix), {
+        maxWait: 30_000,
+        timeout: 30 * 60_000,
+    });
+}
+
 /**
- * Delete every row whose id starts with `prefix`, children first. The reset
- * passes the whole seed's prefix; the showcase passes one retired business's
- * (`seed_sc_<key>_`). Returns how many rows went.
+ * Delete every row whose id starts with `prefix`, and every row of a
+ * business whose id does, children first. The reset passes the whole
+ * seed's prefix; the showcase passes one retired business's
+ * (`seed_sc_<key>_`), Global its own (`seed_gl_`). Returns how many rows
+ * went.
+ *
+ * A seeded business is test data through and through: what someone made
+ * in it by hand (an order on a seeded product, an invoice), and what the
+ * running product made for it (membership renewal invoices, analytics
+ * aggregates, discount redemptions), goes with it, or the `Restrict`
+ * relations below stop the delete half-way. A business the seed didn't
+ * make is never touched. A table with no `organizationId` is matched on
+ * its own seed id, or by its parent's business where that relation is
+ * `Restrict` (Transaction).
  */
 export async function deleteSeeded(
     prisma: Db,
     prefix: string,
 ): Promise<number> {
     const where = { id: { startsWith: prefix } };
+    const inBusiness = { organizationId: { startsWith: prefix } };
+    const inScope = { OR: [where, inBusiness] };
     let removed = 0;
 
     const inOrder = [
         // What a business sells beyond a booking (ADR-007). Invoices and the
         // classes spent from packs first; plans and packs are `Restrict` from
         // what was sold on them, so they go after the sales.
-        () => prisma.invoiceLine.deleteMany({ where }),
+        () => prisma.invoiceLine.deleteMany({ where: inScope }),
         // Corrections (credit notes, supplementary invoices) before the
         // invoices they correct (ADR-008).
         () =>
             prisma.invoice.deleteMany({
-                where: { ...where, relatedInvoiceId: { not: null } },
+                where: { ...inScope, relatedInvoiceId: { not: null } },
             }),
-        () => prisma.invoice.deleteMany({ where }),
-        () => prisma.packRedemption.deleteMany({ where }),
+        () => prisma.invoice.deleteMany({ where: inScope }),
+        () => prisma.packRedemption.deleteMany({ where: inScope }),
         // An order's money and timeline (U5, U6): cascade from the order, but
         // written with seeded ids, so removed and counted explicitly.
-        () => prisma.paymentRefundLine.deleteMany({ where }),
-        () => prisma.paymentRefund.deleteMany({ where }),
-        () => prisma.paymentAttempt.deleteMany({ where }),
-        () => prisma.paymentIntent.deleteMany({ where }),
-        () => prisma.orderEvent.deleteMany({ where }),
+        () => prisma.paymentRefundLine.deleteMany({ where: inScope }),
+        () => prisma.paymentRefund.deleteMany({ where: inScope }),
+        () => prisma.paymentAttempt.deleteMany({ where: inScope }),
+        () => prisma.paymentIntent.deleteMany({ where: inScope }),
+        () => prisma.orderEvent.deleteMany({ where: inScope }),
         // Reviews hang off the order line they were left for (#471).
-        () => prisma.productReview.deleteMany({ where }),
-        () => prisma.reviewInvitation.deleteMany({ where }),
+        () => prisma.productReview.deleteMany({ where: inScope }),
+        () => prisma.reviewInvitation.deleteMany({ where: inScope }),
         () => prisma.orderItem.deleteMany({ where }),
-        () => prisma.order.deleteMany({ where }),
+        // What the running product hangs off an order, `Restrict` or
+        // NoAction from it: a discount used on it; the legacy store
+        // payments and their refunds.
+        () => prisma.discountRedemption.deleteMany({ where: inScope }),
+        () =>
+            prisma.refund.deleteMany({
+                where: {
+                    OR: [
+                        where,
+                        {
+                            transaction: {
+                                order: {
+                                    organizationId: inBusiness.organizationId,
+                                },
+                            },
+                        },
+                    ],
+                },
+            }),
+        () =>
+            prisma.transaction.deleteMany({
+                where: {
+                    OR: [
+                        where,
+                        {
+                            order: {
+                                organizationId: inBusiness.organizationId,
+                            },
+                        },
+                    ],
+                },
+            }),
+        () => prisma.order.deleteMany({ where: inScope }),
         // A customer's link to a contact, and the team's notes on a person
         // (U8): they cascade from the contact, but are written with seeded
         // ids, so removed and counted explicitly. The notes go before the
         // allergen list: a database seeded before Z2a still has note
         // allergens, which hold on to it (NoAction) and go with their note.
-        () => prisma.customerIdentityLink.deleteMany({ where }),
-        () => prisma.contactNote.deleteMany({ where }),
+        () => prisma.customerIdentityLink.deleteMany({ where: inScope }),
+        () => prisma.contactNote.deleteMany({ where: inScope }),
         // Needs attention (C1): a seeded contact's entries, and any entry
         // naming a seeded allergen, whatever made it (the backfill's rows
         // don't carry the prefix).
@@ -1539,41 +1599,46 @@ export async function deleteSeeded(
                 where: {
                     OR: [
                         { id: { startsWith: prefix } },
+                        inBusiness,
                         { contactId: { startsWith: prefix } },
                         { allergenId: { startsWith: prefix } },
                     ],
                 },
             }),
-        () => prisma.subscriptionSkip.deleteMany({ where }),
+        () => prisma.subscriptionSkip.deleteMany({ where: inScope }),
         // Stock and where a product is sold (#510), before the variants and
         // products they hang off. Inventory and VariantInventory are no longer
         // written, but rows an older seed left still clear.
-        () => prisma.stockLevel.deleteMany({ where }),
-        () => prisma.productListingVariant.deleteMany({ where }),
-        () => prisma.productListing.deleteMany({ where }),
-        () => prisma.inventory.deleteMany({ where }),
+        () => prisma.stockLevel.deleteMany({ where: inScope }),
+        () => prisma.productListingVariant.deleteMany({ where: inScope }),
+        () => prisma.productListing.deleteMany({ where: inScope }),
+        () => prisma.inventory.deleteMany({ where: inScope }),
         // Products v2: stock per variant and photos before what they hang off;
         // option values after the variants that choose them (Restrict).
-        () => prisma.variantInventory.deleteMany({ where }),
+        () => prisma.variantInventory.deleteMany({ where: inScope }),
         () => prisma.productVariant.deleteMany({ where }),
-        () => prisma.productImage.deleteMany({ where }),
+        () => prisma.productImage.deleteMany({ where: inScope }),
         // What a product contains, then the store's allergen list (U8).
-        () => prisma.productAllergen.deleteMany({ where }),
-        () => prisma.product.deleteMany({ where }),
-        () => prisma.storeAllergen.deleteMany({ where }),
-        () => prisma.productOptionValue.deleteMany({ where }),
-        () => prisma.productOption.deleteMany({ where }),
-        () => prisma.catalogueDefaults.deleteMany({ where }),
+        () => prisma.productAllergen.deleteMany({ where: inScope }),
+        () => prisma.product.deleteMany({ where: inScope }),
+        () => prisma.storeAllergen.deleteMany({ where: inScope }),
+        () => prisma.productOptionValue.deleteMany({ where: inScope }),
+        () => prisma.productOption.deleteMany({ where: inScope }),
+        () => prisma.catalogueDefaults.deleteMany({ where: inScope }),
         // Collections (#516): a seeded one, and any automatic one filled from
         // a seeded category — the category holds on to it (NoAction).
         () =>
             prisma.collection.deleteMany({
                 where: {
-                    OR: [where, { categoryId: { startsWith: prefix } }],
+                    OR: [
+                        where,
+                        inBusiness,
+                        { categoryId: { startsWith: prefix } },
+                    ],
                 },
             }),
-        () => prisma.category.deleteMany({ where }),
-        () => prisma.customer.deleteMany({ where }),
+        () => prisma.category.deleteMany({ where: inScope }),
+        () => prisma.customer.deleteMany({ where: inScope }),
         // Posts hang off a Site (ADR-004), so they clear before the sites do —
         // and a post's publications before the post, since the live pointer
         // and the publication reference each other (#232).
@@ -1582,7 +1647,7 @@ export async function deleteSeeded(
                 where,
                 data: { currentPublicationId: null },
             }),
-        () => prisma.publication.deleteMany({ where }),
+        () => prisma.publication.deleteMany({ where: inScope }),
         () => prisma.post.deleteMany({ where }),
         () => prisma.postCategory.deleteMany({ where }),
         () => prisma.storeFeatures.deleteMany({ where }),
@@ -1592,73 +1657,72 @@ export async function deleteSeeded(
         // the store cannot be removed before the site is.
         () =>
             prisma.site
-                .updateMany({ where, data: { storefrontId: null } })
+                .updateMany({ where: inScope, data: { storefrontId: null } })
                 .then(() => ({ count: 0 })),
-        () => prisma.store.deleteMany({ where }),
+        () => prisma.store.deleteMany({ where: inScope }),
         // Both cascade from their parent, but the showcase writes them with
         // seeded ids, so they are removed explicitly and counted.
-        () => prisma.bookingEvent.deleteMany({ where }),
-        () => prisma.booking.deleteMany({ where }),
+        () => prisma.bookingEvent.deleteMany({ where: inScope }),
+        () => prisma.booking.deleteMany({ where: inScope }),
         // Who takes bookings, their hours and the business's rules (U3):
         // cascade from their parents, but written with seeded ids, so
         // removed and counted explicitly.
-        () => prisma.staffService.deleteMany({ where }),
-        () => prisma.staffHours.deleteMany({ where }),
-        () => prisma.staffTimeOff.deleteMany({ where }),
-        () => prisma.staffExtraHours.deleteMany({ where }),
-        () => prisma.staffMember.deleteMany({ where }),
-        () => prisma.bookingRules.deleteMany({ where }),
+        () => prisma.staffService.deleteMany({ where: inScope }),
+        () => prisma.staffHours.deleteMany({ where: inScope }),
+        () => prisma.staffTimeOff.deleteMany({ where: inScope }),
+        () => prisma.staffExtraHours.deleteMany({ where: inScope }),
+        () => prisma.staffMember.deleteMany({ where: inScope }),
+        () => prisma.bookingRules.deleteMany({ where: inScope }),
         // Business closures (E3), written with seeded ids.
-        () => prisma.businessClosure.deleteMany({ where }),
-        () => prisma.courseEnrollment.deleteMany({ where }),
-        () => prisma.courseSession.deleteMany({ where }),
-        () => prisma.course.deleteMany({ where }),
-        () => prisma.packPurchase.deleteMany({ where }),
+        () => prisma.businessClosure.deleteMany({ where: inScope }),
+        () => prisma.courseEnrollment.deleteMany({ where: inScope }),
+        () => prisma.courseSession.deleteMany({ where: inScope }),
+        () => prisma.course.deleteMany({ where: inScope }),
+        () => prisma.packPurchase.deleteMany({ where: inScope }),
         () =>
             prisma.classPackService.deleteMany({
                 where: { packId: { startsWith: prefix } },
             }),
-        () => prisma.classPack.deleteMany({ where }),
-        () => prisma.customerSubscription.deleteMany({ where }),
-        () => prisma.subscriptionPlan.deleteMany({ where }),
-        () => prisma.availabilityRule.deleteMany({ where }),
-        () => prisma.service.deleteMany({ where }),
-        () => prisma.activity.deleteMany({ where }),
-        () => prisma.lead.deleteMany({ where }),
-        () => prisma.stage.deleteMany({ where }),
-        () => prisma.pipeline.deleteMany({ where }),
-        () => prisma.contact.deleteMany({ where }),
-        () => prisma.analyticsDailyAggregate.deleteMany({ where }),
-        () => prisma.section.deleteMany({ where }),
-        () => prisma.pageVersion.deleteMany({ where }),
-        () => prisma.page.deleteMany({ where }),
+        () => prisma.classPack.deleteMany({ where: inScope }),
+        () => prisma.customerSubscription.deleteMany({ where: inScope }),
+        () => prisma.subscriptionPlan.deleteMany({ where: inScope }),
+        () => prisma.availabilityRule.deleteMany({ where: inScope }),
+        () => prisma.service.deleteMany({ where: inScope }),
+        () => prisma.activity.deleteMany({ where: inScope }),
+        () => prisma.lead.deleteMany({ where: inScope }),
+        () => prisma.stage.deleteMany({ where: inScope }),
+        () => prisma.pipeline.deleteMany({ where: inScope }),
+        () => prisma.contact.deleteMany({ where: inScope }),
+        () => prisma.analyticsDailyAggregate.deleteMany({ where: inScope }),
+        () => prisma.section.deleteMany({ where: inScope }),
+        () => prisma.pageVersion.deleteMany({ where: inScope }),
+        () => prisma.page.deleteMany({ where: inScope }),
         // Forms outlive their Site by design (SetNull), so they are removed
         // explicitly rather than left behind by the Site delete below.
         // Entries cascade from their form, but are removed first so the
         // count the reset reports is what the seed wrote.
-        () => prisma.submission.deleteMany({ where }),
-        () => prisma.form.deleteMany({ where }),
-        () => prisma.domain.deleteMany({ where }),
+        () => prisma.submission.deleteMany({ where: inScope }),
+        () => prisma.form.deleteMany({ where: inScope }),
+        () => prisma.domain.deleteMany({ where: inScope }),
         // Before the Site: Site.currentPublicationId is SetNull, so dropping
         // the Publication first clears the pointer instead of blocking on it.
-        () => prisma.publication.deleteMany({ where }),
+        () => prisma.publication.deleteMany({ where: inScope }),
         // Cascades from either side, but removed explicitly so the count the
         // reset reports is the number of rows the seed actually wrote.
-        () => prisma.siteReviewer.deleteMany({ where }),
+        () => prisma.siteReviewer.deleteMany({ where: inScope }),
         // An old address held for Northwind (DEC-069, L3): it goes with
         // its business and loses its site, but is removed and counted here.
-        () => prisma.addressReservation.deleteMany({ where }),
-        () => prisma.site.deleteMany({ where }),
-        () => prisma.subscription.deleteMany({ where }),
-        () => prisma.plan.deleteMany({ where }),
-        () => prisma.communicationProvider.deleteMany({ where }),
-        () => prisma.merchantPaymentProvider.deleteMany({ where }),
-        () => prisma.featureFlagOverride.deleteMany({ where }),
-        () => prisma.organizationModule.deleteMany({ where }),
-        () => prisma.membership.deleteMany({ where }),
+        () => prisma.addressReservation.deleteMany({ where: inScope }),
+        () => prisma.site.deleteMany({ where: inScope }),
+        () => prisma.subscription.deleteMany({ where: inScope }),
+        () => prisma.communicationProvider.deleteMany({ where: inScope }),
+        () => prisma.merchantPaymentProvider.deleteMany({ where: inScope }),
+        () => prisma.featureFlagOverride.deleteMany({ where: inScope }),
+        () => prisma.organizationModule.deleteMany({ where: inScope }),
+        () => prisma.membership.deleteMany({ where: inScope }),
         // Farah's storefront role (DEC-074); it cascades from the store too.
         () => prisma.storeMembers.deleteMany({ where }),
-        () => prisma.businessProfile.deleteMany({ where }),
+        () => prisma.businessProfile.deleteMany({ where: inScope }),
         // Keyed by its organization, so matched on that.
         () =>
             prisma.invoiceSequence.deleteMany({
@@ -1669,6 +1733,10 @@ export async function deleteSeeded(
                 where: { organizationId: { startsWith: prefix } },
             }),
         () => prisma.organization.deleteMany({ where }),
+        // The seed's sample catalogue (a database with no live one): after
+        // the businesses, whose Saroh bills, checkouts and subscriptions on
+        // it go with them (`Restrict`).
+        () => prisma.plan.deleteMany({ where }),
         // Sam's console grant: `Restrict` from its user (review A5), so it
         // goes first; its role rows would cascade, but are counted here.
         () => prisma.platformAdminRoleAssignment.deleteMany({ where }),

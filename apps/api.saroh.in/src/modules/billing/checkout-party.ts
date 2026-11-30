@@ -69,7 +69,13 @@ export interface CheckoutsView {
      * Waiting for the business to pay; `handoff` reopens the same payment
      * (never a second mandate) when the provider has a window.
      */
-    open: (CheckoutView & { handoff: CheckoutHandoff | null }) | null;
+    open:
+        | (CheckoutView & {
+              handoff: CheckoutHandoff | null;
+              /** Packs for the plan it's on, not a move (Saroh's own bills). */
+              addons?: boolean;
+          })
+        | null;
     scheduled: CheckoutView | null;
     /**
      * What the plan it's on was approved for (DEC-093, DEC-161, #803), when

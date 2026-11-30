@@ -132,6 +132,82 @@ describe("the showcase businesses script (DB, DEC-284)", () => {
         expect(dry.created).toBe(0);
     });
 
+    it("on a live database: clears the API's aggregates, and its sales only when asked", async () => {
+        // What the running product made in it (dev, 30 Nov): an aggregate
+        // on a key the seed writes, a renewal invoice.
+        await prisma.analyticsDailyAggregate.create({
+            data: {
+                id: `job_agg_${tag}`,
+                organizationId: ORG,
+                siteId: "",
+                date: new Date("2026-11-30T00:00:00Z"),
+                type: "pageview",
+                dimension: "path",
+                dimensionValue: "/",
+                count: 3,
+            },
+        });
+        await prisma.invoice.create({
+            data: {
+                id: `renewal_invoice_${tag}`,
+                organizationId: ORG,
+                number: `INV-${tag}`,
+                currency: "INR",
+                subtotal: 100,
+                total: 100,
+            },
+        });
+        const real = await prisma.organization.create({
+            data: { name: "A real shop", slug: `real-shop-${tag}` },
+        });
+        await prisma.invoice.create({
+            data: {
+                organizationId: real.id,
+                currency: "INR",
+                subtotal: 1,
+                total: 1,
+            },
+        });
+
+        const left = await makeShowcaseBusinesses(prisma, {
+            env,
+            hash,
+            seed: seedOne,
+        });
+        expect(left.cleared).toMatchObject({ aggregates: 1, invoices: 1 });
+        // What went is not counted as the seed's: a re-run adds 0.
+        expect(left.created).toBe(0);
+        expect(
+            await prisma.invoice.count({ where: { organizationId: ORG } }),
+        ).toBe(1);
+
+        const dry = await makeShowcaseBusinesses(prisma, {
+            dryRun: true,
+            clearTestData: true,
+            env,
+            hash,
+            seed: seedOne,
+        });
+        expect(dry.cleared).toMatchObject({ aggregates: 0, invoices: 1 });
+        expect(
+            await prisma.invoice.count({ where: { organizationId: ORG } }),
+        ).toBe(1);
+
+        await makeShowcaseBusinesses(prisma, {
+            clearTestData: true,
+            env,
+            hash,
+            seed: seedOne,
+        });
+        expect(
+            await prisma.invoice.count({ where: { organizationId: ORG } }),
+        ).toBe(0);
+        // A business the seed didn't make keeps its own.
+        expect(
+            await prisma.invoice.count({ where: { organizationId: real.id } }),
+        ).toBe(1);
+    });
+
     it("refuses, writing nothing, when an address is a real business's", async () => {
         const real = await prisma.organization.create({
             data: { name: "A real studio", slug: `real-studio-${tag}` },

@@ -390,6 +390,35 @@ describe("token checkout: start (billing map U7)", () => {
         ).toMatchObject({ isCurrent: true, cancelRequestedAt: null });
     });
 
+    it("a pack checkout reads as packs while it waits, and Cancel abandons it: nothing waits, the plan's own checkout is not touched", async () => {
+        const { b } = await paidJune("b");
+        const view = await addons.set(ctxOf(b), PACK, 1, NOW);
+        const orderId = view.payment!.providerOrderId;
+        const waiting = await checkout.routeCurrent(ctxOf(b), NOW);
+        expect(waiting.open).toMatchObject({ addons: true });
+
+        expect(await checkout.routeAbandon(ctxOf(b), NOW)).toBe(true);
+        expect(
+            await prisma.sarohCharge.findUniqueOrThrow({
+                where: { providerOrderId: orderId },
+                select: { status: true },
+            }),
+        ).toEqual({ status: "ABANDONED" });
+        expect((await checkout.routeCurrent(ctxOf(b), NOW)).open).toBeNull();
+        // Nothing open: nothing to do.
+        expect(await checkout.routeAbandon(ctxOf(b), NOW)).toBe(false);
+        // Asked again, a new checkout goes ahead.
+        const again = await addons.set(ctxOf(b), PACK, 1, NOW);
+        expect(again.payment!.providerOrderId).not.toBe(orderId);
+    });
+
+    it("a plan move's checkout is not read as packs", async () => {
+        const { b } = await paidJune("b");
+        await change(b, "c");
+        const waiting = await checkout.routeCurrent(ctxOf(b), NOW);
+        expect(waiting.open).toMatchObject({ addons: false });
+    });
+
     it("AE5 shape: b + 2 packs needs the 40,000 step: a new setup; the old token stays current", async () => {
         const { b, token } = await paidJune("b");
         await addons.set(ctxOf(b), PACK, 2, NOW);

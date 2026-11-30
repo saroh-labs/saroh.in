@@ -1750,7 +1750,7 @@ async function writeInvoices(
     if (handNumbers.some((n) => n <= rows.lastNumber)) {
         throw new Error(
             `${biz.name} has invoices issued by hand that hold numbers the showcase ` +
-                `needs (up to ${rows.lastNumber}). Run db:seed:reset, then seed again.`,
+                `needs (up to ${rows.lastNumber}). Clear it with db:showcase-businesses --clear-test-data (or db:seed:reset on this machine), then seed again.`,
         );
     }
     await createInChunks(rows.invoices, (data) =>
