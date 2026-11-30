@@ -175,6 +175,14 @@ export interface NewBillingProfileInput {
     phone?: string;
 }
 
+/**
+ * A postcode as sent: India's six-digit PIN loses its spaces; one from
+ * abroad ("LS1 1AA") keeps them.
+ */
+export function postcodeOf(typed: string): string {
+    return /^[\d\s]+$/.test(typed) ? typed.replace(/\s+/g, "") : typed;
+}
+
 /** What the create sends of the step's answers. */
 export function billingSent(
     values: BillingValues,
@@ -192,7 +200,7 @@ export function billingSent(
         gstState: typed(values.billState),
         addressLine1: typed(values.billAddress),
         city: typed(values.billCity),
-        postalCode: typed(values.billPin)?.replace(/\s+/g, ""),
+        postalCode: postcodeOf(typed(values.billPin) ?? "") || undefined,
         country: typed(values.billCountry),
         taxId: typed(values.billTaxId),
         phone: typed(values.billPhone),
