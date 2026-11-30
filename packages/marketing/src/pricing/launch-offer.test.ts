@@ -159,11 +159,13 @@ describe("the launch offer on the pricing page (U11, #1505)", () => {
             price: "R8325",
             was: "R11100",
             tag: "Launch offer",
-            then: "for your first 5 months, then R11100 + GST",
+            trial: "25% off for your first 5 months",
+            then: "then R11100 + GST a month",
+            head: "First 5 months, then R11100 + GST a month",
         });
         expect(view.notice).toEqual({
             title: "25% off everything for your first 5 months",
-            body: "Sign up by day 2030-12-31. Once per person and GSTIN.",
+            body: "Sign up by day 2030-12-31. Once per person.",
         });
     });
 
@@ -174,6 +176,22 @@ describe("the launch offer on the pricing page (U11, #1505)", () => {
             was: "R99900",
             then: "Year 2: R99900 + GST",
         });
+    });
+
+    it("packs: one row each, offer price before the struck one (board PRP)", () => {
+        const packs = pricingPageModel(india(), SITE).views["month-excl"].packs;
+        expect(packs?.cols.map((c) => c.name)).toEqual(["Plan B", "Plan C"]);
+        expect(packs?.per).toBe("a month + GST");
+        expect(packs?.rows[0]).toEqual({
+            label: "10 more products",
+            cells: [
+                { lead: "", was: "R3300", now: "R2475", tail: "" },
+                { lead: "", was: "R3300", now: "R2475", tail: "" },
+            ],
+        });
+        expect(packs?.notes[0]).toBe(
+            "Launch offer: packs are 25% off for your first 5 months too, then the struck price.",
+        );
     });
 
     it("packs struck to the offer price in the usage table", () => {
@@ -195,9 +213,10 @@ describe("the launch offer on the pricing page (U11, #1505)", () => {
         expect(view.plans[2]).toMatchObject({
             price: "R1650",
             was: "R2200",
-            then: "for your first 6 months, then R2200",
+            then: "then R2200 a month",
         });
-        expect(view.notice?.title).toBe("Launch offer");
+        // Its own line: the plans it lowers, never India-only words.
+        expect(view.notice?.title).toBe("25% off Pro for your first 6 months");
     });
 
     it("Max: a column whenever the catalogue returns the plan", () => {

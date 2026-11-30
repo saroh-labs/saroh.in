@@ -1717,6 +1717,9 @@ importers:
 
   packages/marketing:
     dependencies:
+      '@saroh/edition':
+        specifier: workspace:*
+        version: link:../edition
       '@saroh/pricing-catalog':
         specifier: workspace:*
         version: link:../pricing-catalog

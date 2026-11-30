@@ -1,18 +1,22 @@
 import type { Catalog } from "@saroh/pricing-catalog";
 import {
     autopayCharges,
+    cellOf,
     chargedYearlyPaise,
     formatInr,
     GST_PERCENT,
     NO_REFUNDS_LINE,
     offeredPlans,
+    planYearlySold,
     PRICE_NOTICE_DAYS,
     regularYearlyPaise,
 } from "@saroh/pricing-catalog";
 
+import { shownOffer } from "@saroh/marketing/launch-offer";
 import type { PlanOffer } from "@saroh/marketing/pricing-model";
 import { pastAllowanceNotes } from "@saroh/marketing/pricing-usage";
 import { withoutSwitchedOff } from "@saroh/marketing/pricing-view";
+import { sentenceList } from "@saroh/marketing/sentence-list";
 
 import { claimOn, featuresOff } from "./feature-switches";
 import { PRICING_SITE } from "./pricing-view";
@@ -56,7 +60,49 @@ export function pricingQuestions(
             },
         ];
     });
-    if (launch.length) {
+    // The catalogue's launch offer (board PRP), else the plans' own offers.
+    const block = shownOffer(catalog);
+    if (block) {
+        const inOffer = paid.filter((p) => p.id in block.plans);
+        const pcts = new Set(
+            inOffer.map((p) =>
+                Math.round(
+                    (100 * (p.pricePaise - block.plans[p.id].monthlyPaise)) /
+                        p.pricePaise,
+                ),
+            ),
+        );
+        const pct = pcts.size === 1 ? [...pcts][0] : null;
+        const months =
+            block.months === 1 ? "first month" : `first ${block.months} months`;
+        const by = PRICING_SITE.date
+            ? ` before ${PRICING_SITE.date(block.lastSignupDay)}`
+            : "";
+        const packs = block.addonPercentOff > 0;
+        const list = (f: (p: (typeof inOffer)[number]) => string) =>
+            inOffer.map((p, i) =>
+                i === 0
+                    ? `${p.name} is ${f(p)} + GST a month`
+                    : `${p.name} ${f(p)}`,
+            );
+        items.push({
+            q: "How does the launch offer work?",
+            a: [
+                `Start a paid plan${by} and you pay ${pct !== null ? `${pct}% ` : ""}less for your ${months}${packs ? ", on the plan and on any packs or extra team members" : ""}: ${sentenceList(list((p) => money(block.plans[p.id].monthlyPaise)))}.`,
+                "It's taken off at checkout, with no code to enter.",
+                `From month ${block.months + 1} you pay the regular price shown struck through, ${sentenceList(
+                    inOffer.map((p) => money(p.pricePaise)),
+                    "or",
+                )} + GST.`,
+                "It's for new subscriptions in India.",
+                catalog.yearly.on && packs
+                    ? `A yearly plan has its own price, and its packs and extra team members still get the ${block.addonPercentOff}% in your ${months}.`
+                    : "",
+            ]
+                .filter(Boolean)
+                .join(" "),
+        });
+    } else if (launch.length) {
         const ends = launch
             .map((l) => l.ends)
             .filter((e): e is string => !!e)
@@ -95,16 +141,34 @@ export function pricingQuestions(
         });
     }
 
-    if (catalog.yearly.on && paid.length) {
-        const years = paid.map((p) => {
-            const charged = money(chargedYearlyPaise(catalog, p));
-            return p.yearlyOfferPaise !== undefined
+    const yearlySold = paid.filter((p) => planYearlySold(catalog, p.id));
+    if (catalog.yearly.on && yearlySold.length) {
+        const years = yearlySold.map((p) => {
+            const offered =
+                block?.plans[p.id]?.yearlyPaise ?? p.yearlyOfferPaise;
+            const charged = money(offered ?? chargedYearlyPaise(catalog, p));
+            return offered !== undefined
                 ? `${p.name} is ${charged} + GST for the year, paid once, instead of the regular ${money(regularYearlyPaise(catalog, p))}.`
                 : `${p.name} is ${charged} + GST for the year, paid once.`;
         });
+        const monthlyOnly = paid.filter((p) => !yearlySold.includes(p));
+        const packPct = block?.addonPercentOff ?? 0;
         items.push({
             q: "Can I pay yearly?",
-            a: `Yes, on ${paid.map((p) => p.name).join(" and ")}. ${years.join(" ")} ${NO_REFUNDS_LINE}`,
+            a: [
+                `Yes, on ${sentenceList(yearlySold.map((p) => p.name))}.`,
+                ...years,
+                "Packs and extra team members stay monthly, billed after the month they cover.",
+                block && packPct > 0
+                    ? `Packs and extra team members are ${packPct}% off in your ${block.months === 1 ? "first month" : `first ${block.months} months`}, then the regular price. The yearly plan price is itself the offer, so the plan's launch offer is for monthly plans only.`
+                    : "",
+                monthlyOnly.length
+                    ? `${sentenceList(monthlyOnly.map((p) => p.name))} ${monthlyOnly.length === 1 ? "is" : "are"} monthly only for now.`
+                    : "",
+                NO_REFUNDS_LINE,
+            ]
+                .filter(Boolean)
+                .join(" "),
         });
     }
 
@@ -145,5 +209,49 @@ export function pricingQuestions(
                 .join(" "),
         });
     }
+
+    // Board PRP: which of the first two paid plans, pointing to the calculator.
+    const low = paid.at(0);
+    const high = paid.at(1);
+    if (low && high) {
+        const members = catalog.modules.find((m) => m.id === "members");
+        const places = catalog.modules.find((m) => m.id === "locations");
+        const roles = catalog.modules.find((m) => m.id === "roles");
+        const has = (m: typeof members, id: string) =>
+            m ? cellOf(m, id) : null;
+        const seats = has(members, low.id);
+        const lp = has(places, low.id);
+        const hp = has(places, high.id);
+        const reasons = [
+            lp?.inc &&
+            lp.limit !== null &&
+            hp?.inc &&
+            (hp.limit === null || hp.limit > lp.limit)
+                ? lp.limit === 1
+                    ? "a second place"
+                    : `more than ${lp.limit} places`
+                : "",
+            roles && !has(roles, low.id)?.inc && has(roles, high.id)?.inc
+                ? "custom roles"
+                : "",
+            `once your packs pass about ${money(high.pricePaise - low.pricePaise)} a month`,
+        ].filter(Boolean);
+        items.push({
+            q: `${low.name} with packs, or ${high.name}?`,
+            a: [
+                seats?.inc && seats.limit !== null
+                    ? `${low.name} already has ${seats.limit} team members.`
+                    : "",
+                `${high.name} is worth it for ${sentenceList(reasons, "or")}.`,
+                "The calculator above shows where you land.",
+            ]
+                .filter(Boolean)
+                .join(" "),
+        });
+    }
+    items.push({
+        q: "Do you have a referral programme?",
+        a: "Yes. Ask us about it once you're on Saroh.",
+    });
     return items;
 }

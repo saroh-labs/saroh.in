@@ -76,7 +76,8 @@ describe("pricingPageModel", () => {
         const incl = model.views["month-incl"];
         expect(incl.plans[1]?.price).toBe("XX22200");
         expect(incl.plans[1]?.per).toBe("a month with LEVY");
-        expect(incl.footnote).toBe("Billed monthly. Foot with.");
+        // The hero says how it's billed (board PRP): the tax line alone.
+        expect(incl.footnote).toBe("Foot with.");
         expect(incl.usage?.notes.at(-1)).toBe("Note with.");
         const excl = model.views["year-excl"];
         expect(excl.plans[1]?.sub).toContain("a month before LEVY");

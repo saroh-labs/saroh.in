@@ -36,6 +36,7 @@ export function PricingPlans({
             placeholderNote={PRICE_NOTE}
             talk={talk}
             faq={faq}
+            packs
         />
     );
 }

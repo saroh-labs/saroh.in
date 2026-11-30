@@ -1,5 +1,5 @@
 import type { CatalogInput } from "@saroh/pricing-catalog";
-import { parseCatalog } from "@saroh/pricing-catalog";
+import { indiaOnlyWord, parseCatalog } from "@saroh/pricing-catalog";
 import { describe, expect, it, vi } from "vitest";
 
 import { findClaims } from "../scripts/claims.mjs";
@@ -308,6 +308,36 @@ describe("Global's paid plans, at their prices (owner, 15 Nov 2026: shown before
             tax: "none",
             yearly: { on: false, paid: 10 },
         });
+
+    it("the offer banner: Global's own line and last day, never an India-only word", () => {
+        const c = parseCatalog({
+            ...fakeInput(),
+            currency: "USD",
+            tax: "none",
+            yearly: { on: true, paid: 10 },
+            offer: {
+                id: "sample-global",
+                // Plan B's offer is its regular price: it isn't named.
+                plans: {
+                    grow: { monthlyPaise: 11_100 },
+                    pro: { monthlyPaise: 11_100 },
+                },
+                addonPercentOff: 0,
+                months: 4,
+                lastSignupDay: "2030-12-31",
+            },
+        });
+        for (const yearly of [false, true]) {
+            const view = pricingModel(c, true).views[
+                yearly ? "year-excl" : "month-excl"
+            ];
+            expect(view.notice).toEqual({
+                title: "50% off Plan C for your first 4 months",
+                body: "Sign up by 31 Dec 2030. Once per person.",
+            });
+            expect(indiaOnlyWord(JSON.stringify(view.notice))).toBeNull();
+        }
+    });
 
     it("shows Plan B and Plan C at their dollar prices, with no tax", () => {
         const model = pricingModel(usd());

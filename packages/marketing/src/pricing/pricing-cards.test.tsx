@@ -49,7 +49,7 @@ const model = (
     tax = { toggle: true, initial: false },
 ): PricingPageModel => ({
     placeholder: false,
-    yearly: { freeMonths: 2, label: "Yearly · 2 months free" },
+    yearly: { freeMonths: 2, label: "Yearly · 2 months free", intro: "" },
     tax,
     views: {
         "month-excl": view(ids, "-me"),

@@ -8,7 +8,10 @@
 export const PRICING_COPY = {
     eyebrow: "Pricing",
     title: "Start free. Move up when you need more.",
-    intro: "Put your site up for nothing, and move to a paid plan when you need more. Each plan below says what it includes.",
+    /** The hero's lead: this, how prices are billed (the switch's), then `introEnd` (board PRP). */
+    intro: "Put your site up for nothing, and move to a paid plan when you need more.",
+    introMonthly: "Every price below is a month, billed monthly.",
+    introEnd: "Each plan says what it includes.",
     closer: "Start your site for free.",
     /** Below the plan cards, after Vercel's usage table (owner, 14 Oct 2026; retitled by the 22 Nov boards). */
     usageTitle: "Past your allowance",
@@ -22,3 +25,70 @@ export const PRICING_COPY = {
 /** The search-result line: what each plan is for, never what it costs. */
 export const PRICING_DESCRIPTION =
     "Start free with your site, and move to a paid plan when you need more.";
+
+/**
+ * The cost calculator's words (board PRO, owner 30 Nov 2026: PRP's page
+ * plus PRO's calculator). The presets are a business's typical numbers,
+ * never a plan's: what they cost comes from the catalogue.
+ */
+export const CALCULATOR_COPY = {
+    title: "What would Saroh cost you?",
+    lede: "Start free and move up when you need more. Pick a business like yours or set your own numbers; the plan and the monthly bill update as you go, offer and GST shown.",
+    /** After the offer's note: who it is for. */
+    where: " For new subscriptions in India.",
+    fields: {
+        places: {
+            label: "Places customers visit",
+            hint: "Shops, studios or clinics with an address",
+        },
+        people: {
+            label: "People who change things",
+            hint: "Everyone who sells, books or edits",
+        },
+        orders: {
+            label: "Orders a month",
+            hint: "From your site and the counter",
+        },
+        bookings: {
+            label: "Bookings a month",
+            hint: "Appointments, classes and sessions",
+        },
+    },
+    presets: [
+        {
+            id: "salon",
+            label: "Salon, 3 stylists",
+            about: "a 3-stylist salon",
+            icon: "salon",
+            values: { places: 1, people: 4, orders: 40, bookings: 620 },
+        },
+        {
+            id: "shop",
+            label: "Clothes shop",
+            about: "a clothes shop",
+            icon: "shop",
+            values: { places: 1, people: 2, orders: 380, bookings: 0 },
+        },
+        {
+            id: "gym",
+            label: "Gym or studio",
+            about: "a gym or studio with two places",
+            icon: "gym",
+            values: { places: 2, people: 8, orders: 50, bookings: 900 },
+        },
+        {
+            id: "clinic",
+            label: "Clinic",
+            about: "a clinic",
+            icon: "clinic",
+            values: { places: 1, people: 5, orders: 10, bookings: 450 },
+        },
+        {
+            id: "start",
+            label: "Just starting",
+            about: "a business just starting",
+            icon: "start",
+            values: { places: 1, people: 1, orders: 12, bookings: 15 },
+        },
+    ],
+} as const;
