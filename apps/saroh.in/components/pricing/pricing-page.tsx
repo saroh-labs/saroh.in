@@ -1,3 +1,4 @@
+import type { CalcModel } from "@saroh/marketing/calculator";
 import { ClosingCTA } from "@saroh/marketing/kit/closing-cta";
 import type { PricingPageModel } from "@saroh/marketing/pricing-model";
 
@@ -12,6 +13,7 @@ import { TalkToUs } from "@saroh/marketing/talk-to-us";
 import { SAROH_CONTACT_EMAIL } from "@/content/contact";
 import { CtaLink } from "../shared/buttons/cta-link";
 import { DemoLink } from "../shared/buttons/demo-link";
+import { PricingCalculator } from "./pricing-calculator";
 import { PricingPlans } from "./pricing-plans";
 
 /**
@@ -23,14 +25,19 @@ import { PricingPlans } from "./pricing-plans";
 export function PricingPage({
     model,
     questions = [],
+    calculator = null,
 }: {
     model: PricingPageModel;
+    /** The cost calculator's numbers (board PRO), or none: no catalogue. */
+    calculator?: CalcModel | null;
     /** "Questions about paying" (`lib/pricing-faq.ts`); none on the placeholder. */
     questions?: readonly { q: string; a: string }[];
 }) {
     return (
         <>
             <PricingHero />
+            {/* PRP's page with PRO's calculator at the top (owner, 30 Nov 2026). */}
+            {calculator ? <PricingCalculator model={calculator} /> : null}
             <PricingPlans
                 model={model}
                 talk={

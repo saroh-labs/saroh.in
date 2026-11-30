@@ -41,7 +41,10 @@ export function SegmentToggle({
     off,
     on,
     onChange,
+    onInk = false,
 }: {
+    /** On an Ink panel (the calculator's answer): dark track, Paper choice, full width. */
+    onInk?: boolean;
     /** The group's name, for a screen reader. */
     label: string;
     value: boolean;
@@ -61,7 +64,12 @@ export function SegmentToggle({
         <div
             role="radiogroup"
             aria-label={label}
-            className="flex gap-0.5 rounded-mk-btn border border-border bg-card p-1"
+            className={cn(
+                "flex gap-0.5 rounded-mk-btn border p-1",
+                onInk
+                    ? "border-mk-ink-hover bg-mk-on-ink-hover"
+                    : "border-border bg-card",
+            )}
         >
             {options.map((o, i) => {
                 const chosen = o.value === value;
@@ -79,9 +87,14 @@ export function SegmentToggle({
                         onKeyDown={(e) => onKeyDown(e, i)}
                         className={cn(
                             `h-11 min-w-11 cursor-pointer rounded-mk-control border-none px-3 text-sm font-semibold transition-colors duration-fast ease-out min-[760px]:h-10 min-[760px]:px-4 ${ring()} active:scale-[0.98]`,
+                            onInk && "h-11 flex-1 min-[760px]:h-11",
                             chosen
-                                ? "bg-foreground text-background"
-                                : "bg-transparent text-mk-copy hover:bg-mk-hover",
+                                ? onInk
+                                    ? "bg-background text-[hsl(var(--foreground))]"
+                                    : "bg-foreground text-background"
+                                : onInk
+                                  ? "bg-transparent text-mk-on-ink hover:bg-mk-ink-hover"
+                                  : "bg-transparent text-mk-copy hover:bg-mk-hover",
                         )}
                     >
                         {o.label}

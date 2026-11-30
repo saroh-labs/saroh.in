@@ -1,3 +1,5 @@
+import type { CalcModel } from "@saroh/marketing/calculator";
+import { calculatorModel } from "@saroh/marketing/calculator-model";
 import type {
     PlanCardView,
     PricingPageModel,
@@ -375,4 +377,27 @@ export function freeCardModel(catalog: Catalog | null): PricingPageModel {
             "year-incl": free,
         },
     };
+}
+
+/**
+ * The cost calculator's numbers (board PROPricingGlobal): the catalogue in
+ * its own money with no tax, as the page shows it. Before paid plans are
+ * on sale (`on`) the answer is a planned price, with no offer and no
+ * yearly. Null without a dollar catalogue with a paid price.
+ */
+export function calculatorFor(
+    whole: Catalog | null,
+    on = false,
+): CalcModel | null {
+    const money = whole ? catalogMoney(whole) : null;
+    if (!whole || money?.tax !== "none") return null;
+    return calculatorModel(
+        withoutIndiaWords(whole),
+        {
+            money: (minor) => formatMinor(minor, money.currency),
+            count: (n) => n.toLocaleString("en-US"),
+            tax: null,
+        },
+        { planned: !on },
+    );
 }

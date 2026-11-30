@@ -7,6 +7,8 @@ import {
     withGstPaise,
 } from "@saroh/pricing-catalog";
 
+import type { CalcModel } from "@saroh/marketing/calculator";
+import { calculatorModel } from "@saroh/marketing/calculator-model";
 import type {
     PlanOffer,
     PricingPageModel,
@@ -18,6 +20,7 @@ import {
 } from "@saroh/marketing/pricing-view";
 
 import { PLAN_TEASERS } from "@/content/home";
+import { CALCULATOR_COPY } from "@/content/pricing";
 import {
     PLAN_DETAILS_PLACEHOLDER,
     PRICE_NOTE,
@@ -87,5 +90,12 @@ export function placeholderPricingModel(): PricingPageModel {
         price: PRICE_PLACEHOLDER,
         note: PRICE_NOTE,
         details: PLAN_DETAILS_PLACEHOLDER,
+    });
+}
+
+/** The cost calculator's numbers for a catalogue, in this site's money and words. */
+export function pricingCalculatorModel(catalog: Catalog): CalcModel | null {
+    return calculatorModel(catalog, PRICING_SITE, {
+        where: CALCULATOR_COPY.where,
     });
 }
