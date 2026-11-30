@@ -77,7 +77,6 @@ const input: CatalogInput = {
             featured: false,
             retired: false,
             hidden: false,
-            yearlyOff: true,
             autopayStepPaise: 2_00_000,
         },
     ],
@@ -544,7 +543,7 @@ const input: CatalogInput = {
     ],
 };
 
-// Max: Pro's cells, each cap doubled (sample limits, like every number here).
+// Max: sample limits above the plan before it, like every number here.
 for (const m of input.modules) {
     const pro = m.cells.pro;
     m.cells.max =

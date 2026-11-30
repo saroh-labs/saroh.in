@@ -28,7 +28,7 @@ This plan replaces Razorpay Subscriptions in Saroh's own billing.
   bill.
 - **Bill to pay before payment due.** A bill paid by link opens at T-7 (T-30 for a yearly plan), so
   a business that pays on time never sees a "payment failed" banner.
-- **Also in this effort:** Max and Global's paid plans.
+- **Also in this effort:** Max, a plan hidden in production, and Global's paid plans.
 - **Rollout:** screens are designed before code. New checkouts move behind a switch, and production
   switches together with the pricing page redesign (#1505).
 
@@ -42,37 +42,39 @@ yet, so there is nothing to migrate.
 ## Requirements
 
 **Bill**
+
 - **R1. Prepaid.** Paying starts the cycle and raises limits.
 - **R2. Mid-cycle change on a monthly plan.** A pack, seat or upgrade is paid at once. The unused
   part of the current cycle is credited and the cycle restarts that day. The credit is based on
   what the credited bill actually charged: its taxable value after offer and coupon, before GST and
   before any earlier credit, prorated by days.
 - **R2a. Yearly plan plus packs** (owner, 2026-11-28):
-  - Buying a pack or seat never restarts the yearly cycle.
-  - Packs and seats on a yearly plan run on their own **monthly add-on cycle**, anchored on the day
-    the first one is bought, paid monthly by autopay or by pay link. The autopay step is the
-    smallest on the ladder covering the add-on bill, never below the plan's own step.
-  - Buying another pack mid add-on cycle follows R2 on that cycle: credit for the unused days, and
-    the add-on cycle restarts. Removing a pack takes effect at the add-on cycle's end.
-  - A failed or unpaid add-on bill lapses only the packs after DEC-210's grace; the yearly plan
-    stays.
-  - Launch offer: an add-on cycle that starts inside the yearly plan's offer months gets the offer's
-    add-on percent (R8 applied to the add-on cycle).
-  - A dearer yearly plan costs the difference to the year's end, with the same end date. Yearly →
-    monthly happens only at the year's end; held packs then join the monthly bill, with credit for
-    their add-on cycle's unused days. It is never refused for held packs.
+    - Buying a pack or seat never restarts the yearly cycle.
+    - Packs and seats on a yearly plan run on their own **monthly add-on cycle**, anchored on the day
+      the first one is bought, paid monthly by autopay or by pay link. The autopay step is the
+      smallest on the ladder covering the add-on bill, never below the plan's own step.
+    - Buying another pack mid add-on cycle follows R2 on that cycle: credit for the unused days, and
+      the add-on cycle restarts. Removing a pack takes effect at the add-on cycle's end.
+    - A failed or unpaid add-on bill lapses only the packs after DEC-210's grace; the yearly plan
+      stays.
+    - Launch offer: an add-on cycle that starts inside the yearly plan's offer months gets the offer's
+      add-on percent (R8 applied to the add-on cycle).
+    - A dearer yearly plan costs the difference to the year's end, with the same end date. Yearly →
+      monthly happens only at the year's end; held packs then join the monthly bill, with credit for
+      their add-on cycle's unused days. It is never refused for held packs.
 - **R3. Cheaper at cycle end.** Removing a pack or moving to a cheaper plan takes effect at the end
   of the cycle. No refunds.
 - **R4. Credit on the invoice.** The credit is a minus line on the new tax invoice, and GST is on
   the net amount. A change of billing state or GSTIN takes effect from the next cycle, so a credit
   line never mixes two places of supply.
-  - A mid-cycle change bill takes the **frozen supply of the bill it credits**, never the profile's
-    current state. A renewal bill takes the profile's supply when it is frozen. A state or GSTIN
-    edit re-freezes any open renewal bill that has no charge yet.
-  - No credit note path is built (`SarohCreditNote` does not exist and is not added).
+    - A mid-cycle change bill takes the **frozen supply of the bill it credits**, never the profile's
+      current state. A renewal bill takes the profile's supply when it is frozen. A state or GSTIN
+      edit re-freezes any open renewal bill that has no charge yet.
+    - No credit note path is built (`SarohCreditNote` does not exist and is not added).
 - **R5. No metered charges.**
 
 **Offer and prices**
+
 - **R6. Admin owns prices.** Offers, prices and discounts live in Saroh's admin. No Razorpay Offers
   or plans.
 - **R7. India launch offer:** the edition's offer block: offer prices per plan, an add-on percent,
@@ -87,59 +89,60 @@ yet, so there is nothing to migrate.
   for the whole cycle. The stamped offer end is the first payment date plus the offer's months,
   clamped to the month's end, and is exclusive.
 - **R9. Yearly prices:**
-  - Yearly plans use their yearly offer price from the offer block, with no add-on percent on top.
-    Without an offer price, the catalogue's regular yearly price applies.
-  - Packs on a yearly plan get the add-on percent when bought within its offer months.
-  - No yearly plan for Max in India.
+    - Yearly plans use their yearly offer price from the offer block, with no add-on percent on top.
+      Without an offer price, the catalogue's regular yearly price applies.
+    - Packs on a yearly plan get the add-on percent when bought within its offer months.
+    - A plan can be marked as not sold yearly (`plan.yearlyOff`).
 - **R10. Global prices:** the Global edition's offer block holds fixed offer prices per plan,
   monthly and yearly, beside the regular prices, with the same offer months and last sign-up day.
   Packs, memberships and extra seats are priced per plan in the Global catalogue, with no discount
   on packs.
 - **R11. Admin adjustments.** An admin can set a custom plan price and custom limits for one
   business, and add a one-time credit or charge line to its next bill. Rules:
-  - admins only, with a reason, audited in the same transaction;
-  - refused when the admin is a member of that business;
-  - a credit is capped at the next bill's total before credit;
-  - a custom price applies from the next cycle.
+    - admins only, with a reason, audited in the same transaction;
+    - refused when the admin is a member of that business;
+    - a credit is capped at the next bill's total before credit;
+    - a custom price applies from the next cycle.
 - **R12. Typed coupons stay**, worked out by Saroh. A coupon's duration is stamped like the offer and
   is never re-applied by a mid-cycle change. A typed coupon and the launch offer never stack: per
   cycle the plan line takes the better one for the business, a tie takes the offer; add-ons keep the
   offer's percent.
 
 **Collection**
+
 - **R13. Methods.** India autopay is UPI Autopay or card, with no eMandate. Netbanking goes through
   the pay link.
 - **R14. Limit step.** The autopay limit includes GST. It is the smallest step on the catalogue's
   autopay ladder that covers both the next full monthly bill and the first monthly bill after the
   offer ends. It is never below the plan's own step (`plan.autopayStepPaise`).
 - **R15. A new setup only when needed** (owner, 2026-11-28).
-  - A mid-cycle change creates a new autopay setup whose first payment is the new bill, but only
-    when the limit step must rise or the plan changes to one with a higher step. Otherwise the
-    change is paid once at checkout, and the current autopay renews from the new cycle date.
-  - The old token is cancelled only after the new one is confirmed.
-  - With autopay off or paused, a change is a one-time payment and autopay stays off.
-  - A downgrade keeps the existing autopay.
+    - A mid-cycle change creates a new autopay setup whose first payment is the new bill, but only
+      when the limit step must rise or the plan changes to one with a higher step. Otherwise the
+      change is paid once at checkout, and the current autopay renews from the new cycle date.
+    - The old token is cancelled only after the new one is confirmed.
+    - With autopay off or paused, a change is a one-time payment and autopay stays off.
+    - A downgrade keeps the existing autopay.
 - **R16. Bills above the top step** (the RBI limit for automatic debits) get no autopay, but a bill
-  and a pay link each month. Admin suggests yearly, except for Max in India.
+  and a pay link each month. Admin suggests yearly, except for a plan not sold yearly.
 - **R17. Renewal timing** (owner, 2026-11-28: a cycle renews on the same day next month):
-  - The renewal bill is frozen at T-7 (T-30 for a yearly plan). Pending changes are inputs to it
-    (R3); the live plan and quantities change only on the renewal date.
-  - The renewal charge is created at T-2.
-  - The token's `start_time` is set to the first renewal date, so every renewal falls at the start
-    of a token cycle and the setup payment sits outside all cycles.
-  - The cycle starts on the renewal date.
-  - The existing renewal reminder stays.
+    - The renewal bill is frozen at T-7 (T-30 for a yearly plan). Pending changes are inputs to it
+      (R3); the live plan and quantities change only on the renewal date.
+    - The renewal charge is created at T-2.
+    - The token's `start_time` is set to the first renewal date, so every renewal falls at the start
+      of a token cycle and the setup payment sits outside all cycles.
+    - The cycle starts on the renewal date.
+    - The existing renewal reminder stays.
 - **R18. Failure or autopay off.** When a charge fails, or autopay is off or paused, the business
   gets a bill and a pay link with DEC-210's grace to pay, then moves to Free. The tax invoice is
   issued when payment arrives.
-  - Two different states. **Bill to pay**: a bill meant to be paid by link (autopay off, above the
-    token, above the top step, Global, yearly). It opens when the bill is frozen (R17), says "Pay by
-    ‹renewal date›", and is not overdue. **Payment due**: the bill is still unpaid on the renewal
-    date, or an autopay charge finally failed. Only then does DEC-210's clock run, from the later of
-    the renewal date and the failure.
-  - The pay link is emailed when the bill to pay opens and again on the renewal date.
-  - A charge whose outcome is UNKNOWN is resolved (LOOK, reconcile) before any bill-to-pay email,
-    payment due or "autopay off" is declared.
+    - Two different states. **Bill to pay**: a bill meant to be paid by link (autopay off, above the
+      token, above the top step, Global, yearly). It opens when the bill is frozen (R17), says "Pay by
+      ‹renewal date›", and is not overdue. **Payment due**: the bill is still unpaid on the renewal
+      date, or an autopay charge finally failed. Only then does DEC-210's clock run, from the later of
+      the renewal date and the failure.
+    - The pay link is emailed when the bill to pay opens and again on the renewal date.
+    - A charge whose outcome is UNKNOWN is resolved (LOOK, reconcile) before any bill-to-pay email,
+      payment due or "autopay off" is declared.
 - **R18a. Bill above the token.** If a renewal bill exceeds the token's max (after an admin charge
   or a price change), the business gets an email and a banner from the freeze at T-7: "Approve a
   higher autopay limit". If nothing changes by renewal, it gets a bill and a pay link.
@@ -149,22 +152,23 @@ yet, so there is nothing to migrate.
   only), with DEC-210's grace, then Free.
 
 **Product surface**
-- **R20. Max = Pro with higher limits (set in the catalogue)**, and packs at Pro prices. Websites,
-  messages and Social are shown as "coming". Max is hidden in production and shown on development.
+
+- **R20. Max is a plan in the catalogue**, hidden in production and shown on development.
   It stays hidden in production until the owner switches it on in admin, after a check on
   development. The switch is the catalogue plan's `hidden` mark, per database.
 - **R21. Settings › Plan** shows:
-  - the next bill, line by line;
-  - autopay status: method, limit, Turn off / Set up (setting up with nothing owed uses DEC-064's
-    small autopay check);
-  - Pay now when a bill is due;
-  - invoices.
+    - the next bill, line by line;
+    - autopay status: method, limit, Turn off / Set up (setting up with nothing owed uses DEC-064's
+      small autopay check);
+    - Pay now when a bill is due;
+    - invoices.
 
-  Checkout shows the credit line and the new cycle. Only the Owner and roles with the billing
-  permission see or change any of it; others see the plan name and limits only.
+    Checkout shows the credit line and the new cycle. Only the Owner and roles with the billing
+    permission see or change any of it; others see the plan name and limits only.
+
 - **R22. Admin Billing**, per business:
-  - shows bills, autopay (status, limit, token, last charge) and the next bill;
-  - actions: Send pay link, Add credit or charge, Cancel autopay.
+    - shows bills, autopay (status, limit, token, last charge) and the next bill;
+    - actions: Send pay link, Add credit or charge, Cancel autopay.
 - **R23. Designs first.** The screens for R21 and R22 and the admin offer editor are designed and
   reviewed by the owner before code.
 - **R24. #1505 ships with this**, updated for the offer line, struck pack prices and the Max column.
@@ -175,6 +179,7 @@ yet, so there is nothing to migrate.
   is removed once production has switched. Merchant-side autopay is untouched.
 
 **Notices, cancel and safety**
+
 - **R27. Autopay setup copy:** "You approve up to ‹limit› a month. We only ever charge your bill."
   The same line shows in Settings › Plan.
 - **R28. Price changes for payers** (amends DEC-161): the notice DEC-161 sets, by email. No approval
@@ -211,10 +216,8 @@ yet, so there is nothing to migrate.
 ## Scope Boundaries
 
 - No metered or usage-based charging. No Stripe for Saroh's own billing. No eMandate for Saroh
-  billing. No yearly plan for Max in India.
+  billing.
 - Merchant-side autopay and payments are unchanged.
-- Max's extra websites, message allowance and Social are not built here. They are shown as
-  "coming".
 - The parked Starter templates commit ships on its own batch.
 
 ### Deferred to Follow-Up Work
@@ -228,14 +231,14 @@ yet, so there is nothing to migrate.
 
 - **One pure `periodBill`, frozen per order.** Checkout, renewal, the next-bill screen, admin, the
   invoice and the charge amount all use it.
-  - No endpoint accepts an amount, price or line from the client.
-  - When an order is created, the bill (lines, totals, currency, catalogue version, credit basis,
-    supply type) is frozen on a bill row, and that frozen bill is what gets invoiced.
-  - Razorpay's captured amount is only compared with it.
-  - `B/tokens/bill-inputs.ts` (`billInputsInTx`) is the only code that reads the catalogue,
-    overrides, stamps, adjustments and held add-ons to build the input, so checkout, renewal, the
-    next-bill read and the admin preview all get the same bill. `periodBill` itself has no Prisma,
-    no clock and no flags.
+    - No endpoint accepts an amount, price or line from the client.
+    - When an order is created, the bill (lines, totals, currency, catalogue version, credit basis,
+      supply type) is frozen on a bill row, and that frozen bill is what gets invoiced.
+    - Razorpay's captured amount is only compared with it.
+    - `B/tokens/bill-inputs.ts` (`billInputsInTx`) is the only code that reads the catalogue,
+      overrides, stamps, adjustments and held add-ons to build the input, so checkout, renewal, the
+      next-bill read and the admin preview all get the same bill. `periodBill` itself has no Prisma,
+      no clock and no flags.
 - **Saroh token tables of its own**, mirroring `PaymentMandate`/`PaymentIntent` at the organization
   level: `SarohMandate`, `SarohBill`, `SarohCharge`, `SarohBillAdjustment` (U5). The merchant
   tables are tied to `Contact`/`CustomerSubscription`, and keeping the two money flows apart keeps
@@ -252,14 +255,14 @@ yet, so there is nothing to migrate.
 - **At most one current token per business.** "Current" is a flag (`isCurrent`), not a status:
   during a replacement the old ACTIVE token and the new PENDING one coexist. A partial unique index
   enforces one current token, and another one setup in progress.
-  - **Autopay state is derived**, never stored on `Subscription`: one pure function `autopayState`
-    reads the current token, any setup in progress, the next bill and the renewal date.
-  - When a new token is confirmed, it becomes current and the old one is marked for cancel, in one
-    transaction (old flag off first, then new on). The cancel job then cancels it at Razorpay.
-  - When a new token is rejected, or not confirmed within 24 h (after reading the token from
-    Razorpay once), the new token fails and the **old token stays current**. If its max is below
-    the next bill, the business sees "Approve a higher autopay limit" (R18a).
-  - The old token is never cancelled at checkout confirm.
+    - **Autopay state is derived**, never stored on `Subscription`: one pure function `autopayState`
+      reads the current token, any setup in progress, the next bill and the renewal date.
+    - When a new token is confirmed, it becomes current and the old one is marked for cancel, in one
+      transaction (old flag off first, then new on). The cancel job then cancels it at Razorpay.
+    - When a new token is rejected, or not confirmed within 24 h (after reading the token from
+      Razorpay once), the new token fails and the **old token stays current**. If its max is below
+      the next bill, the business sees "Approve a higher autopay limit" (R18a).
+    - The old token is never cancelled at checkout confirm.
 - **The change follows the money, not the token.** A mid-cycle change is applied on
   `payment.captured`, whatever the new token's state.
 - **One capture function.** Checkout confirm, the webhook and reconcile all call
@@ -268,44 +271,46 @@ yet, so there is nothing to migrate.
   `order.paid` arrive with different event ids, so idempotence comes from the bill's status and the
   invoice's `chargeKey`, not the inbox.
 - **Open renewals block changes.**
-  - A mid-cycle checkout is refused while a renewal charge is in flight (CREATED to its outcome):
-    "Your renewal is being collected; try again after ‹date›". So are Turn off autopay, Pay now and
-    admin Cancel autopay and Send pay link (they say what is happening instead).
-  - Opening a checkout voids an open renewal bill that has no charge yet.
-  - The DEBIT claim re-checks the token (it must be current and ACTIVE, and its max must cover the
-    amount), the cycle start and the bill status, in one guarded update.
-  - These rules are race-free only under one lock: the advisory lock `billing-cycle:<organizationId>`
-    (a new row in the `backend-jobs.md` registry), taken by checkout, the renewal freeze, PREPARE
-    and confirm.
+    - A mid-cycle checkout is refused while a renewal charge is in flight (CREATED to its outcome):
+      "Your renewal is being collected; try again after ‹date›". So are Turn off autopay, Pay now and
+      admin Cancel autopay and Send pay link (they say what is happening instead).
+    - Opening a checkout voids an open renewal bill that has no charge yet.
+    - The DEBIT claim re-checks the token (it must be current and ACTIVE, and its max must cover the
+      amount), the cycle start and the bill status, in one guarded update.
+    - These rules are race-free only under one lock: the advisory lock `billing-cycle:<organizationId>`
+      (a new row in the `backend-jobs.md` registry), taken by checkout, the renewal freeze, PREPARE
+      and confirm.
 - **One lock order for every flow.** Take only what a flow needs, in this order, and never a
   provider call inside a transaction:
-  1. `offer-payer:<organizationId>` advisory locks, sorted (via `holdPayerOffersInTx`), only where
-     an offer or coupon is held or stamped;
-  2. the coupon lock (`takeCouponPlaceInTx`);
-  3. `billing-cycle:<organizationId>`;
-  4. `Subscription` FOR UPDATE;
-  5. `SarohBill` FOR UPDATE, sorted by id;
-  6. `SarohBillAdjustment` (claimed by guarded update);
-  7. `SarohCharge` FOR UPDATE;
-  8. `SarohMandate`, sorted by id (FOR UPDATE only when `isCurrent` changes);
-  9. the invoice sequence (inside `invoiceFromBillInTx`), always last, nothing slow after it.
+    1. `offer-payer:<organizationId>` advisory locks, sorted (via `holdPayerOffersInTx`), only where
+       an offer or coupon is held or stamped;
+    2. the coupon lock (`takeCouponPlaceInTx`);
+    3. `billing-cycle:<organizationId>`;
+    4. `Subscription` FOR UPDATE;
+    5. `SarohBill` FOR UPDATE, sorted by id;
+    6. `SarohBillAdjustment` (claimed by guarded update);
+    7. `SarohCharge` FOR UPDATE;
+    8. `SarohMandate`, sorted by id (FOR UPDATE only when `isCurrent` changes);
+    9. the invoice sequence (inside `invoiceFromBillInTx`), always last, nothing slow after it.
 
-  A webhook resolves the business with no locks first (charge by order id → bill → organization),
-  then takes the locks in this order. A lock timeout in a webhook maps to a 5xx so Razorpay
-  retries.
+    A webhook resolves the business with no locks first (charge by order id → bill → organization),
+    then takes the locks in this order. A lock timeout in a webhook maps to a 5xx so Razorpay
+    retries.
+
 - **Renewal flow per method: the notice mode is an adapter input, decided by U15, repo evidence
   first.** The repo's D11 spike (`docs/patterns/backend-integrations.md`, `PRE_DEBIT_METHODS =
-  {UPI}`) says:
-  - **UPI:** the order carries `notification` (`token_id`, `payment_after`);
-    `/payments/create/recurring` on an order without it is refused. Razorpay refuses a UPI debit
-    too soon after the notice (`PRE_DEBIT_LEAD_HOURS` in the repo).
-  - **Card:** no `notification`; the bank sends the notice and Razorpay debits later.
+{UPI}`) says:
+    - **UPI:** the order carries `notification` (`token_id`, `payment_after`);
+      `/payments/create/recurring` on an order without it is refused. Razorpay refuses a UPI debit
+      too soon after the notice (`PRE_DEBIT_LEAD_HOURS` in the repo).
+    - **Card:** no `notification`; the bank sends the notice and Razorpay debits later.
 
-  Razorpay's docs describe a coupled UPI flow and a 36h05m card rule. The adapter takes
-  `notice: "ORDER" | "NONE"` per call from one constant, `TOKEN_NOTICE_MODE`, starting from the repo
-  evidence. U15 tests both shapes on both methods and sets the constant in a one-line commit.
-  `debitAfter` is stored per charge from what Razorpay returns. A card failure has no Razorpay
-  retries, so it goes straight to payment due.
+    Razorpay's docs describe a coupled UPI flow and a 36h05m card rule. The adapter takes
+    `notice: "ORDER" | "NONE"` per call from one constant, `TOKEN_NOTICE_MODE`, starting from the repo
+    evidence. U15 tests both shapes on both methods and sets the constant in a one-line commit.
+    `debitAfter` is stored per charge from what Razorpay returns. A card failure has no Razorpay
+    retries, so it goes straight to payment due.
+
 - **Bill to pay before the invoice.** A bill exists as Saroh data before payment. The GST tax
   invoice and its number are created only when payment is captured. The number series has no gaps.
 - **Frozen means frozen.** A frozen bill is never recomputed; a changed catalogue, override,
@@ -318,25 +323,25 @@ yet, so there is nothing to migrate.
   quantities change at the cycle's start (midnight IST), so limits never drop before the paid cycle
   ends.
 - **Dates.** All cycle, offer and due dates are Asia/Kolkata calendar dates, on both editions.
-  - The cycle end is the anchor day plus n months, clamped to the month's last day. The anchor day
-    is stored, so the cycle never drifts (an anchor on the 31st gives February's last day, then the
-    31st of March).
-  - Credit is prorated by actual days, half-up, in paise or cents.
+    - The cycle end is the anchor day plus n months, clamped to the month's last day. The anchor day
+      is stored, so the cycle never drifts (an anchor on the 31st gives February's last day, then the
+      31st of March).
+    - Credit is prorated by actual days, half-up, in paise or cents.
 - **The offer lives in the edition, stamped per business.** An `offer` block in the catalogue
   edition holds the monthly and yearly offer price per plan, the add-on percent, the months and the
   last sign-up day. The offer's prices are read from the catalogue version of the business's own
   plan row, so a later publish can't take the offer away.
-  - **Hold, then stamp.** The offer is claimed when the first bill is frozen, under the payer locks
-    (R7a): the bill carries `holdsOfferId`. Confirm and the webhook only turn the hold into the
-    stamp (`Subscription.offerId`, `offerEndsAt`). A hold dies with its bill (VOID, EXPIRED). After
-    money is captured nothing is refused (DEC-068).
-  - The stamp is written once and never cleared, not even by a move to Free. A business that comes
-    back keeps its original offer end.
-  - R7a's readers (`B/extras-launch.ts`, `B/same-payer.ts`) also read `Subscription.offerId` and
-    open holds on `SarohBill`.
-  - Under the switch, the plan-override launch offer and its #805 end email are not created. A spec
-    asserts that a `TOKENS` business never gets such an override; `plan` overrides keep their
-    other meaning (which plan) and the offer comes only from the stamp.
+    - **Hold, then stamp.** The offer is claimed when the first bill is frozen, under the payer locks
+      (R7a): the bill carries `holdsOfferId`. Confirm and the webhook only turn the hold into the
+      stamp (`Subscription.offerId`, `offerEndsAt`). A hold dies with its bill (VOID, EXPIRED). After
+      money is captured nothing is refused (DEC-068).
+    - The stamp is written once and never cleared, not even by a move to Free. A business that comes
+      back keeps its original offer end.
+    - R7a's readers (`B/extras-launch.ts`, `B/same-payer.ts`) also read `Subscription.offerId` and
+      open holds on `SarohBill`.
+    - Under the switch, the plan-override launch offer and its #805 end email are not created. A spec
+      asserts that a `TOKENS` business never gets such an override; `plan` overrides keep their
+      other meaning (which plan) and the offer comes only from the stamp.
 - **Reuse existing columns.** `Subscription.currentPeriodEnd` stays the renewal instant (cycle end at
   midnight IST); `status`, `paymentDueUntil`, `planId`, `pendingPlanId` keep their meaning, so
   entitlement, payment-due, change-timing and over-limit readers don't change. A coupon's stamped
@@ -349,34 +354,34 @@ yet, so there is nothing to migrate.
   charge is still created at T-2.
 - **Switch by collection kind.** The flag `SAROH_BILLING_TOKENS` picks the path for new checkouts
   only.
-  - Renewals and webhooks follow the subscription's own `collection` (`SUBSCRIPTIONS` or `TOKENS`),
-    set in the first payment's transaction. It is **nullable**: null means never paid on either
-    path (most Free businesses).
-  - `Subscription.provider` stays `RAZORPAY` and `providerSubscriptionId` stays null on `TOKENS`, so
-    no old reader keyed on the subscription id matches a token business.
-  - Only `B/tokens/collection.ts` reads the flag or the column (`collectionOf`,
-    `tokensForNewCheckout`). Turning the flag off never strands a token-paid business.
-  - Max visibility is catalogue data (`plan.hidden`), not a flag.
-  - **The switch points**, each a one-line `if (collection === "TOKENS") return tokens.X(...)` in
-    front of untouched old code, pinned by `B/tokens/seams.spec.ts` (it greps the call sites, so a
-    new one fails until listed, and U12 has its checklist):
+    - Renewals and webhooks follow the subscription's own `collection` (`SUBSCRIPTIONS` or `TOKENS`),
+      set in the first payment's transaction. It is **nullable**: null means never paid on either
+      path (most Free businesses).
+    - `Subscription.provider` stays `RAZORPAY` and `providerSubscriptionId` stays null on `TOKENS`, so
+      no old reader keyed on the subscription id matches a token business.
+    - Only `B/tokens/collection.ts` reads the flag or the column (`collectionOf`,
+      `tokensForNewCheckout`). Turning the flag off never strands a token-paid business.
+    - Max visibility is catalogue data (`plan.hidden`), not a flag.
+    - **The switch points**, each a one-line `if (collection === "TOKENS") return tokens.X(...)` in
+      front of untouched old code, pinned by `B/tokens/seams.spec.ts` (it greps the call sites, so a
+      new one fails until listed, and U12 has its checklist):
 
-    | # | Where | Token behaviour | Unit |
-    |---|---|---|---|
-    | 1 | `CheckoutService.quote/current/changePlan` | delegate to `TokenCheckoutService` (`startOneOff` is not redirected: it also serves messaging top-ups, which are not bills) | U7, U16 |
-    | 2 | `CheckoutConfirmService.confirm` | a bill id goes to `B/tokens/token-confirm.ts` | U7 |
-    | 3 | `AddonsService` buy and remove (and the Ask AI grants, DEC-220) | prepaid bill, or `pendingQuantity`; a granted pack writes no bill | U7, U16 |
-    | 4a | `MovesApplyHandler` hourly sweep | skip `TOKENS` via `notTokensWhere()` (the cycle-start step applies pending changes) | U8 |
-    | 4b | `payment-due.ts` `closeOverduePayments` | skip `TOKENS` via `notTokensWhere()` (the token sweep lapses its own bills) | U8 |
-    | 5 | `renewal-reminder.ts` `renewalTotalPaise` | read the frozen renewal bill | U8 |
-    | 6 | `BillingWebhookService.handle` | bill and token branch first | U9 |
-    | 7 | `billing-reconcile.job.ts` | bills by order id | U9 |
-    | 8 | `ProviderCancelHandler` and admin `endAutopay` | token cancel | U9, U10 |
-    | 9 | `business-closing.ts` (`DeletedBusinessBilling`) | cancel the token, void open bills (R30) | U7 |
-    | 10 | `profile-switch.ts`, `billing-profiles.service.ts` (`update`, the profile edit) | a profile switch marks the token for cancel (another Razorpay customer); a state or GSTIN edit re-freezes open bills with no charge | U7 |
-    | 11 | `billedByProvider` callers (`checkout-quote.ts`, `addons.service.ts`, `checkout.service.ts`, `profile-switch.ts`, `billing-profiles-account.service.ts`) | collection-aware | U5 |
-    | 12 | `catalogue-writes.service.ts` publish | no `PricingProviderPlan` rows under the flag | U3 |
-    | 13 | `addon-charges.ts` `queueAddonChargesInTx` | never called for `TOKENS` (asserted) | U7 |
+        | #   | Where                                                                                                                                                    | Token behaviour                                                                                                                     | Unit    |
+        | --- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------- |
+        | 1   | `CheckoutService.quote/current/changePlan`                                                                                                               | delegate to `TokenCheckoutService` (`startOneOff` is not redirected: it also serves messaging top-ups, which are not bills)         | U7, U16 |
+        | 2   | `CheckoutConfirmService.confirm`                                                                                                                         | a bill id goes to `B/tokens/token-confirm.ts`                                                                                       | U7      |
+        | 3   | `AddonsService` buy and remove (and the Ask AI grants, DEC-220)                                                                                          | prepaid bill, or `pendingQuantity`; a granted pack writes no bill                                                                   | U7, U16 |
+        | 4a  | `MovesApplyHandler` hourly sweep                                                                                                                         | skip `TOKENS` via `notTokensWhere()` (the cycle-start step applies pending changes)                                                 | U8      |
+        | 4b  | `payment-due.ts` `closeOverduePayments`                                                                                                                  | skip `TOKENS` via `notTokensWhere()` (the token sweep lapses its own bills)                                                         | U8      |
+        | 5   | `renewal-reminder.ts` `renewalTotalPaise`                                                                                                                | read the frozen renewal bill                                                                                                        | U8      |
+        | 6   | `BillingWebhookService.handle`                                                                                                                           | bill and token branch first                                                                                                         | U9      |
+        | 7   | `billing-reconcile.job.ts`                                                                                                                               | bills by order id                                                                                                                   | U9      |
+        | 8   | `ProviderCancelHandler` and admin `endAutopay`                                                                                                           | token cancel                                                                                                                        | U9, U10 |
+        | 9   | `business-closing.ts` (`DeletedBusinessBilling`)                                                                                                         | cancel the token, void open bills (R30)                                                                                             | U7      |
+        | 10  | `profile-switch.ts`, `billing-profiles.service.ts` (`update`, the profile edit)                                                                          | a profile switch marks the token for cancel (another Razorpay customer); a state or GSTIN edit re-freezes open bills with no charge | U7      |
+        | 11  | `billedByProvider` callers (`checkout-quote.ts`, `addons.service.ts`, `checkout.service.ts`, `profile-switch.ts`, `billing-profiles-account.service.ts`) | collection-aware                                                                                                                    | U5      |
+        | 12  | `catalogue-writes.service.ts` publish                                                                                                                    | no `PricingProviderPlan` rows under the flag                                                                                        | U3      |
+        | 13  | `addon-charges.ts` `queueAddonChargesInTx`                                                                                                               | never called for `TOKENS` (asserted)                                                                                                | U7      |
 
 - **Provider fit, not bypass.** Tokens are an optional capability on `BillingProvider`
   (`readonly tokens?: BillingTokenCapability`), next to `plans`, `orders`, `refunds` and
@@ -417,6 +422,7 @@ the public repo.
 **Dependencies:** none.
 
 **Files:**
+
 - `docs/architecture/DECISIONS.md` (DEC-283, behaviour only);
 - this behaviour-only plan;
 - the leak check extends the existing `scripts/check-private-terms.sh` (already run by
@@ -429,6 +435,7 @@ the public repo.
   and R35 (a single-bill pay link anyone holding it can pay).
 
 **Approach:**
+
 - DEC-283 supersedes how DEC-093 and DEC-161 collect money, and the Razorpay Offer half of the
   launch offer. It keeps DEC-064, DEC-164, DEC-210, DEC-211, DEC-227 and DEC-239's yearly offer
   price. Re-read those DECs before writing, and say what is kept and what is superseded.
@@ -438,6 +445,7 @@ the public repo.
   while the build happens.
 
 **Test scenarios:**
+
 - The leak check fails on a staged line containing a listed private figure.
 - The leak check passes when the private list is missing and prints that it was skipped.
 
@@ -452,6 +460,7 @@ the public repo.
 **Dependencies:** U1.
 
 **Files:** the design project (`.dc.html` via DesignSync). One board each:
+
 1. Settings › Plan.
 2. Checkout for a mid-cycle change: credit line, new cycle, autopay approval only when the step
    rises.
@@ -496,13 +505,14 @@ small phone and desk widths; publish each board when done; match design fidelity
 **Dependencies:** U1.
 
 **Files:**
+
 - `packages/pricing-catalog/src/schema.ts`:
-  - an optional `offer` block per edition catalogue (`id`, per-plan `monthlyPaise` and
-    `yearlyPaise`, `addonPercentOff`, `months`, `lastSignupDay`);
-  - `autopay.stepsPaise` (the ladder, INR only) and `plan.autopayStepPaise`;
-  - `plan.hidden` (Max hidden per database, switched by the owner in admin) and `plan.yearlyOff`
-    (no yearly for Max in India);
-  - helpers: `offerFor`, `offerPlanPaise`, `autopayStepsOf`, `planStepPaise`, `sellablePlans`;
+    - an optional `offer` block per edition catalogue (`id`, per-plan `monthlyPaise` and
+      `yearlyPaise`, `addonPercentOff`, `months`, `lastSignupDay`);
+    - `autopay.stepsPaise` (the ladder, INR only) and `plan.autopayStepPaise`;
+    - `plan.hidden` (Max hidden per database, switched by the owner in admin) and `plan.yearlyOff`
+      (a plan sold monthly only);
+    - helpers: `offerFor`, `offerPlanPaise`, `autopayStepsOf`, `planStepPaise`, `sellablePlans`;
 - Max is a plan row plus its cells; Global packs are add-on rows of the Global catalogue with
   `plans` per plan (DEC-157 already allows it). Data only, no schema;
 - `packages/pricing-catalog/src/seed.ts`, `catalog.fixture.ts` (sample figures only);
@@ -523,6 +533,7 @@ falls on or before the last sign-up day. `plan.yearlyOfferPaise` (DEC-239) stays
 the token path reads the offer block's `yearlyPaise`. Coupon duration is stamped at capture by U4.
 
 **Test scenarios:**
+
 - The schema refuses an offer price above the regular price.
 - No yearly offer price gives the catalogue's regular yearly price.
 - A plan with `yearlyOff` has no yearly price and refuses a yearly offer price.
@@ -543,6 +554,7 @@ U9 and U16 only orchestrate these.
 **Dependencies:** U3, U5, U17.
 
 **Files:**
+
 - new `B/bill-dates.ts` (IST days, anchor clamp, offer end) and `B/bill-dates.spec.ts`;
 - new `B/period-bill.ts` and `B/period-bill.spec.ts` (pure);
 - new `B/tokens/bill-inputs.ts` (`billInputsInTx`) and `bill-inputs.db.spec.ts`;
@@ -573,6 +585,7 @@ start (U8). The invoice writer sets `periodStart`/`periodEnd` from the bill's cy
 `chargeKey = bill:<billId>`.
 
 **Test scenarios** (sample figures; named by shape):
+
 - AE1: a full cycle with the offer: plan minus offer, GST, total.
 - AE2: a pack on day 16 of 30 credits half the credited bill's basis, then GST on the net; the
   limit stays on the same step (no new setup).
@@ -624,6 +637,7 @@ specs pass.
 **Dependencies:** U1.
 
 **Files:**
+
 - `packages/database/prisma/schema.prisma` and one expand-only migration: `SarohInvoice.creditPaise`
   (default 0), `SarohInvoiceLine.kind` (default `CHARGE`) and `creditedInvoiceId`; the line amount
   CHECK widened per kind; `SarohInvoice_sums` gains the credit term; `SarohInvoice_source_known`
@@ -641,6 +655,7 @@ credit line takes the difference, so the invoice still sums line by line. `perio
 writer call the same function, so the frozen total is the charged total is the invoice total.
 
 **Test scenarios:**
+
 - A bill with a credit line: invoice tax equals GST on the net; lines still sum to the totals.
 - A negative CHARGE input throws; it never becomes 0.
 - A full credit gives tax columns of 0, and the CHECKs hold.
@@ -659,26 +674,27 @@ readers every later unit uses.
 **Dependencies:** U1.
 
 **Files:**
+
 - `packages/database/prisma/schema.prisma`:
-  - `SarohMandate` (the token): `isCurrent` flag with a partial unique (one current per
-    organization) and one PENDING setup per organization; `setupOrderId`, `setupBillId`,
-    `billingProfileId`, `startAt`, `maxAmountPaise`, `expiresAt`, `providerEventAt`,
-    `setupExpiresAt`, `cancelRequestedAt`, `cancelReason`;
-  - `SarohBill` (the frozen bill, and the checkout on the token path): `stream` (PLAN or ADDONS),
-    `kind`, `status`, `collectBy`, `payLinkReason`, the frozen totals as columns with the invoice's
-    sums CHECK, frozen supply, `bill` JSON, `cycleStart`/`cycleEnd` (IST dates, end exclusive),
-    `anchorDay`, `creditedBillId`, `holdsOfferId`, `couponId`, `payBy`, `dueAt`, `expiresAt`,
-    `payLinkHash`, `invoiceId`. **No order id**;
-  - `SarohCharge` (one attempt to collect one bill): `key` = `sb_<billId>_<attempt>`,
-    `providerOrderId` unique (the webhook routing key), `notificationStatus`, `debitAfter`, status;
-  - `SarohBillAdjustment`: positive amount + `direction`, reason, audit event id, claimed bill;
-  - **Partial uniques:** one live RENEWAL bill per organization, stream and cycle start; one open
-    RENEWAL bill per stream; one open FIRST/CHANGE bill per organization; a paid bill credited at
-    most once; one charge in flight per bill;
-  - columns on existing tables: `Subscription.collection` (nullable), `anchorDay`, `offerId`,
-    `offerEndsAt`, `offerStampedAt`, `addonAnchorDay`, `addonPeriodEnd`, `addonPaymentDueUntil`;
-    `SubscriptionAddon.pendingQuantity`; `PricingCouponRedemption.endsAt`; `SarohInvoice.billId`;
-  - RLS (`org_isolation`, ENABLE + FORCE) on every new table, and `rls-coverage.test.ts`;
+    - `SarohMandate` (the token): `isCurrent` flag with a partial unique (one current per
+      organization) and one PENDING setup per organization; `setupOrderId`, `setupBillId`,
+      `billingProfileId`, `startAt`, `maxAmountPaise`, `expiresAt`, `providerEventAt`,
+      `setupExpiresAt`, `cancelRequestedAt`, `cancelReason`;
+    - `SarohBill` (the frozen bill, and the checkout on the token path): `stream` (PLAN or ADDONS),
+      `kind`, `status`, `collectBy`, `payLinkReason`, the frozen totals as columns with the invoice's
+      sums CHECK, frozen supply, `bill` JSON, `cycleStart`/`cycleEnd` (IST dates, end exclusive),
+      `anchorDay`, `creditedBillId`, `holdsOfferId`, `couponId`, `payBy`, `dueAt`, `expiresAt`,
+      `payLinkHash`, `invoiceId`. **No order id**;
+    - `SarohCharge` (one attempt to collect one bill): `key` = `sb_<billId>_<attempt>`,
+      `providerOrderId` unique (the webhook routing key), `notificationStatus`, `debitAfter`, status;
+    - `SarohBillAdjustment`: positive amount + `direction`, reason, audit event id, claimed bill;
+    - **Partial uniques:** one live RENEWAL bill per organization, stream and cycle start; one open
+      RENEWAL bill per stream; one open FIRST/CHANGE bill per organization; a paid bill credited at
+      most once; one charge in flight per bill;
+    - columns on existing tables: `Subscription.collection` (nullable), `anchorDay`, `offerId`,
+      `offerEndsAt`, `offerStampedAt`, `addonAnchorDay`, `addonPeriodEnd`, `addonPaymentDueUntil`;
+      `SubscriptionAddon.pendingQuantity`; `PricingCouponRedemption.endsAt`; `SarohInvoice.billId`;
+    - RLS (`org_isolation`, ENABLE + FORCE) on every new table, and `rls-coverage.test.ts`;
 - the migration, following `.agents/skills/saroh-migrations/SKILL.md`; partial indexes declared in
   `schema.prisma` with `where: raw(...)` and a `map:` name; backfill `collection = 'SUBSCRIPTIONS'`
   where `providerSubscriptionId` is set;
@@ -695,6 +711,7 @@ Before release, one read on the production database (check the host first: dev a
 database name): the count of subscriptions with a provider subscription id; expected none.
 
 **Test scenarios:**
+
 - A second live RENEWAL bill for the same organization, stream and cycle start is refused; one for
   a VOID bill's cycle start is accepted.
 - A FIRST and a CHANGE bill on the same day are both accepted.
@@ -721,6 +738,7 @@ and one-time orders, all on Saroh's platform keys.
 **Dependencies:** U5.
 
 **Files:**
+
 - `P/providers/razorpay-mandates.ts` and `P/providers/provider.port.ts`: additive inputs only, with
   defaults that keep merchant behaviour byte-identical (`startAt` → `token.start_time`,
   `providerCustomerId` to skip `POST /customers`, `notice` to override `PRE_DEBIT_METHODS`,
@@ -738,6 +756,7 @@ and one-time orders, all on Saroh's platform keys.
 - `B/providers/razorpay-tokens.spec.ts`, `B/providers/fake-tokens.spec.ts`.
 
 **Approach:**
+
 - The adapter checks `SAROH_BILLING_TOKENS` on setup, one-time orders and charges, never
   `RAZORPAY_AUTOPAY`, and checks it before reading keys. Read, cancel and LOOK never wait on the
   flag, so turning it off never strands a token.
@@ -755,6 +774,7 @@ and one-time orders, all on Saroh's platform keys.
   maximum amount allowed" is REFUSED with `aboveLimit`.
 
 **Test scenarios:**
+
 - The setup body has method, max, frequency monthly, `start_time`, the bill amount, the existing
   customer id, and INR only.
 - A card setup with no contact is refused before any call.
@@ -782,6 +802,7 @@ and one-time orders, all on Saroh's platform keys.
 private results note.
 
 **Approach:** in test mode, check card now and UPI once UPI Autopay is on:
+
 - a setup whose first payment is a full bill;
 - `start_time` in the future;
 - a renewal at the very start of the token's first cycle;
@@ -812,6 +833,7 @@ new setup only when the step rises (R15).
 **Dependencies:** U4, U6, U15.
 
 **Files:**
+
 - move-only first commit: the private helpers both paths need (`billingCustomer`, `handoff`,
   `partyFor`, `assertMayChangeProfile`, `dropOpenCheckout`) out of `B/checkout.service.ts` into new
   `B/checkout-party.ts`, so `TokenCheckoutService` never injects `CheckoutService`;
@@ -827,6 +849,7 @@ new setup only when the step rises (R15).
   path, `B/tokens/seams.spec.ts` entries.
 
 **Approach:**
+
 - `freezeBillInTx` (U4) freezes the bill and holds the offer under the lock order, then the order is
   made between transactions (`createSetup` or `createBillOrder`).
 - On confirm (read without waiting for the webhook): verify the Razorpay signature; fetch the
@@ -853,6 +876,7 @@ new setup only when the step rises (R15).
   month by link".
 
 **Test scenarios:**
+
 - Free → Grow on UPI: setup at the plan's step with the first bill. On capture: plan active, cycle
   from today, invoice equal to the frozen bill.
 - AE2: a pack within the current step: a one-time payment, no new setup, the cycle restarts, and
@@ -887,6 +911,7 @@ nothing owed.
 **Dependencies:** U4, U6, U7.
 
 **Files:**
+
 - `B/tokens/token-checkout.service.ts` (one-time kinds, `setUpAutopay`), behind switch points 1 and
   3 in `B/checkout.service.ts` and `B/addons.service.ts` (yearly packs on their own monthly add-on
   cycle; replaces `restOfYearLine` on the token path only);
@@ -896,6 +921,7 @@ nothing owed.
 - tests: `B/checkout-global.db.spec.ts`, `B/tokens/token-checkout.db.spec.ts` (one-time cases).
 
 **Approach:**
+
 - Same freeze and confirm path as U7.
 - Yearly mid-cycle changes follow R2a. A yearly PLAN bill carries no add-on lines; packs on a yearly
   plan are always an ADDONS-stream bill, so buying a yearly plan with packs is two bills, paid in
@@ -914,6 +940,7 @@ nothing owed.
 - A failed one-time, pay-link or setup payment never opens payment due.
 
 **Test scenarios:**
+
 - Yearly Grow at its offer: a one-time order of the frozen yearly bill, no token.
 - AE7: a yearly plan plus a first pack: a monthly add-on cycle starts that day, with an autopay
   setup at the add-on step (or a pay link). The year's end is unchanged.
@@ -934,6 +961,7 @@ nothing owed.
 **Dependencies:** U4, U6, U7, U16.
 
 **Files:**
+
 - new `B/tokens/renewal.job.ts` (`billing.renewal.sweep`, hourly self-rescheduling chain: freeze,
   the cycle-start step, payment-due opening), `B/tokens/renewal-charge.job.ts`
   (`billing.renewal.charge`, PREPARE / DEBIT / LOOK; retry and wait constants from
@@ -955,6 +983,7 @@ nothing owed.
 - `B/tokens/renewal.db.spec.ts`.
 
 **Approach:**
+
 - Every hour, take `TOKENS` subscriptions (each stream) whose renewal is within T-7 (T-30 for a
   yearly PLAN stream) and that have no live bill for that cycle. Under
   `billing-cycle:<organizationId>`, freeze the RENEWAL bill with pending changes as inputs. Read the
@@ -989,6 +1018,7 @@ nothing owed.
   `saroh_charge_claim_refused`), ids only.
 
 **Test scenarios:**
+
 - AE3: a renewal with a held pack. The order's notice follows `TOKEN_NOTICE_MODE` per method; the
   debit waits for `debitAfter`; the invoice on capture.
 - Autopay off: the bill to pay opens at T-7 with no "failed" words; paid on time, no payment due
@@ -1023,16 +1053,17 @@ nothing owed.
 **Dependencies:** U6, U7, U8.
 
 **Files:**
+
 - `B/providers/billing-provider.port.ts` (`ParsedBillingEvent.providerOrderId` from
   `payment.entity.order_id`, `token?`, `notification?`), `B/providers/razorpay.provider.ts` (event
   mapping; every new event is IGNORED for the old `onSubscription`):
-  - token: `token.confirmed`, `token.rejected`, `token.paused`, `token.cancelled`;
-  - notice: `order.notification.delivered`, `order.notification.failed`;
-  - payment: `payment.captured`, `payment.failed`, `order.paid`;
-  - refunds and disputes, as today;
+    - token: `token.confirmed`, `token.rejected`, `token.paused`, `token.cancelled`;
+    - notice: `order.notification.delivered`, `order.notification.failed`;
+    - payment: `payment.captured`, `payment.failed`, `order.paid`;
+    - refunds and disputes, as today;
 - switch point 6: `B/billing-webhook.service.ts` routes by charge order id or token first, before
   the subscription and checkout lookups; and logs `billing_webhook_signature_failed
-  provider=… reason=bad|missing_secret` (WARN; ERROR for a missing secret) before the 401, with a
+provider=… reason=bad|missing_secret` (WARN; ERROR for a missing secret) before the 401, with a
   windowed counter as `messaging/whatsapp-signin-health.ts` does;
 - new `B/tokens/token-events.ts` (`applyTokenEventInTx`, notice events),
   `B/tokens/token-cancel.job.ts` (`billing.token.cancel`, the `billing.provider.cancel` back-off
@@ -1048,6 +1079,7 @@ nothing owed.
   `B/billing-reconcile.db.spec.ts`, `B/billing-safety.db.spec.ts`, `B/saroh-invoices.db.spec.ts`.
 
 **Approach:**
+
 - Reuse the inbox: dedupe on the provider event id, plus entity id and event type, with raw-body
   HMAC. Idempotence of payment effects comes from `applyBillCaptureInTx`, not the inbox.
 - Look up the charge by its stored Razorpay order id, then the bill. A setup order with no charge is
@@ -1066,6 +1098,7 @@ nothing owed.
   be declared for that charge.
 
 **Test scenarios:**
+
 - `payment.captured` for a renewal: the invoice is exactly the frozen bill, including any minus
   credit line, and the cycle advances.
 - The same event twice: one invoice.
@@ -1096,16 +1129,18 @@ nothing owed.
 **Dependencies:** U2, U3, U5, U9.
 
 **Files:**
+
 - `apps/admin.saroh.in/components/billing/*`, `components/plans/offers/*` (remove the Razorpay Offer
   id field), `lib/billing-action-words.ts`;
 - the API admin endpoints, extending `apps/api.saroh.in/src/modules/admin/admin-billing-controls.
-  {controller,service,dto}.ts` plus new `admin-bill-adjustments.ts`, each with a declared staff
+{controller,service,dto}.ts` plus new `admin-bill-adjustments.ts`, each with a declared staff
   permission (`@RequireAdminPermission(SarohBillingAct)`, `apps/admin.saroh.in/AGENTS.md`,
   `backend-auth-and-access.md`). The existing `endAutopay` is branched by collection (switch point
   8), not duplicated;
 - tests: `e2e/tests/admin-billing.spec.ts`, `admin-plans.spec.ts`, controller specs.
 
 **Approach:**
+
 - Money actions write their `AdminAuditEvent` in the same transaction (with its `idempotencyKey`):
   actor, target, before and after, reason, client address.
 - They are refused when the actor is a member of the target organization: one helper,
@@ -1117,13 +1152,14 @@ nothing owed.
 - "Send pay link" re-sends the open bill's email and link: audited, rate-limited per bill, and it
   never moves the due date.
 - "Cancel autopay" and "Send pay link" are refused while a charge is in flight.
-- "Suggest yearly" is an admin-only hint for bills above the top step, except Max in India.
+- "Suggest yearly" is an admin-only hint for bills above the top step, except a plan not sold yearly.
 - A custom price that raises the bill follows R28's notice; a lower one applies from the next cycle.
   Admin `setPrice` (reached from `setPriceOverride`) gets a `TOKENS` branch: it sets
   `EntitlementOverride.startsAt` (next cycle, or after the notice for a rise) and re-freezes an open
   renewal bill from that date that has no charge.
 
 **Test scenarios:**
+
 - A credit with a reason appears on the next bill and in the audit log.
 - A credit above the next bill's pre-credit total is refused.
 - Staff who are members of the business are refused.
@@ -1143,6 +1179,7 @@ nothing owed.
 **Dependencies:** U2, U7, U8, U16.
 
 **Files:**
+
 - `apps/app.saroh.in/lib/saroh-billing/*` (`plan-status.ts` `RANK` and `plan-view.ts` redone for the
   one-message order in U2; `billingRules()` / "How billing works" branches on collection); the
   Settings › Plan route; `components/billing/payment-due-banner.tsx` and
@@ -1156,6 +1193,7 @@ nothing owed.
   pricing specs, and unit tests beside each lib file.
 
 **Approach:**
+
 - The next bill comes from the API; the app never works money out.
 - Every billing route is scoped to the session's organization and limited to billing roles.
 - The emailed link opens the single-bill pay page, which works without signing in. It is
@@ -1169,6 +1207,7 @@ nothing owed.
 - Claims follow `saroh-product.md`, with no internal limits on marketing pages.
 
 **Test scenarios:**
+
 - Settings › Plan shows the next bill line by line, autopay (method, limit, Turn off), and invoices.
 - A due bill shows Pay now with the bill's amount.
 - Another organization's bill id gives 404. A Member gets 403 on Turn off and Set up.
@@ -1193,6 +1232,7 @@ specs pass on desk and phone.
 **Dependencies:** U6, U9.
 
 **Files:**
+
 - extend `B/providers/razorpay-tokens.testmode.spec.ts` (from U15);
 - new `apps/api.saroh.in/src/modules/admin/dev-renewal.controller.ts` ("run this business's renewal
   now", with an optional "as of" time so a card wait or a lapse after DEC-210's grace needs no real
@@ -1202,6 +1242,7 @@ specs pass on desk and phone.
   `apps/api.saroh.in/.env.example`.
 
 **Approach:**
+
 - The suite uses separate env names (`SAROH_RAZORPAY_TEST_KEY_ID`, `SAROH_RAZORPAY_TEST_KEY_SECRET`,
   `SAROH_RAZORPAY_TEST_WEBHOOK_SECRET`), local only, resolved at runtime per `devops-secrets.md`;
   never in CI or on a host. It asserts the key id starts with `rzp_test_` before any call. Error
@@ -1214,6 +1255,7 @@ specs pass on desk and phone.
 - The suite also sends one webhook with a wrong secret and one "send test webhook".
 
 **Test scenarios:**
+
 - Card: setup, confirmed, renewal captured, and webhooks match U9.
 - UPI (once enabled): setup with a full first payment, a renewal in the notice mode U15 recorded,
   and the notice and retries as recorded.
@@ -1234,6 +1276,7 @@ specs pass on desk and phone.
 **Dependencies:** U10, U11, U13.
 
 **Files:**
+
 - flags: none new here (`SAROH_BILLING_TOKENS` came in U3, `SAROH_BILLING_TOKEN_CHARGES` in U8);
 - `apps/api.saroh.in/src/modules/admin/admin-health.service.ts` and its spec: Health rows
   `saroh-renewals`, `saroh-autopay`, `saroh-payment-due`, `saroh-money`, `saroh-billing-keys` (the
@@ -1265,6 +1308,7 @@ specs pass on desk and phone.
 **Approach:** see Rollout and rollback below.
 
 **Test scenarios:**
+
 - Flag off: new checkouts use the Subscriptions path.
 - Flag on: new checkouts use tokens.
 - The flag turned off after token businesses exist: they keep renewing on tokens (the `collection`
@@ -1288,6 +1332,7 @@ marketing screenshots are taken after the release.
 **Dependencies:** U14, with production switched and stable.
 
 **Files, release N (code only):**
+
 - delete the old branch and the `if` at each switch point, guided by `B/tokens/seams.spec.ts`;
 - remove from `B/providers/razorpay.provider.ts` the plans, subscriptions, add-ons and invoices
   reads;

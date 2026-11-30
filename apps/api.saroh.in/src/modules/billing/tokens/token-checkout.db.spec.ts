@@ -73,7 +73,7 @@ beforeAll(async () => {
                 pricePaise: 33_300,
                 hidden: true,
             });
-            // Not sold yearly (as Max in India).
+            // Not sold yearly.
             c.plans.push({
                 id: "e",
                 name: "Plan E",
