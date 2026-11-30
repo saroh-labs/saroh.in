@@ -57,6 +57,14 @@ export const BILLING_ACTION_CODES = [
     "saroh_token_cancel_stuck",
     "saroh_token_cancel_given_up",
     "saroh_dispute_lost_partial",
+    // Saroh's daily money check (billing map U14): money taken with no
+    // invoice, an invoice with no money, a renewal with no bill, two
+    // current tokens, and a gap in an invoice series.
+    "saroh_captured_without_invoice",
+    "saroh_invoice_without_capture",
+    "saroh_renewal_missing",
+    "saroh_two_current_tokens",
+    "saroh_invoice_series_gap",
 ] as const;
 
 export type BillingActionCode = (typeof BILLING_ACTION_CODES)[number];

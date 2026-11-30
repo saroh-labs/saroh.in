@@ -7,6 +7,7 @@ import { AnalyticsCoreModule } from "../analytics/analytics-core.module";
 import { AuditModule } from "../audit/audit.module";
 import { CommissionModule } from "../commission/commission.module";
 import { FeatureFlagModule } from "../feature-flags/feature-flags.module";
+import { FeatureFlagService } from "../feature-flags/feature-flags.service";
 import { JobHandlerRegistry } from "../jobs/job-handler.registry";
 import { JobsModule } from "../jobs/jobs.module";
 import { OrganizationsModule } from "../organizations/organizations.module";
@@ -18,6 +19,7 @@ import {
 } from "./billing-customer";
 import { BILLING_CUSTOMER_SYNC_TYPE } from "./billing-customer-sync";
 import { BILLING_EMAIL_TYPE, BillingEmailHandler } from "./billing-email.job";
+import { alertFailedBillingRows } from "./billing-health";
 import { BILLING_PROFILE_SYNC_TYPE } from "./billing-profile-sync";
 import { BillingProfilesAccountService } from "./billing-profiles-account.service";
 import { BillingProfilesController } from "./billing-profiles.controller";
@@ -94,6 +96,8 @@ import { UpgradePromptsController } from "./upgrade-prompts.controller";
 
 /** How often a stopped sweep chain is looked for and restarted. */
 const CHAIN_CHECK_MS = 6 * 60 * 60 * 1000;
+/** Saroh billing's Health rows are checked for an alert every hour (U14). */
+const HEALTH_CHECK_MS = 60 * 60 * 1000;
 
 /**
  * Saroh SaaS billing (S7-005).
@@ -233,6 +237,7 @@ const CHAIN_CHECK_MS = 6 * 60 * 60 * 1000;
 })
 export class BillingModule implements OnModuleInit, OnModuleDestroy {
     private chainCheck?: ReturnType<typeof setInterval>;
+    private healthCheck?: ReturnType<typeof setInterval>;
 
     constructor(
         private readonly registry: JobHandlerRegistry,
@@ -254,6 +259,7 @@ export class BillingModule implements OnModuleInit, OnModuleDestroy {
         private readonly renewalWarnings: RenewalWarningsHandler,
         private readonly tokenCancel: TokenCancelHandler,
         private readonly tokenSettle: TokenSettleHandler,
+        private readonly flags: FeatureFlagService,
     ) {}
 
     /**
@@ -326,9 +332,15 @@ export class BillingModule implements OnModuleInit, OnModuleDestroy {
             void this.renewalWarnings.ensureScheduled();
         }, CHAIN_CHECK_MS);
         this.chainCheck.unref();
+        // A failed billing Health row emails the alert list (U14).
+        this.healthCheck = setInterval(() => {
+            void alertFailedBillingRows(this.flags);
+        }, HEALTH_CHECK_MS);
+        this.healthCheck.unref();
     }
 
     onModuleDestroy(): void {
         clearInterval(this.chainCheck);
+        clearInterval(this.healthCheck);
     }
 }

@@ -281,6 +281,39 @@ Redis per 15 minutes (per process without it), with numbers never logged:
   hour's sends and failures and the last error code, failed past the
   threshold.
 
+## Saroh billing by tokens — **Current** (billing map U14)
+
+Health has seven rows for Saroh's own bills (`billing/billing-health.ts`):
+`saroh-renewals`, `saroh-autopay`, `saroh-payment-due`, `saroh-money`,
+`saroh-billing-keys` (the key's mode from its prefix, never its value),
+`billing-webhook-signatures` and `billing-webhooks-quiet`. Every hour a
+failed row emails `SAROH_BILLING_ALERT_EMAILS` (`billing/billing-alert.ts`,
+once an hour per row, claimed in Redis or memory), so a missing webhook
+secret is told hourly; the money check's breaches are emailed once a day,
+and a capture whose follow-up step failed (`saroh_after_capture_failed`)
+once an hour. Unset, nothing is emailed and `billing_alert_no_recipients`
+is logged. The log lines, all ids and counts, never an amount, VPA, phone
+or full token id:
+
+| Line                                                                                 | Level    | What its volume means                                                                                                                             |
+| ------------------------------------------------------------------------------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `saroh_renewal_sweep picked=… billed=… charged=… payLink=… skipped=… ms=…`           | log      | One an hour once a business is on tokens. Missing for over an hour: the chain stopped (`saroh-renewals` fails).                                   |
+| `saroh_renewal_step_failed step=… id=…`                                              | error    | One business's step failed and was passed; repeated for one id, look at that business.                                                            |
+| `saroh_charge_stuck`, `saroh_charge_notice_late`, `saroh_charge_debit_after_renewal` | warn     | A charge waiting on Razorpay. A few on a renewal day is normal; many means Razorpay is slow or refusing.                                          |
+| `saroh_charge_claim_refused`                                                         | warn     | The DEBIT claim found the bill or token changed. Rare; a burst means a race worth reading.                                                        |
+| `saroh_payment_due_opened` / `paid` / `lapsed`                                       | log      | Bills to pay moving. Lapses rising day on day: look at `saroh-payment-due`.                                                                       |
+| `saroh_token_event`, `saroh_token_event_stale`                                       | log      | Token webhooks applied or ignored as old. Stale ones in bursts mean redeliveries.                                                                 |
+| `saroh_token_unconfirmed_off`                                                        | warn     | A setup nobody finished was turned off. Many in a day: `saroh-autopay` warns.                                                                     |
+| `billing_webhook_signature_failed provider=… reason=bad\|missing_secret`             | error    | Any `missing_secret` means the secret isn't set on this API; `bad` in bursts means the secret differs from the dashboard's or someone is probing. |
+| `saroh_bill_refreeze_failed`                                                         | error    | A bill couldn't be re-frozen after a change; it keeps its old total.                                                                              |
+| `saroh_after_capture_failed bill=…`                                                  | error    | Paid, but the autopay rules after it failed and won't re-run; emailed.                                                                            |
+| `saroh_reconcile charges=… applied=… refunded=… mismatched=… tokens=… changed=…`     | log      | Once a day. `applied` above zero means webhooks were lost.                                                                                        |
+| `saroh_money_daily day=… due=… billed=… …`                                           | log      | Once a day, yesterday's counts. Missing: `saroh-money` fails after 26 h.                                                                          |
+| `saroh_money_check_failed invariant=…`                                               | error    | One of the seven checks couldn't run.                                                                                                             |
+| `billing_tokens_<op>`                                                                | log/warn | Each call to Razorpay's token API.                                                                                                                |
+| `billing_dev_renewal`                                                                | log      | The dev renewal tool ran (saroh.io only).                                                                                                         |
+| `billing_alert_no_recipients code=…`                                                 | warn     | An alert had nowhere to go: set `SAROH_BILLING_ALERT_EMAILS`.                                                                                     |
+
 ## After a deploy — **Current** (#1192)
 
 The post-deploy watch list (sign-in pages, a merchant site, a booking, a

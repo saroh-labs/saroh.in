@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 
 import { LegalPage } from "@/components/legal/legal-page";
-import { REFUNDS } from "@/content/refunds";
+import { REFUNDS, REFUNDS_TOKEN_BILLING } from "@/content/refunds";
+import { claimOn } from "@/lib/feature-switches";
 import { pageMetadata } from "@/lib/seo";
 
 export const metadata: Metadata = pageMetadata({
@@ -13,5 +14,15 @@ export const metadata: Metadata = pageMetadata({
 
 /** The Refund and Cancellation Policy: the owner's text, verbatim (`content/refunds.ts`). */
 export default function RefundsPage() {
-    return <LegalPage id="refunds" title={REFUNDS.title} body={REFUNDS.body} />;
+    // The accepted billing text only from token billing's switch day (U14).
+    const tokenBilling = claimOn("token-billing");
+    const text = tokenBilling ? REFUNDS_TOKEN_BILLING : REFUNDS;
+    return (
+        <LegalPage
+            id="refunds"
+            title={text.title}
+            body={text.body}
+            tokenBilling={tokenBilling}
+        />
+    );
 }

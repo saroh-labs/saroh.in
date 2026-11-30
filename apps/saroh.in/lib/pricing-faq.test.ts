@@ -49,4 +49,41 @@ describe("pricingQuestions", () => {
         );
         expect(items.map((i) => i.q)).not.toContain("Can I pay yearly?");
     });
+
+    describe("paying words follow the token-billing claim switch (U14)", () => {
+        const answer = (tokens: boolean, q: string) =>
+            pricingQuestions(fakeCatalog(), [], [], tokens).find(
+                (i) => i.q === q,
+            )?.a;
+
+        it("on: autopay up to a limit or a link, and changing plans; never the old run-out words", () => {
+            const items = pricingQuestions(fakeCatalog(), [], [], true);
+            for (const item of items) {
+                expect(item.a).not.toContain("covers your next");
+                expect(item.a).not.toContain("approve the next one");
+            }
+            expect(answer(true, "How does paying work?")).toContain(
+                "Monthly: pay by autopay with UPI or card, or by a link we email you. You approve autopay once, up to a monthly limit, and we only ever charge your bill.",
+            );
+            expect(answer(true, "How does paying work?")).toContain(
+                "If the new bill fits your autopay limit, nothing to approve.",
+            );
+            expect(answer(true, "Can I change my plan?")).toBe(
+                "Yes, any time. Adding packs or moving up is paid now, and you're credited for the days you'd already paid for. Removing packs or moving down happens at the end of your cycle.",
+            );
+            expect(answer(true, "Can I cancel or move down?")).toContain(
+                "Autopay stops at once; your plan runs to the end of the cycle you've paid for.",
+            );
+        });
+
+        it("off: today's words, and no question about changing plans", () => {
+            expect(answer(false, "How does paying work?")).toContain(
+                "covers your next",
+            );
+            expect(answer(false, "Can I change my plan?")).toBeUndefined();
+            expect(answer(false, "Can I cancel or move down?")).not.toContain(
+                "Autopay stops",
+            );
+        });
+    });
 });

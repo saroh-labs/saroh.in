@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 
 import { LegalPage } from "@/components/legal/legal-page";
-import { TERMS } from "@/content/terms";
+import { TERMS, TERMS_TOKEN_BILLING } from "@/content/terms";
+import { claimOn } from "@/lib/feature-switches";
 import { pageMetadata } from "@/lib/seo";
 
 export const metadata: Metadata = pageMetadata({
@@ -13,5 +14,15 @@ export const metadata: Metadata = pageMetadata({
 
 /** The Terms of Service: the owner's text, verbatim (`content/terms.ts`). */
 export default function TermsPage() {
-    return <LegalPage id="terms" title={TERMS.title} body={TERMS.body} />;
+    // The accepted billing text only from token billing's switch day (U14).
+    const tokenBilling = claimOn("token-billing");
+    const text = tokenBilling ? TERMS_TOKEN_BILLING : TERMS;
+    return (
+        <LegalPage
+            id="terms"
+            title={text.title}
+            body={text.body}
+            tokenBilling={tokenBilling}
+        />
+    );
 }

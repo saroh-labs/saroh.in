@@ -30,6 +30,7 @@ import {
 } from "./addon-charges";
 import type { HeldAddon } from "./addons-ending";
 import { checkoutClearsAddons } from "./addons-ending";
+import { billingAlerts } from "./billing-alert";
 import { enqueueBillingEmail } from "./billing-email.job";
 import { isOneTime } from "./billing-term";
 import { unmatchedEventInTx } from "./billing-unmatched";
@@ -483,6 +484,19 @@ export class BillingWebhookService {
         } catch (error) {
             this.logger.error(
                 `saroh_after_capture_failed bill=${captured.billId}: ${error instanceof Error ? error.name : "unknown"}`,
+            );
+            // Best effort and not re-run on a duplicate delivery, so a person is told (U14).
+            await billingAlerts().send(
+                {
+                    code: "saroh_after_capture_failed",
+                    subject: "Saroh billing: a payment's follow-up step failed",
+                    lines: [
+                        `Bill ${captured.billId} was paid, but the step after its capture (the autopay rules) failed and won't run again by itself.`,
+                        "Check the business's autopay on its Billing tab, and the API's log line saroh_after_capture_failed.",
+                    ],
+                    path: "/billing",
+                },
+                now,
             );
         }
     }

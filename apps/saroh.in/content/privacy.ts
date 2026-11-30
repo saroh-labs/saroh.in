@@ -35,6 +35,8 @@
  * Written in a small Markdown (`lib/legal-markdown.ts`): `##` headings,
  * paragraphs, `- ` lists, pipe tables and `**bold**`.
  */
+import { swapPassages } from "@/lib/legal-swap";
+
 export const PRIVACY = {
     title: "Privacy Policy",
     href: "/privacy",
@@ -168,4 +170,24 @@ Saroh is for people aged 18 or older. We don't knowingly collect children's data
 ## Changes
 
 We'll email you before any change that matters takes effect, and the date at the top of this page always shows the latest version.`,
+} as const;
+
+/**
+ * The policy with the owner's accepted billing changes (Claude Doc "Saroh
+ * terms: billing changes (draft)", accepted 29 Nov 2026): the autopay
+ * token Razorpay keeps, and what Saroh keeps of it. Drawn at /privacy only
+ * while the `token-billing` claim switch is on. VERBATIM.
+ */
+export const PRIVACY_TOKEN_BILLING = {
+    ...PRIVACY,
+    body: swapPassages(PRIVACY.body, [
+        [
+            "To bill you. Card and UPI details are handled by Razorpay; we never see or store full card numbers |",
+            "To bill you. Card and UPI details are handled by Razorpay; we never see or store full card numbers. For autopay, Razorpay keeps a payment token for your UPI or card; we keep only its status, limit and a masked hint (the last four digits, or a masked UPI handle). |",
+        ],
+        [
+            "and Razorpay takes your payments to Saroh. Your own Razorpay",
+            "and Razorpay takes your payments to Saroh and to collect autopay and pay-link payments; Razorpay stores the payment token. Your own Razorpay",
+        ],
+    ]),
 } as const;

@@ -159,6 +159,11 @@ export const BILLING_ACTION_CODES = [
     "saroh_token_cancel_stuck",
     "saroh_token_cancel_given_up",
     "saroh_dispute_lost_partial",
+    "saroh_captured_without_invoice",
+    "saroh_invoice_without_capture",
+    "saroh_renewal_missing",
+    "saroh_two_current_tokens",
+    "saroh_invoice_series_gap",
 ] as const;
 export type BillingActionCode = (typeof BILLING_ACTION_CODES)[number];
 
@@ -436,6 +441,40 @@ const ACTION_WORDS: Record<BillingActionCode, ActionWords> = {
             label: "Open the payment in Razorpay",
             ref: "payment",
         },
+    },
+    saroh_captured_without_invoice: {
+        label: "Money taken, no invoice",
+        what: "Razorpay captured a payment on a Saroh bill over an hour ago and Saroh wrote no invoice for it: open the order and use Check again on the business's Billing tab, and if it is still missing, escalate; never write an invoice by hand.",
+        tone: "danger",
+        fix: {
+            kind: "razorpay",
+            label: "Open the order in Razorpay",
+            ref: "order",
+        },
+    },
+    saroh_invoice_without_capture: {
+        label: "Invoice with no payment",
+        what: "Saroh wrote an invoice from a bill that has no captured payment, or for another amount than the bill, which is a bug: escalate, and keep the invoice number, since a wrong invoice is cancelled with a credit note on the CA's guidance.",
+        tone: "danger",
+        fix: { kind: "invoice", label: "Open the invoice" },
+    },
+    saroh_renewal_missing: {
+        label: "Renewal with no bill",
+        what: "A business on autopay billing passed its renewal date with no bill for that cycle, or a bill to pay went past its due date without moving the plan to Free: open its subscription and check the renewal job ran for it.",
+        tone: "danger",
+        fix: OPEN_SUBSCRIPTION,
+    },
+    saroh_two_current_tokens: {
+        label: "Two autopays marked current",
+        what: "A business has more than one autopay token marked as the one renewals charge, which Saroh should never allow: escalate before its next renewal, and cancel the older token on its Billing tab.",
+        tone: "danger",
+        fix: OPEN_SUBSCRIPTION,
+    },
+    saroh_invoice_series_gap: {
+        label: "Gap in an invoice series",
+        what: "An invoice number is missing from one of Saroh's invoice series since yesterday: find which number was skipped and ask the CA how to record it; never reuse or renumber an invoice.",
+        tone: "warning",
+        fix: { kind: "resolve", label: "Ask the CA, then mark resolved" },
     },
 };
 

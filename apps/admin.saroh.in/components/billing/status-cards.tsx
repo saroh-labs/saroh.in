@@ -14,7 +14,8 @@ import {
     planHref,
     STATUS_CARDS,
 } from "@/lib/billing-filters";
-import { formatPaise } from "@/lib/billing-words";
+import type { TokenGlance } from "@/lib/billing-words";
+import { formatPaise, tokenGlanceLines } from "@/lib/billing-words";
 
 const figures = new Intl.NumberFormat("en-IN");
 
@@ -42,10 +43,13 @@ export function StatusCards({
     mrrPaise,
     currency,
     counts,
+    glance,
 }: {
     mrrPaise: number;
     currency: string;
     counts: Record<StatusCardKey, number>;
+    /** Saroh's own bills: renewals due soon and payment due (U14). */
+    glance?: TokenGlance;
 }) {
     const { pathname, query, go } = useFilterNav();
     const on = activeCard(query);
@@ -110,6 +114,16 @@ export function StatusCards({
                     );
                 })}
             </div>
+            {glance ? (
+                <ul
+                    aria-label="Saroh's own bills"
+                    className="m-0 grid list-none gap-0.5 p-0 text-[13px] tabular-nums text-muted-foreground"
+                >
+                    {tokenGlanceLines(glance).map((line) => (
+                        <li key={line}>{line}</li>
+                    ))}
+                </ul>
+            ) : null}
         </>
     );
 }

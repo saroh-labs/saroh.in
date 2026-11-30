@@ -163,6 +163,7 @@
         "NEXT_PUBLIC_CLAIM_SITE_SHOP",
         "NEXT_PUBLIC_CLAIM_SITE_TEST_RELEASES",
         "NEXT_PUBLIC_CLAIM_SHARE_INSIGHTS",
+        "NEXT_PUBLIC_CLAIM_TOKEN_BILLING",
         "NEXT_PUBLIC_API_AREA",
         // The redesigned Website area (plan 2026-11-18-001): the api's
         // switch, the only one; the app asks the api (DEC-240).

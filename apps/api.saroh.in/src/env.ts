@@ -504,6 +504,22 @@ const envSchema = z.object({
     // Admin's dev renewal tool (U13): the route exists only when `on`, and
     // answers only with a rzp_test_ platform key. Production leaves it unset.
     SAROH_BILLING_DEV_TOOLS: z.enum(["on", "off"]).optional(),
+    // Who gets Saroh billing's alert emails (billing map U14): a comma list
+    // of addresses, set on the host by the owner and never committed. Unset:
+    // no alert email, a WARN `billing_alert_no_recipients` instead.
+    SAROH_BILLING_ALERT_EMAILS: z
+        .string()
+        .optional()
+        .refine(
+            (v) =>
+                v === undefined ||
+                v
+                    .split(",")
+                    .map((a) => a.trim())
+                    .filter(Boolean)
+                    .every((a) => z.email().safeParse(a).success),
+            "a comma list of email addresses",
+        ),
     // The SAC printed against each line.
     SAROH_INVOICE_SAC: z
         .string()

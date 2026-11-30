@@ -14,7 +14,7 @@ import type { PlanOffer } from "@saroh/marketing/pricing-model";
 import { pastAllowanceNotes } from "@saroh/marketing/pricing-usage";
 import { withoutSwitchedOff } from "@saroh/marketing/pricing-view";
 
-import { featuresOff } from "./feature-switches";
+import { claimOn, featuresOff } from "./feature-switches";
 import { PRICING_SITE } from "./pricing-view";
 
 export interface PricingQuestion {
@@ -32,6 +32,8 @@ export function pricingQuestions(
     whole: Catalog,
     offers: readonly PlanOffer[] = [],
     off: readonly string[] = featuresOff(),
+    /** Saroh's own billing by tokens is switched on (`token-billing`, U14). */
+    tokens: boolean = claimOn("token-billing"),
 ): PricingQuestion[] {
     const catalog = withoutSwitchedOff(whole, off);
     const paid = offeredPlans(catalog).filter((p) => p.pricePaise > 0);
@@ -110,18 +112,37 @@ export function pricingQuestions(
         items.push({
             q: "How does paying work?",
             a: [
-                `Monthly: you approve autopay once, and it covers your next ${autopayCharges(catalog)} monthly charges. Before it runs out, we ask you to approve the next one.`,
+                tokens
+                    ? "Monthly: pay by autopay with UPI or card, or by a link we email you. You approve autopay once, up to a monthly limit, and we only ever charge your bill."
+                    : `Monthly: you approve autopay once, and it covers your next ${autopayCharges(catalog)} monthly charges. Before it runs out, we ask you to approve the next one.`,
                 catalog.yearly.on
                     ? "Yearly: one payment for the year, no autopay."
                     : "",
                 `If a price ever changes, we tell you at least ${PRICE_NOTICE_DAYS} days before.`,
+                tokens
+                    ? "If the new bill fits your autopay limit, nothing to approve."
+                    : "",
             ]
                 .filter(Boolean)
                 .join(" "),
         });
+        if (tokens) {
+            items.push({
+                q: "Can I change my plan?",
+                a: "Yes, any time. Adding packs or moving up is paid now, and you're credited for the days you'd already paid for. Removing packs or moving down happens at the end of your cycle.",
+            });
+        }
         items.push({
             q: "Can I cancel or move down?",
-            a: `Yes, any time, in Settings › Plan and billing. Your records stay. ${NO_REFUNDS_LINE}`,
+            a: [
+                "Yes, any time, in Settings › Plan and billing. Your records stay.",
+                tokens
+                    ? "Autopay stops at once; your plan runs to the end of the cycle you've paid for."
+                    : "",
+                NO_REFUNDS_LINE,
+            ]
+                .filter(Boolean)
+                .join(" "),
         });
     }
     return items;

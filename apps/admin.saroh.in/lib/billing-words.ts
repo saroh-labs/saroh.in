@@ -165,6 +165,8 @@ export interface SarohSubscriptionPage {
         /** ACTIVE on a plan with a list price: Free is not counted. */
         paying: number;
         currency: string;
+        /** Saroh's own bills (billing map U14); absent from an older API. */
+        tokens?: TokenGlance;
     };
     plans: { key: string; name: string }[];
 }
@@ -568,4 +570,21 @@ export function autopayState(row: SarohSubscriptionRow): {
         return { label: "Not needed", warn: false };
     }
     return { label: "Off", warn: false };
+}
+
+/** The operator's daily glance at Saroh's own bills (billing map U14). */
+export interface TokenGlance {
+    renewalsSoon: { total: number; autopay: number; link: number };
+    paymentDue: { count: number; oldestDays: number };
+}
+
+/** "Renewals due in 2 days: 3 (autopay 2, link 1)" and "Payment due now: 1 (oldest 4 days)". */
+export function tokenGlanceLines(glance: TokenGlance): [string, string] {
+    const nf = new Intl.NumberFormat("en-IN");
+    const f = (v: number) => nf.format(v);
+    const { renewalsSoon: r, paymentDue: d } = glance;
+    return [
+        `Renewals due in 2 days: ${f(r.total)} (autopay ${f(r.autopay)}, link ${f(r.link)})`,
+        `Payment due now: ${f(d.count)}${d.count > 0 ? ` (oldest ${f(d.oldestDays)} ${d.oldestDays === 1 ? "day" : "days"})` : ""}`,
+    ];
 }

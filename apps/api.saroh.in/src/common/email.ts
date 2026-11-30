@@ -1427,6 +1427,39 @@ export async function sendAiOwnerAlertEmail(
     }
 }
 
+/**
+ * A Saroh billing alert (billing map U14) to one address of
+ * `SAROH_BILLING_ALERT_EMAILS`: counts and ids only, plain text, never a
+ * business's details. Without SMTP it prints the subject only in
+ * development; elsewhere nothing leaves.
+ */
+export async function sendBillingAlertEmail(
+    to: string,
+    alert: { subject: string; lines: string[]; path?: string },
+): Promise<EmailOutcome> {
+    if (!transporter) {
+        if (env.NODE_ENV === "development") {
+            console.info(`[Billing alert] (no SMTP) ${alert.subject}`);
+            return "sent";
+        }
+        return "not-configured";
+    }
+    const base = adminBase(env);
+    try {
+        await send("INDIA", {
+            to,
+            subject: alert.subject,
+            text: [
+                ...alert.lines,
+                ...(base ? ["", `${base}${alert.path ?? "/"}`] : []),
+            ].join("\n"),
+        });
+        return "sent";
+    } catch {
+        return "failed";
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Site sign-in codes (ADR-011; round-2 plan A, A2)
 // ---------------------------------------------------------------------------

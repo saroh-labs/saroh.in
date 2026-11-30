@@ -23,7 +23,7 @@ import {
     PRICE_NOTE,
     PRICE_PLACEHOLDER,
 } from "@/content/types";
-import { featuresOff } from "./feature-switches";
+import { claimOn, featuresOff } from "./feature-switches";
 import { formatDay } from "./format/day";
 
 export { viewKey } from "@saroh/marketing/pricing-model";
@@ -61,7 +61,9 @@ export const PRICING_SITE: PricingSite = {
     paidNote: (catalog, yearly) =>
         yearly
             ? "One payment for the year, no autopay. Cancel or move down any time, and your records stay."
-            : `Approve autopay once. It covers ${autopayCharges(catalog)} monthly charges. Cancel or move down any time, and your records stay.`,
+            : claimOn("token-billing")
+              ? "Pay by autopay with UPI or card, or by a link we email you. Cancel or move down any time, and your records stay."
+              : `Approve autopay once. It covers ${autopayCharges(catalog)} monthly charges. Cancel or move down any time, and your records stay.`,
 };
 
 /** The pricing page for a catalogue, in this site's money and words. */

@@ -159,7 +159,9 @@ export const LEGAL_PAGES: readonly ResourcePage[] = [
         // 10 Oct: aligned with India's DPDP Act (rev 55). 14 Oct: no term
         // and no price lock; each autopay covers 12 monthly charges, and a
         // new price is told 30 days ahead and approved (DEC-161). 6 Nov:
-        // "Saroh is in early access.", no launch date (owner).
+        // "Saroh is in early access.", no launch date (owner). From token
+        // billing's switch day: prepaid cycles, autopay up to a limit, pay
+        // by link, credit on a change (U14, `TOKEN_BILLING_TERMS_DAY`).
         publishOn: "2026-11-06",
     },
     {
@@ -170,6 +172,24 @@ export const LEGAL_PAGES: readonly ResourcePage[] = [
         publishOn: "2026-10-05",
     },
 ];
+
+/**
+ * "Last updated" on /terms, /refunds and /privacy while the `token-billing`
+ * claim switch is on (billing map U14): the day their accepted billing text
+ * went live. Move it to the production switch day in the release commit
+ * that turns the switch on (FEATURE_RELEASE.md → Token billing's switch day).
+ */
+export const TOKEN_BILLING_TERMS_DAY: IsoDay = "2026-11-30";
+
+/** "Last updated" for a legal page: its own day, or the token text's when that is drawn and later. */
+export function legalUpdatedOn(
+    page: { publishOn: IsoDay },
+    tokenBilling: boolean,
+): IsoDay {
+    return tokenBilling && TOKEN_BILLING_TERMS_DAY > page.publishOn
+        ? TOKEN_BILLING_TERMS_DAY
+        : page.publishOn;
+}
 
 /** Who makes Saroh, as the footer says it (R6). */
 export const MADE_BY = "A product of Virashi Softwares LLP";

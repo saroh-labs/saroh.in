@@ -1,13 +1,16 @@
-// @covers accounts:/login app:/open app:/settings/billing app:/settings/billing/plans api:billing api:pricing
+// @covers accounts:/login app:/open app:/settings/billing app:/settings/billing/plans api:billing api:pricing api:admin
 import type { Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 
+import { makeBusiness } from "../fixtures/own-business";
+import { stamp } from "../fixtures/own-data";
 import { useSession } from "../fixtures/sessions";
 import {
     TOKENS_SKIP_WHY,
     TOKENS_STACK,
     tokenBusiness,
 } from "../fixtures/tokens";
+import { ignoreHTTPSErrors, urls } from "../playwright.config";
 
 /**
  * Settings › Plan and billing (plans catalogue U14), on desk and phone.
@@ -250,5 +253,88 @@ test.describe("Saroh's own bills (U11)", () => {
                 .getByRole("region", { name: "Invoices from Saroh" })
                 .getByText("Paid"),
         ).toHaveCount(2);
+    });
+});
+
+/**
+ * Token billing's two flags (billing map U14): off, a new checkout is the
+ * old path; on, the token checkout; the charges flag off, the dev renewal
+ * tool's CHARGE makes no order and the renewal is a bill to pay.
+ */
+test.describe("token billing's switches (U14)", () => {
+    test("flag off: a new business's checkout uses the old path, with no token words", async ({
+        page,
+    }, testInfo) => {
+        const b = await makeBusiness(page, testInfo, "tokoff");
+        await page.goto(`/open/${b.id}`);
+        await page.goto("/settings/billing/plans");
+        const card = page
+            .locator("[data-plan]")
+            .filter({ visible: true })
+            .nth(1);
+        await card.getByRole("button").first().click();
+        const dialog = page.getByRole("dialog");
+        await expect(dialog).toBeVisible();
+        await expect(dialog).not.toContainText("Working out the price");
+        await expect(dialog).not.toContainText(/only ever charge your bill/);
+        await expect(dialog).not.toContainText(/Pay each month by link/);
+    });
+
+    test("flag on: the token checkout, then with charges off the renewal is a bill to pay", async ({
+        page,
+        browser,
+    }, testInfo) => {
+        test.skip(!TOKENS_STACK, TOKENS_SKIP_WHY);
+        test.setTimeout(120_000);
+        const b = await tokenBusiness(page, browser, testInfo);
+        await expect(
+            page
+                .getByRole("region", { name: "Autopay" })
+                .getByText(/We only ever charge your bill\.$/),
+        ).toBeVisible();
+
+        const context = await browser.newContext({ ignoreHTTPSErrors });
+        try {
+            const staff = await context.newPage();
+            await useSession(staff, "staff");
+            const headers = { origin: urls.ADMIN_URL };
+            const off = await staff.request.put(
+                `${urls.API_URL}/admin/flags/SAROH_BILLING_TOKEN_CHARGES/organizations/${b.id}`,
+                {
+                    headers,
+                    data: {
+                        enabled: false,
+                        reason: "Browser test of the charges kill switch (U14)",
+                        idempotencyKey: `sbtc-${b.id}-${stamp(testInfo)}`,
+                    },
+                },
+            );
+            expect(off.ok(), await off.text()).toBe(true);
+            const run = (step: string) =>
+                staff.request.post(
+                    `${urls.API_URL}/admin/dev/billing/organizations/${b.id}/renewal`,
+                    {
+                        headers,
+                        data: { step, reason: "Browser test (U14)" },
+                    },
+                );
+            const sweep = await run("SWEEP");
+            // The dev tool exists only with SAROH_BILLING_DEV_TOOLS=on and a test key.
+            test.skip(
+                sweep.status() === 404,
+                "no dev renewal tool on this stack",
+            );
+            expect(sweep.ok(), await sweep.text()).toBe(true);
+            const charged = await run("CHARGE");
+            expect(charged.ok(), await charged.text()).toBe(true);
+            const answer = (await charged.json()) as {
+                bill: { collectBy: string } | null;
+                charge: { providerOrderId: string | null } | null;
+            };
+            expect(answer.bill?.collectBy).toBe("PAY_LINK");
+            expect(answer.charge?.providerOrderId ?? null).toBeNull();
+        } finally {
+            await context.close();
+        }
     });
 });

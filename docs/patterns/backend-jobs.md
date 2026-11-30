@@ -1170,6 +1170,15 @@ step, tries }`): PREPARE (the order and its notice; the flag and the
       and re-read when sent; a bill-to-pay email mints the bill's public pay
       link as it is sent. `SAROH_BILLING_TOKEN_CHARGES` off makes every
       renewal a bill to pay (`KILL_SWITCH`) and stops PREPARE and DEBIT.
+      **`billing.token.cancel`** and **`billing.token.expire`**
+      (`token-cancel.job.ts`, U9) cancel a token Saroh stopped using, with
+      back-off like `billing.provider.cancel`, and read an unconfirmed setup
+      once a day after it was made. **The daily money step** (U14,
+      `tokens/money-check.ts`) runs at the end of `billing.reconcile`, after
+      its sweep: yesterday's counts as `saroh_money_daily` and seven
+      invariants, each breach a deduped Needs-action row; its report rides on
+      the next reconcile run's payload, which the `saroh-money` Health row
+      reads.
       Before it lapses a bill or opens its payment due, the sweep asks
       Razorpay about a one-time or pay-link order still ORDERED
       (`reconcileBillOnce`, U9).

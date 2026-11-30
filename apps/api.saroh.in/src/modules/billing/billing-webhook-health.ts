@@ -20,7 +20,8 @@ const KEEP_MS = 2 * 60 * MINUTE_MS;
 const KEY = "billing-webhook-sig";
 
 let shared: HealthStore | undefined;
-function defaultStore(): HealthStore {
+/** Billing's health store: Redis when there is one, this process's memory without. */
+export function billingHealthStore(): HealthStore {
     if (!shared) {
         const redis = sharedRedis();
         shared = redis ? new RedisHealthStore(redis) : new MemoryHealthStore();
@@ -34,7 +35,7 @@ const bucket = (now: number) => `${KEY}:w:${Math.floor(now / WINDOW_MS)}`;
 export async function noteSignatureFailure(
     reason: SignatureFailure,
     now = Date.now(),
-    store: HealthStore = defaultStore(),
+    store: HealthStore = billingHealthStore(),
 ): Promise<void> {
     try {
         await store.hincr(bucket(now), reason, KEEP_MS);
@@ -46,7 +47,7 @@ export async function noteSignatureFailure(
 /** Refusals in the last hour (the last four 15-minute buckets). */
 export async function signatureFailuresInWindow(
     now = Date.now(),
-    store: HealthStore = defaultStore(),
+    store: HealthStore = billingHealthStore(),
 ): Promise<{ bad: number; missingSecret: number }> {
     let bad = 0;
     let missingSecret = 0;

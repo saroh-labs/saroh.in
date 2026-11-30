@@ -27,6 +27,8 @@
  *
  * Written in the small Markdown of `lib/legal-markdown.ts`.
  */
+import { swapPassages } from "@/lib/legal-swap";
+
 export const TERMS = {
     title: "Terms of Service",
     href: "/terms",
@@ -124,4 +126,42 @@ We'll email you at least 30 days before a change that matters takes effect. If y
 ## Law and disputes
 
 These terms are governed by the laws of India. Courts in Gurugram, Haryana, have jurisdiction. Write to contact@saroh.in first; most things are sorted out that way.`,
+} as const;
+
+/**
+ * The Terms with the owner's accepted billing changes (Claude Doc "Saroh
+ * terms: billing changes (draft)", accepted 29 Nov 2026, DEC-283): prepaid
+ * cycles, credit on a change, autopay up to a limit, pay by link, the
+ * launch offer, unpaid bills, and cancelling in Settings. Drawn at /terms
+ * only while the `token-billing` claim switch is on, from the day token
+ * billing switches on in production, never before. VERBATIM: do not reword.
+ */
+export const TERMS_TOKEN_BILLING = {
+    ...TERMS,
+    body: swapPassages(TERMS.body, [
+        [
+            `- Each plan's price, limits and add-ons are shown on saroh.in/pricing and in the app before you choose. Prices are shown before GST; GST is added as the law requires, and you get a tax invoice for every charge.
+- A paid plan is paid monthly by UPI Autopay or card. Each autopay you approve covers 12 monthly charges; before it runs out we ask you to approve the next one, and if you don't, your plan moves to Free.
+- We send a receipt with its tax invoice after every payment.
+- If you start with an introductory first month, you pay the amount shown when you sign up, and your plan's full price starts on the date shown unless you cancel before then. We email you 3 days before.
+- We'll give you at least 30 days' notice by email before a price you pay goes up, and ask you to approve the new amount. Until you do, you keep paying the price you have.
+- When you reach a plan's limit, Saroh warns you first, then asks you to move up a plan or add an add-on. It never deletes what you already have.`,
+            `- Each plan's price, limits and add-ons are shown on saroh.in/pricing and in the app before you choose. Prices are shown before GST; GST is added as the law requires, and you get a tax invoice for every payment.
+- You pay each cycle at its start, monthly or yearly. A monthly cycle renews on the same day next month, or on the month's last day when it is shorter. We email a receipt with its tax invoice after every payment.
+- Monthly plans in India are paid by UPI Autopay or card. You approve autopay once, up to a monthly limit shown before you approve, and we only ever charge your bill. If a bill needs a higher limit, we ask you to approve one, or you pay that bill by link. Above the RBI limit for automatic debits there is no autopay: we email you a bill to pay each month.
+- Yearly plans, plans outside India, and any bill when autopay is off or paused are paid by a link we email you. Anyone with the link can pay that one bill without signing in; it shows the amount and your business's name, nothing else, and stops working when the bill lapses.
+- Adding packs or seats, or moving to a dearer plan, is paid when you make the change. You're credited for the unused days of the cycle you'd paid, on the new invoice, and a new cycle starts that day. On a yearly plan, packs and seats have their own monthly cycle and the year doesn't restart. Removing packs or moving to a cheaper plan applies at the end of the cycle.
+- A launch offer, when one runs, is shown before you pay, with how long it lasts and what follows. It applies to cycles that start while it lasts, it is fixed when you first pay, and it is given once per person and per GSTIN. We email you before your first full-price cycle.
+- We'll give you at least 30 days' notice by email before a price you pay goes up. If your new bill fits your autopay limit, autopay pays it with no new approval; otherwise you approve a higher limit or pay by link. A custom price agreed with you follows the same notice.
+- When you reach a plan's limit, Saroh warns you first, then asks you to move up a plan or add an add-on. It never deletes what you already have.`,
+        ],
+        [
+            "If your plan moves to a lower one (you cancel, don't approve the next autopay, or a payment fails), what's over",
+            "If your plan moves to a lower one (you cancel or move down, or a bill isn't paid in time), what's over",
+        ],
+        [
+            "moving back up restores everything at once.\n\n## Cancelling and refunds\n\nYou can cancel at any time by writing to contact@saroh.in. Payments aren't refunded, monthly or yearly: you keep your plan until the end of the period you've paid for, then it moves to Free. If you cancel during an introductory first month, nothing more is charged. Our Refund and Cancellation Policy says the same in full.",
+            "moving back up restores everything at once.\n\n## Unpaid bills\n\nIf a bill isn't paid by its date, or autopay fails, you have 7 days to pay; after that your plan moves to Free, as above.\n\n## Cancelling and refunds\n\nYou can cancel at any time in Settings › Plan, or by writing to contact@saroh.in. Your plan stays until the end of the cycle you've paid for, autopay stops at once, and packs end with the plan; then it moves to Free. Closing your business does the same. Payments aren't refunded, monthly or yearly. Credit for unused days applies only when you change plans or packs, never as a refund. Our Refund and Cancellation Policy says the same in full.",
+        ],
+    ]),
 } as const;
