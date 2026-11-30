@@ -230,7 +230,7 @@ function TokenBillingView({
                         canChange={b.addons.canChange}
                     />
                 ) : null}
-                <SarohInvoices invoices={b.invoices} />
+                <SarohInvoices invoices={b.invoices} tokens />
                 <HowBillingWorks
                     notes={b.notes}
                     yearly={b.yearly}

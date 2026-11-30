@@ -182,7 +182,7 @@ export function tokenNotes(
         out.push(
             note(
                 "billToPay",
-                `Your Saroh bill is ready. Pay ${textMoney(plan.totals.totalPaise, plan.currency)} by ${instantText(plan.payBy, s.now)}.`,
+                `Your Saroh bill is ready. Pay ${billMoney(plan.totals.totalPaise, plan.currency)} by ${instantText(plan.payBy, s.now)}.`,
                 "attention",
                 pay,
             ),

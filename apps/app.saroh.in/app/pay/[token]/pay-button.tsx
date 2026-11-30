@@ -2,7 +2,7 @@
 
 import { Button } from "@saroh/ui/button";
 import { Notice } from "@saroh/ui/notice";
-import { CircleCheck } from "lucide-react";
+import { Check } from "lucide-react";
 import { useState } from "react";
 
 import type { PayState } from "@/lib/saroh-billing/public-pay";
@@ -81,17 +81,15 @@ export function PayButton({ token, label }: { token: string; label: string }) {
 }
 
 export function Said({ text, done = false }: { text: string; done?: boolean }) {
+    // One mark: the Notice's own, a check once paid (board 6).
     return (
-        <Notice tone="neutral" role="status" className="mt-2.5">
-            <p className="flex items-center gap-2 text-pretty">
-                {done ? (
-                    <CircleCheck
-                        aria-hidden
-                        className="size-4 shrink-0 text-success"
-                    />
-                ) : null}
-                {text}
-            </p>
+        <Notice
+            tone="neutral"
+            role="status"
+            className="mt-2.5"
+            icon={done ? <Check /> : undefined}
+        >
+            <p className="text-pretty">{text}</p>
         </Notice>
     );
 }

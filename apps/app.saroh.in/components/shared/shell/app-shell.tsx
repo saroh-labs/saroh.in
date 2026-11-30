@@ -38,6 +38,7 @@ import { JoinedNotice } from "./joined-notice";
 import { SetupFirst } from "./setup-first";
 import {
     ShellAskAi,
+    ShellBillBannerDesk,
     ShellCommandMenu,
     ShellHeader,
     ShellLiveRefresh,
@@ -211,6 +212,8 @@ export async function AppShell({ children }: { children: React.ReactNode }) {
                 askAiShown={askAiShown}
                 inbox={inbox}
             />
+            {/* Saroh's bill banner runs the full width at the desk (board 7). */}
+            <ShellBillBannerDesk closing={closingBanner(closing) !== null} />
             <div className="flex min-h-0 flex-1">
                 <ShellSidebar
                     userId={session.user.id}

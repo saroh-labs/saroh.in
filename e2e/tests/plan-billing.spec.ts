@@ -253,12 +253,18 @@ test.describe("Saroh's own bills (U11)", () => {
             .getByRole("button", { name: /Add|More|\+/ })
             .first()
             .click();
-        const confirm = page.getByRole("alertdialog");
+        // Board 2: "Add 1 ‹pack›", the new cycle under it, the bill to its Total.
+        const confirm = page.getByRole("dialog");
+        await expect(
+            confirm.getByRole("heading", { name: /^Add 1 / }),
+        ).toBeVisible();
+        await expect(confirm.getByText(/^New cycle /)).toBeVisible();
         await expect(
             confirm.getByText(/^Credit for unused days/),
         ).toBeVisible();
-        await expect(confirm.getByText("New cycle")).toBeVisible();
-        await expect(confirm.getByText("Next bill")).toBeVisible();
+        await expect(confirm.getByText("Total", { exact: true })).toBeVisible();
+        await expect(confirm.getByText(/Next bill/).first()).toBeVisible();
+        await expect(confirm).not.toContainText("stays off");
         await confirm.getByRole("button", { name: /^Pay / }).click();
         // The packs' confirm says its outcome; then the page read again until both invoices show.
         await expect(

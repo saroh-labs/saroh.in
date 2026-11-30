@@ -134,6 +134,29 @@ export function ShellLiveRefresh({ inbox }: { inbox: boolean }) {
     return <LiveRefresh unread={inbox ? (live?.unread ?? 0) : null} />;
 }
 
+/**
+ * Saroh's own bill banner at the desk (board 7): full width under the top
+ * bar, above the rail and the page. Its phone card is `ShellPlanBanners`'.
+ */
+export function ShellBillBannerDesk({
+    closing = false,
+}: {
+    closing?: boolean;
+}) {
+    const settings = useShellSettings();
+    if (!settings) return null;
+    const shown = shellBanner({
+        closing,
+        tokenBilling: settings.tokenBilling ?? false,
+        token: settings.sarohBill ?? null,
+        paymentDue: Boolean(settings.paymentDue),
+        planEnding: Boolean(settings.planEnding),
+    });
+    return shown === "token" && settings.sarohBill ? (
+        <PaymentDueBanner {...settings.sarohBill} at="desk" />
+    ) : null;
+}
+
 /** The plan banners, one plan message at a time, the payment due first. */
 export function ShellPlanBanners({ closing = false }: { closing?: boolean }) {
     const settings = useShellSettings();
@@ -152,7 +175,7 @@ export function ShellPlanBanners({ closing = false }: { closing?: boolean }) {
                 <PaymentDueBanner due={settings.paymentDue ?? undefined} />
             ) : null}
             {shown === "token" && settings.sarohBill ? (
-                <PaymentDueBanner {...settings.sarohBill} />
+                <PaymentDueBanner {...settings.sarohBill} at="phone" />
             ) : null}
             {shown === "planEnding" ? (
                 <PlanEndingBanner ending={settings.planEnding ?? undefined} />

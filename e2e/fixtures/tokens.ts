@@ -212,7 +212,7 @@ export async function tokenBusiness(
         .nth(plan);
     await card.getByRole("button").first().click();
     const dialog = page.getByRole("dialog");
-    await expect(dialog.getByText("Pay now", { exact: true })).toBeVisible();
+    await expect(dialog.getByText("Total", { exact: true })).toBeVisible();
     await dialog.getByRole("button", { name: /^Pay / }).click();
     // The confirm's own outcome first (it applies the payment), never a guess at its timing.
     await expect(
