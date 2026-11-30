@@ -199,6 +199,8 @@ export interface PricingSite {
     money: (minor: number) => string;
     count: (n: number) => string;
     tax: PricingTax | null;
+    /** Who the launch offer is for, after its last day ("Once per person."). */
+    offerTerms?: string;
     /** A date in the site's words and time zone ("20 Feb 2027"). */
     date?: (iso: string) => string;
     /** Under a paid card's button: how paying monthly or yearly works. */

@@ -29,6 +29,7 @@ import { FREE_PLAN_LINE } from "@/content/home";
 import { planWords } from "@/content/plan-words";
 import { PRICING } from "@/content/pricing";
 import { featuresOff } from "@/lib/feature-switches";
+import { formatDate } from "@/lib/tools/dates";
 
 import { findClaims } from "../scripts/claims.mjs";
 
@@ -313,6 +314,8 @@ export function pricingModel(
                 money: (minor) => formatMinor(minor, money.currency),
                 count: (n) => n.toLocaleString("en-US"),
                 tax: null,
+                // The offer's last day, a calendar day (no GSTIN here).
+                date: formatDate,
             },
             // A feature's rows wait on its release switch, as on saroh.in.
             featuresOff(),
@@ -397,6 +400,7 @@ export function calculatorFor(
             money: (minor) => formatMinor(minor, money.currency),
             count: (n) => n.toLocaleString("en-US"),
             tax: null,
+            date: formatDate,
         },
         { planned: !on },
     );

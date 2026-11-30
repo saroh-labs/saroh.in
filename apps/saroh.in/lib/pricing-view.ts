@@ -55,6 +55,7 @@ export const PRICING_SITE: PricingSite = {
         noteIncl: `Prices include ${GST_PERCENT}% GST.`,
         toggleOn: `With ${GST_PERCENT}% GST`,
     },
+    offerTerms: "Once per person and GSTIN.",
     // The offer's last day in India (an instant, read as India's date).
     date: (iso) =>
         formatDay(

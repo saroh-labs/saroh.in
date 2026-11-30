@@ -165,7 +165,7 @@ describe("the launch offer on the pricing page (U11, #1505)", () => {
         });
         expect(view.notice).toEqual({
             title: "25% off everything for your first 5 months",
-            body: "Sign up by day 2030-12-31. Once per person and GSTIN.",
+            body: "Sign up by day 2030-12-31. Once per person.",
         });
     });
 
@@ -215,7 +215,8 @@ describe("the launch offer on the pricing page (U11, #1505)", () => {
             was: "R2200",
             then: "then R2200 a month",
         });
-        expect(view.notice?.title).toBe("Launch offer");
+        // Its own line: the plans it lowers, never India-only words.
+        expect(view.notice?.title).toBe("25% off Pro for your first 6 months");
     });
 
     it("Max: a column whenever the catalogue returns the plan", () => {

@@ -261,8 +261,8 @@ function notice(
             ? `Sign up by ${site.date(block.lastSignupDay)}. `
             : "";
         return {
-            title: offerHeadline(catalog) ?? "Launch offer",
-            body: `${by}Once per person and GSTIN.`,
+            title: offerHeadline(catalog) ?? offerLineOf(catalog, block),
+            body: `${by}${site.offerTerms ?? "Once per person."}`,
         };
     }
     if (yearly) {
@@ -306,6 +306,40 @@ function notice(
             ? `${first.percentOff}% off ${which}, your ${months}. No code.`
             : `Off ${which} for your first months. No code.`,
     };
+}
+
+/**
+ * The launch offer's own line when its percent isn't one for everything
+ * (Global's packs take none): the plans it really lowers, with their one
+ * percent when they share it ("20% off Pro and Max for your first 6
+ * months"), else just their names; a plan whose offer price is its regular
+ * price isn't named.
+ */
+function offerLineOf(
+    catalog: Catalog,
+    block: NonNullable<Catalog["offer"]>,
+): string {
+    const lowered = offeredPlans(catalog).filter((p) => {
+        const entry = p.id in block.plans ? block.plans[p.id] : null;
+        return p.pricePaise > 0 && !!entry && entry.monthlyPaise < p.pricePaise;
+    });
+    if (!lowered.length) return "Launch offer";
+    const pcts = new Set(
+        lowered.map((p) =>
+            Math.round(
+                (100 * (p.pricePaise - block.plans[p.id].monthlyPaise)) /
+                    p.pricePaise,
+            ),
+        ),
+    );
+    const months =
+        block.months === 1
+            ? "your first month"
+            : `your first ${block.months} months`;
+    const names = sentenceList(lowered.map((p) => p.name));
+    return pcts.size === 1
+        ? `${[...pcts][0]}% off ${names} for ${months}`
+        : `Launch offer on ${names} for ${months}`;
 }
 
 function compareRows(catalog: Catalog): CompareRow[] {

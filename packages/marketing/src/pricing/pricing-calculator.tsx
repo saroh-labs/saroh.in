@@ -453,7 +453,12 @@ function Answer({
             {q.steps || q.note || q.ends ? (
                 <div className="grid gap-2.5">
                     {q.steps ? (
-                        <div className="grid grid-cols-[3fr_4fr] gap-1">
+                        <div
+                            className={cn(
+                                "grid gap-1",
+                                q.steps.length > 1 && "grid-cols-[3fr_4fr]",
+                            )}
+                        >
                             {q.steps.map((s, i) => (
                                 <div
                                     key={s.label}
