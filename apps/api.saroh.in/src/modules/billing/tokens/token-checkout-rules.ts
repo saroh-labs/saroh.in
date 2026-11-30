@@ -235,6 +235,11 @@ export interface TokenQuoteView {
         reason: CollectReason;
         /** Why it can't go ahead as asked (a rule's refusal), in words. */
         problem: string | null;
+        /**
+         * Paid once only because the bank hasn't confirmed autopay yet
+         * (board 11): never "Autopay stays off" then.
+         */
+        settingUp: boolean;
     } | null;
     offer: { applied: boolean; endsOn: IstDay | null; refusal: string | null };
     coupon: { code: string; applied: boolean; why: string | null } | null;

@@ -2,10 +2,10 @@
 
 import { RadioCards } from "@saroh/ui/choice-group";
 import { ConfirmDialog } from "@saroh/ui/confirm-dialog";
-import { cn } from "@saroh/ui/lib/utils";
 import { showError, showSuccess } from "@saroh/ui/toast";
 import { useState } from "react";
 
+import { localDateKey } from "@/lib/format/datetime";
 import { afterSettingsSave } from "@/lib/query/invalidate";
 import {
     confirmCheckoutAction,
@@ -18,10 +18,14 @@ import {
     tokenQuoteSummary,
 } from "@/lib/saroh-billing/quote-words-tokens";
 import type { WindowReturn } from "@/lib/saroh-billing/razorpay-window";
+
+import { BILL_ZONE } from "@/lib/saroh-billing/token-view";
+
 import {
     NOT_FINISHED,
     openRazorpayWindow,
 } from "@/lib/saroh-billing/razorpay-window";
+import { TokenQuoteBody } from "./token-quote-body";
 
 /** U16's words for a yearly plan's packs, when the API sends none. */
 export const PACKS_MONTHLY =
@@ -46,7 +50,11 @@ export function PacksNext({
     onDone: () => void;
 }) {
     const [autopay, setAutopay] = useState<"UPI" | "CARD">("UPI");
-    const summary = quote ? tokenQuoteSummary(quote, {}) : null;
+    const summary = quote
+        ? tokenQuoteSummary(quote, {
+              today: localDateKey(new Date(), BILL_ZONE),
+          })
+        : null;
     const pack = quote ? packToStart(quote) : null;
 
     async function pay(handoffName: string) {
@@ -109,34 +117,8 @@ export function PacksNext({
         >
             {summary ? (
                 <div className="grid gap-2">
-                    <dl className="m-0 overflow-hidden rounded-lg border border-border text-[13px]">
-                        {summary.lines.map((l, i) => (
-                            <div
-                                key={l.label}
-                                // The label keeps its words' width; the amount wraps beside it at 320.
-                                className={cn(
-                                    "grid grid-cols-[fit-content(55%)_minmax(0,1fr)] gap-4 px-3.5 py-2",
-                                    i > 0 && "border-t border-border/70",
-                                )}
-                            >
-                                <dt className="text-pretty text-foreground/80">
-                                    {l.label}
-                                </dt>
-                                <dd className="m-0 text-right tabular-nums">
-                                    {l.value}
-                                </dd>
-                            </div>
-                        ))}
-                    </dl>
-                    {summary.notes.map((n) => (
-                        <p
-                            key={n}
-                            role="note"
-                            className="m-0 text-pretty text-[12.5px] text-foreground/80"
-                        >
-                            {n}
-                        </p>
-                    ))}
+                    {/* The API's message is the description: its autopay line isn't said twice. */}
+                    <TokenQuoteBody summary={{ ...summary, autopay: null }} />
                     {summary.chooses ? (
                         <RadioCards
                             label="How to pay each month"

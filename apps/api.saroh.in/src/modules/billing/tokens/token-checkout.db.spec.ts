@@ -319,6 +319,35 @@ describe("token checkout: start (billing map U7)", () => {
         ).toBe("PENDING");
     });
 
+    it("board 11: a change while the bank confirms autopay is paid once, said as being set up (never 'stays off'); with no setup, it is off", async () => {
+        const b = await freeBusiness();
+        await payAndConfirm(b, await change(b, "b"));
+        const quote = (await checkout.routeQuote(
+            ctxOf(b),
+            { plan: "c", cycle: "month" },
+            NOW,
+        )) as TokenQuoteView;
+        expect(quote.collect).toMatchObject({
+            by: "ONE_TIME",
+            reason: "AUTOPAY_OFF",
+            settingUp: true,
+        });
+        expect(quote.message).toBe(
+            "Paid once now. Your bank is confirming autopay. This can take up to a day.",
+        );
+
+        const { b: off } = await paidJune("b", { tokenMax: null });
+        const plain = (await checkout.routeQuote(
+            ctxOf(off),
+            { plan: "c", cycle: "month" },
+            NOW,
+        )) as TokenQuoteView;
+        expect(plain.collect).toMatchObject({
+            reason: "AUTOPAY_OFF",
+            settingUp: false,
+        });
+    });
+
     it("covers AE2: a pack mid-cycle within the 20,000 token is paid once (7,832, its credit line); no setup; the token untouched", async () => {
         const { b, token } = await paidJune("b");
         const view = await addons.set(ctxOf(b), PACK, 1, NOW);

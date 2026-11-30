@@ -73,6 +73,7 @@ import {
 } from "./invoice-details";
 import { PacksNext } from "./packs-next";
 import { BILLING_HREF } from "./styles";
+import { TokenQuoteBody } from "./token-quote-body";
 import { useCheckoutConfirm } from "./use-checkout-confirm";
 
 /** The plan picked: which, on which cycle, and what the row's button said. */
@@ -575,7 +576,9 @@ export function ChangePlanDialog({
                     </div>
                 ) : null}
 
-                {summary && summary.lines.length > 0 ? (
+                {tokenSummary ? (
+                    <TokenQuoteBody summary={tokenSummary} />
+                ) : summary && summary.lines.length > 0 ? (
                     <dl className="grid gap-0 overflow-hidden rounded-lg border border-border text-[13px]">
                         {summary.lines.map((l, i) => (
                             // The label keeps its own words' width (up to
@@ -617,20 +620,6 @@ export function ChangePlanDialog({
                 ) : null}
 
                 {offerNotes.map((note) => (
-                    <p
-                        key={note}
-                        role="note"
-                        className="text-pretty text-[12.5px] text-foreground/80"
-                    >
-                        {note}
-                    </p>
-                ))}
-                {tokenSummary?.notice ? (
-                    <Notice tone="info" role="note">
-                        <p className="text-pretty">{tokenSummary.notice}</p>
-                    </Notice>
-                ) : null}
-                {tokenSummary?.notes.map((note) => (
                     <p
                         key={note}
                         role="note"
@@ -794,7 +783,9 @@ export function ChangePlanDialog({
                         onClick={onClose}
                         disabled={pending}
                     >
-                        {summary?.confirm ? "Cancel" : "Close"}
+                        {summary?.confirm
+                            ? (tokenSummary?.cancel ?? "Cancel")
+                            : "Close"}
                     </Button>
                     {quoting.state === "failed" ? (
                         <Button

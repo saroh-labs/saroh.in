@@ -59,6 +59,8 @@ export interface TokenQuote {
         stepPaise: number | null;
         reason: CollectReason;
         problem: string | null;
+        /** Paid once only because the bank hasn't confirmed autopay yet (board 11). */
+        settingUp?: boolean;
     } | null;
     offer: { applied: boolean; endsOn: string | null; refusal: string | null };
     coupon: { code: string; applied: boolean; why: string | null } | null;
@@ -85,7 +87,13 @@ export function isTokenQuote(q: unknown): q is TokenQuote {
 export const OFFER_REFUSED =
     "The launch offer has already been used on an account linked to you or your GSTIN, so this plan is at the regular price.";
 
-const day = (key: string) => formatDay(key);
+/** "16 Jul"; the year only when it isn't today's (`today`, India's day). */
+const day = (key: string, today?: string) =>
+    formatDay(key, today ? { today } : {});
+
+/** Board 11's words while the bank confirms autopay (the API's `SETTING_UP_WORDS`). */
+export const SETTING_UP_NOTE =
+    "Paid once now. Your bank is confirming autopay. This can take up to a day.";
 
 function plusDays(key: string, days: number): string {
     const d = new Date(`${key}T00:00:00Z`);
@@ -95,8 +103,16 @@ function plusDays(key: string, days: number): string {
 
 /** The quote's summary, with its notices said in order. */
 export interface TokenQuoteSummary extends QuoteSummary {
-    /** Board 2, 11, 14, 15 and R36: each said under the bill. */
+    /** Board 2, 14, 15 and R36: each said under the bill, as plain text. */
     notes: string[];
+    /** "Next bill · 16 Jul" in its own box under the bill (board 2), when the autopay line doesn't say it. */
+    next: QuoteLine | null;
+    /** How the months after are paid, in its own muted line with a mark (board 2, 11, 15). */
+    autopay: { text: string; mark: "continues" | "raises" | "info" } | null;
+    /** What pauses on the day of a move down or to Free (board 12, 13). */
+    pauses: { on: string; items: string[] } | null;
+    /** The way out: "Cancel", or "Keep ‹plan›" for a move that waits (board 12, 13). */
+    cancel: string;
     /** The way the months after are paid can be chosen (board 2). */
     chooses: { link: boolean } | null;
     /** Nothing to pay: a credit covers it (Confirm, no window). */
@@ -105,7 +121,7 @@ export interface TokenQuoteSummary extends QuoteSummary {
     notice: string | null;
 }
 
-/** The bill's lines, a discount on one item as its own minus line. */
+/** The bill's lines, a discount on one item as its own minus line, GST, then "Total" (board 2). */
 export function quoteLines(q: TokenQuote, currency: string): QuoteLine[] {
     if (!q.bill) return [];
     const out: QuoteLine[] = [];
@@ -137,30 +153,25 @@ export function quoteLines(q: TokenQuote, currency: string): QuoteLine[] {
         });
     }
     out.push({
-        label: "Pay now",
+        label: "Total",
         value: billMoney(q.bill.totals.totalPaise, currency),
     });
-    out.push({
-        label: "New cycle",
-        value: `${day(q.bill.cycleStart)} to ${day(q.bill.cycleLast)}`,
-    });
-    if (q.next?.renewalTotalPaise !== null && q.next) {
-        out.push({
-            label: "Next bill",
-            value: `${billMoney(q.next.renewalTotalPaise, currency)} on ${day(q.next.renewalOn)}`,
-        });
-    }
-    if (q.next?.postOfferFrom && q.next.postOfferTotalPaise !== null) {
-        out.push({
-            label: `From ${day(q.next.postOfferFrom)}`,
-            value: `${textMoney(q.next.postOfferTotalPaise, currency)} a month`,
-        });
-    }
     return out;
 }
 
+/** "New cycle 16 Jun to 15 Jul", under the title (board 2). */
+export function newCycle(q: TokenQuote, today?: string): string | null {
+    return q.bill
+        ? `New cycle ${day(q.bill.cycleStart, today)} to ${day(q.bill.cycleLast, today)}`
+        : null;
+}
+
 /** How the change is collected, in board 2, 11 and 15's words. */
-export function collectNote(q: TokenQuote, currency: string): string | null {
+export function collectNote(
+    q: TokenQuote,
+    currency: string,
+    today?: string,
+): string | null {
     const c = q.collect;
     if (!c || !q.bill) return q.message;
     const total = textMoney(q.bill.totals.totalPaise, currency);
@@ -168,14 +179,16 @@ export function collectNote(q: TokenQuote, currency: string): string | null {
     switch (c.reason) {
         case "WITHIN_STEP":
             return next?.renewalTotalPaise !== null && next
-                ? `Your autopay continues. Next bill ${textMoney(next.renewalTotalPaise, currency)} on ${day(next.renewalOn)}.`
+                ? `Your autopay continues. Next bill ${textMoney(next.renewalTotalPaise, currency)} on ${day(next.renewalOn, today)}.`
                 : "Your autopay continues.";
         case "AUTOPAY_OFF":
-            return "Paid once now. Autopay stays off.";
+            return c.settingUp
+                ? SETTING_UP_NOTE
+                : "Paid once now. Autopay stays off.";
         case "ABOVE_TOP_STEP":
             // R37 (board 15); the token in use is cancelled (README a).
             return next?.renewalTotalPaise !== null && next
-                ? `This brings your monthly bill to ${textMoney(next.renewalTotalPaise, currency)}, above the limit banks allow for autopay. Pay ${total} now. From ${day(next.renewalOn)} we'll email you a bill each month to pay by link.${q.kind === "NEW" ? "" : " Your current autopay stops."}`
+                ? `This brings your monthly bill to ${textMoney(next.renewalTotalPaise, currency)}, above the limit banks allow for autopay. Pay ${total} now. From ${day(next.renewalOn, today)} we'll email you a bill each month to pay by link.${q.kind === "NEW" ? "" : " Your current autopay stops."}`
                 : q.message;
         case null:
             if (c.by !== "SETUP" || c.stepPaise === null) return q.message;
@@ -189,11 +202,15 @@ export function collectNote(q: TokenQuote, currency: string): string | null {
 }
 
 /** The offer, or why it isn't there (R29, R36). */
-export function offerNote(q: TokenQuote, currency: string): string | null {
+export function offerNote(
+    q: TokenQuote,
+    currency: string,
+    today?: string,
+): string | null {
     if (q.offer.refusal) return OFFER_REFUSED;
     if (!q.offer.applied || !q.offer.endsOn) return null;
     const plan = q.bill?.lines.find((l) => l.ref === "plan");
-    const last = day(plusDays(q.offer.endsOn, -1));
+    const last = day(plusDays(q.offer.endsOn, -1), today);
     if (plan?.unitPaise === undefined) return `Offer price until ${last}.`;
     const tax = currency === "INR" ? " + GST" : "";
     return `Offer price until ${last}, then ${textMoney(plan.unitPaise, currency)}${tax} a month.`;
@@ -279,17 +296,25 @@ export function tokenQuoteSummary(
     opts: {
         currentPlan?: string | null;
         currency?: string;
-        /** Today's India day, "YYYY-MM-DD": a move to Free now or later. */
+        /** Today's India day, "YYYY-MM-DD": a move to Free now or later, and no year on this year's days. */
         today?: string;
+        /** A pack's checkout (board 2): "Add 1 products pack". */
+        title?: string;
     },
 ): TokenQuoteSummary {
     const plan = q.plan.name;
     const current = opts.currentPlan ?? "your current plan";
     const cur = q.currency ?? opts.currency ?? PROFILE.sarohPlanMoney.currency;
+    const today = opts.today;
+    const d = (key: string) => day(key, today);
     const base = {
         from: null,
         lines: [] as QuoteLine[],
         notes: [] as string[],
+        next: null,
+        autopay: null,
+        pauses: null,
+        cancel: "Cancel",
         chooses: null,
         free: false,
         notice: null,
@@ -304,50 +329,64 @@ export function tokenQuoteSummary(
         };
     }
     if (q.kind === "SCHEDULED" || q.kind === "TO_FREE") {
-        const on = q.effectiveOn ? day(q.effectiveOn) : null;
+        const on = q.effectiveOn ? d(q.effectiveOn) : null;
         const pauses =
             q.pausesOnMove.length > 0 && on
-                ? [`These pause on ${on}: ${q.pausesOnMove.join(", ")}.`]
-                : [];
-        const today = opts.today ?? null;
-        // Board 12: Free at the cycle's end, or now while a bill is due.
-        const freeLead =
-            q.effectiveOn && today !== null && q.effectiveOn <= today
-                ? `Your open bill is cancelled and you move to ${plan} now.`
-                : q.effectiveOn
-                  ? `${current} stays until ${day(plusDays(q.effectiveOn, -1))}, then ${plan}. Autopay stops now and nothing more is charged. Packs end with the plan. Payments aren't refunded.`
-                  : null;
+                ? { on, items: q.pausesOnMove }
+                : null;
+        const keep = opts.currentPlan ? `Keep ${opts.currentPlan}` : "Cancel";
+        if (q.kind === "TO_FREE") {
+            // Board 12: Free at the cycle's end, or now while a bill is due.
+            const lead =
+                q.effectiveOn && today !== undefined && q.effectiveOn <= today
+                    ? `Your open bill is cancelled and you move to ${plan} now.`
+                    : q.effectiveOn
+                      ? `${current} stays until ${d(plusDays(q.effectiveOn, -1))}, then ${plan}. Autopay stops now and nothing more is charged. Packs end with the plan. Payments aren't refunded.`
+                      : (q.message ??
+                        `You move to ${plan}. Nothing is charged now.`);
+            return {
+                ...base,
+                title: `Choose ${plan}`,
+                lead,
+                pauses,
+                cancel: keep,
+                confirm: `Choose ${plan}`,
+                toPayment: false,
+            };
+        }
+        // Board 13. A yearly plan's move to monthly says the merged bill in the API's words.
+        const lead =
+            q.bill && q.message
+                ? q.message
+                : on
+                  ? `From ${on} you're on ${plan}. Nothing is charged now.`
+                  : (q.message ??
+                    `You move to ${plan}. Nothing is charged now.`);
         return {
             ...base,
-            title:
-                q.kind === "TO_FREE" ? `Move to ${plan}` : `Change to ${plan}`,
-            lead:
-                (q.kind === "TO_FREE" ? freeLead : null) ??
-                q.message ??
-                (on
-                    ? `From ${on} you're on ${plan}. Nothing is charged now.`
-                    : `You move to ${plan}. Nothing is charged now.`),
+            title: `Move to ${plan}`,
+            lead,
             lines: q.bill ? quoteLines(q, cur) : [],
-            notes: pauses,
+            pauses,
             notice: q.notice ?? null,
-            confirm:
-                q.kind === "TO_FREE" ? `Move to ${plan}` : `Change to ${plan}`,
+            cancel: keep,
+            confirm: `Move to ${plan}`,
             toPayment: false,
         };
     }
     const free = q.bill?.totals.totalPaise === 0;
-    const lead = free
-        ? "Nothing to pay. Your new cycle starts today."
-        : q.kind === "CHANGE"
-          ? `This is paid now and starts today. If the payment doesn't go through, nothing changes.`
-          : `${plan}${q.kind === "YEARLY" ? ", yearly," : ""} starts today. If the payment doesn't go through, you stay on ${current}.`;
+    const reason = q.collect?.reason ?? null;
+    const said = collectNote(q, cur, today);
     const notes = [
-        offerNote(q, cur),
-        collectNote(q, cur),
+        offerNote(q, cur, today),
+        q.next?.postOfferFrom && q.next.postOfferTotalPaise !== null
+            ? `From ${d(q.next.postOfferFrom)}: ${textMoney(q.next.postOfferTotalPaise, cur)} a month`
+            : null,
+        free ? "Nothing to pay. Your new cycle starts today." : null,
         q.collect?.problem ?? null,
     ]
         .filter((n): n is string => Boolean(n))
-        .filter((n, i, all) => all.indexOf(n) === i);
+        .filter((n, i, all) => all.indexOf(n) === i && n !== said);
     const collect = q.collect;
     const chooses =
         !free &&
@@ -356,16 +395,40 @@ export function tokenQuoteSummary(
         q.kind !== "YEARLY"
             ? { link: q.kind === "NEW" }
             : null;
+    // Within the step the autopay line says the next bill itself (board 2, 1 and 4).
+    const next =
+        q.next && q.next.renewalTotalPaise !== null && reason !== "WITHIN_STEP"
+            ? {
+                  label: `Next bill · ${d(q.next.renewalOn)}`,
+                  value: billMoney(q.next.renewalTotalPaise, cur),
+              }
+            : null;
+    const raises =
+        collect?.by === "SETUP" && reason === null && q.kind !== "NEW";
     const total = q.bill ? billMoney(q.bill.totals.totalPaise, cur) : "";
     return {
-        title: q.kind === "CHANGE" ? "Add to your plan" : `Change to ${plan}`,
-        from: null,
-        lead,
+        ...base,
+        title:
+            opts.title ??
+            (q.kind === "CHANGE" ? "Add to your plan" : `Change to ${plan}`),
+        lead: newCycle(q, today) ?? "",
         lines: quoteLines(q, cur),
         notes,
+        next,
+        autopay:
+            said && !free
+                ? {
+                      text: said,
+                      mark:
+                          reason === "WITHIN_STEP"
+                              ? "continues"
+                              : raises
+                                ? "raises"
+                                : "info",
+                  }
+                : null,
         chooses,
         free,
-        notice: null,
         confirm: free ? "Confirm" : `Pay ${total}`,
         toPayment: !free,
     };

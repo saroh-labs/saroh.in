@@ -263,6 +263,8 @@ export const billingServer: ServerRead<
                       plan: {
                           ...planShown(plan, tokens),
                           path: "tokens" as const,
+                          // Choose Free is the way out on Saroh's own bills (board 12).
+                          cancel: null,
                       },
                   }
                 : {}),
