@@ -14,6 +14,17 @@ const MARKS = { continues: RefreshCw, raises: ArrowUp, info: Info };
  */
 export function TokenQuoteBody({ summary }: { summary: TokenQuoteSummary }) {
     const Mark = summary.autopay ? MARKS[summary.autopay.mark] : null;
+    // Nothing to draw (a move with nothing pausing): no empty block between the lead and the buttons.
+    if (
+        !summary.lines.length &&
+        !summary.notes.length &&
+        !summary.next &&
+        !summary.autopay &&
+        !summary.notice &&
+        !summary.pauses
+    ) {
+        return null;
+    }
     return (
         <div className="grid gap-3">
             {summary.lines.length > 0 ? (
