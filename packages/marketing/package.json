@@ -186,6 +186,7 @@
         "typecheck": "tsc --noEmit"
     },
     "dependencies": {
+        "@saroh/edition": "workspace:*",
         "@saroh/pricing-catalog": "workspace:*",
         "@saroh/search-pages": "workspace:*",
         "@saroh/templates": "workspace:*",

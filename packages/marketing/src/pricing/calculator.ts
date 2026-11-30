@@ -1,3 +1,5 @@
+import { moneyLocaleOf } from "@saroh/edition";
+
 import { sentenceList } from "../sentence-list";
 
 /**
@@ -111,7 +113,7 @@ export interface QuoteView {
 /** Money as the site shows it: whole units, cents only when there are some. */
 export function calcMoney(minor: number, currency: string): string {
     const cents = minor % 100 !== 0;
-    return new Intl.NumberFormat(currency === "INR" ? "en-IN" : "en-US", {
+    return new Intl.NumberFormat(moneyLocaleOf(currency), {
         style: "currency",
         currency,
         minimumFractionDigits: cents ? 2 : 0,
@@ -120,7 +122,7 @@ export function calcMoney(minor: number, currency: string): string {
 }
 
 function calcCount(n: number, currency: string): string {
-    return n.toLocaleString(currency === "INR" ? "en-IN" : "en-US");
+    return n.toLocaleString(moneyLocaleOf(currency));
 }
 
 /** One line with its tax, rounded half-up on the line (Saroh's bill). */
