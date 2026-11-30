@@ -457,16 +457,29 @@ async function main() {
     const browser = await chromium.launch();
     const failed: string[] = [];
     try {
-        const sessions = new Map<Role, string | undefined>();
+        const sessions = new Map<Role, string | undefined | null>();
         for (const shot of shots) {
             if (shot.supplied) {
                 console.log(`${shot.key}  supplied, kept: ${shot.supplied}`);
                 continue;
             }
-            let storageState = sessions.get(shot.role);
             if (!sessions.has(shot.role)) {
-                storageState = await sessionFor(browser, shot.role);
-                sessions.set(shot.role, storageState);
+                // One role's failed sign-in fails its own shots, not the run.
+                sessions.set(
+                    shot.role,
+                    await sessionFor(browser, shot.role).catch((error) => {
+                        console.error(
+                            `${shot.role}: sign-in failed: ${(error as Error).message}`,
+                        );
+                        return null;
+                    }),
+                );
+            }
+            const storageState = sessions.get(shot.role);
+            if (storageState === null) {
+                failed.push(shot.key);
+                console.error(`${shot.key}: ${shot.role} isn't signed in`);
+                continue;
             }
             const context = await browser.newContext({
                 storageState,
@@ -500,6 +513,13 @@ async function main() {
             } catch (error) {
                 failed.push(shot.key);
                 console.error(`${shot.key}: ${(error as Error).message}`);
+                // The page as it stood; CI uploads /tmp/shots as the artifact.
+                await page
+                    .screenshot({
+                        path: `/tmp/shots/failed/${shot.key}.png`,
+                        fullPage: true,
+                    })
+                    .catch(() => undefined);
             } finally {
                 await context.close();
             }

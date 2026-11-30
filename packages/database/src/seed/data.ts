@@ -105,6 +105,14 @@ export const CALENDAR_ONLY_EMAIL = "tara.calendar@saroh.dev";
 export const FOUNDER_EMAIL = "founder@saroh.dev";
 
 /**
+ * Kiran, who has just signed up: verified, in no business. Help's "Create
+ * your business" shots open Set up Saroh as them, as a first-time owner
+ * sees it (`e2e/marketing-shots`). Seeded on a database on this machine
+ * only (`seed/newcomer.ts`).
+ */
+export const NEWCOMER_EMAIL = "new.owner@saroh.dev";
+
+/**
  * Sam, Saroh staff: a Platform owner on the operator console (admin plan
  * U23), and in no business. The console's browser specs sign in as them
  * (`e2e/tests/admin-*.spec.ts`). Seeded on a database on this machine only
