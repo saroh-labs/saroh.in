@@ -253,16 +253,16 @@ describe("billing-webhook-signatures", () => {
         bad,
         missingSecret,
     });
-    it("warns on one failure, fails on five or any missing secret", async () => {
+    it("warns on bad signatures however many (anyone can post junk), fails only on a missing secret", async () => {
         await expect(webhookSignatures(NOW, read(0, 0))).resolves.toMatchObject(
             { state: "ok" },
         );
         await expect(webhookSignatures(NOW, read(1, 0))).resolves.toMatchObject(
             { state: "warn" },
         );
-        await expect(webhookSignatures(NOW, read(5, 0))).resolves.toMatchObject(
-            { state: "failed" },
-        );
+        await expect(
+            webhookSignatures(NOW, read(500, 0)),
+        ).resolves.toMatchObject({ state: "warn" });
         await expect(webhookSignatures(NOW, read(0, 1))).resolves.toMatchObject(
             { state: "failed" },
         );

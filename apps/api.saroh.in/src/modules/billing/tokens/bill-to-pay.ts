@@ -21,7 +21,7 @@ import {
     enqueueBillingEmail,
 } from "../billing-email.job";
 import { openMonthDueInTx, paymentDueFrom } from "../payment-due";
-import { chargeInFlight } from "./bill-state";
+import { chargeInFlight, heldCollecting } from "./bill-state";
 import {
     ChargeInFlight,
     freezeBillInTx,
@@ -206,7 +206,7 @@ export async function openPaymentDueInTx(
         !bill.payBy ||
         !bill.dueAt ||
         now < bill.payBy ||
-        bill.charges.some(chargeInFlight)
+        bill.charges.some(heldCollecting)
     ) {
         return false;
     }
@@ -271,7 +271,7 @@ export async function lapseDueBillInTx(
         bill.collectBy !== "PAY_LINK" ||
         !bill.dueAt ||
         bill.dueAt > now ||
-        bill.charges.some(chargeInFlight)
+        bill.charges.some(heldCollecting)
     ) {
         return false;
     }

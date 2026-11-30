@@ -49,6 +49,7 @@ import {
     priced,
     yearlyNotSold,
 } from "./token-checkout-rules";
+import { collectingRenewal, openBillsInTx } from "./token-moves";
 import { billView, typedCoupon, yearEndBill } from "./token-one-time";
 import { currentTokenInTx } from "./tokens";
 import type { BillStream } from "./values";
@@ -297,6 +298,7 @@ export async function quoteOf(
         // DEC-114's list (R33), for a move down: filled below.
         pausesOnMove: [],
         message: null,
+        notice: null,
         then: null,
         registeredAddress: details.registeredAddress,
         // A profile is its owner's (R2): only those who change what the business pays see which.
@@ -307,6 +309,14 @@ export async function quoteOf(
     if (r.kind === "SCHEDULED") {
         const end = r.sub?.currentPeriodEnd;
         view.effectiveOn = end ? istDayOf(end) : null;
+        // As `scheduleChangeInTx` lands it: past a renewal already being collected.
+        const collecting = collectingRenewal(
+            await openBillsInTx(prisma, ctx.organizationId),
+        );
+        if (collecting) {
+            view.effectiveOn = istDayOf(collecting.cycleEnd);
+            view.notice = `Your ${day(istDayOf(collecting.cycleStart))} bill is already being collected, so this applies from ${day(view.effectiveOn)}.`;
+        }
         view.message = view.effectiveOn
             ? `From ${day(view.effectiveOn)} you're on ${r.target.name}. Nothing is charged now.`
             : null;

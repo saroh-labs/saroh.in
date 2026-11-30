@@ -7,6 +7,8 @@ import {
     collectNote,
     OFFER_REFUSED,
     offerNote,
+    offerStrike,
+    packToStart,
     quoteLines,
     tokenQuoteSummary,
 } from "./quote-words-tokens";
@@ -791,5 +793,177 @@ describe("a change's quote on Saroh's own bills (U11, boards 2, 15)", () => {
             confirm: "Undo the change",
             toPayment: false,
         });
+    });
+
+    it("board 13: a move down past a bill being collected says so in its own note", () => {
+        const s = tokenQuoteSummary(
+            tq({
+                kind: "SCHEDULED",
+                bill: null,
+                next: null,
+                collect: null,
+                effectiveOn: "2030-08-16",
+                message:
+                    "From 16 Aug 2030 you're on Plan A. Nothing is charged now.",
+                notice: "Your 16 Jul 2030 bill is already being collected, so this applies from 16 Aug 2030.",
+                pausesOnMove: ["1 place"],
+            }),
+            { currentPlan: "Plan B" },
+        );
+        expect(s.notice).toBe(
+            "Your 16 Jul 2030 bill is already being collected, so this applies from 16 Aug 2030.",
+        );
+        expect(s.notes).toEqual(["These pause on 16 Aug 2030: 1 place."]);
+        expect(tokenQuoteSummary(tq(), {}).notice).toBeNull();
+    });
+});
+
+describe("offerStrike: the picker's launch-offer price (U11, board 5)", () => {
+    // Sample catalogue (U3): plan b 11,100, its offer 8,325.
+    const planB = {
+        kind: "CHARGE",
+        ref: "plan",
+        description: "Plan B plan, 16 Jun to 15 Jul 2030",
+        quantity: 1,
+        unitPaise: 11_100,
+        discountPaise: 2_775,
+        taxablePaise: 8_325,
+        gstRateBps: 1_800,
+        amountPaise: 9_824,
+    };
+    const quote = (over: Partial<TokenQuote> = {}): TokenQuote => ({
+        collection: "TOKENS",
+        kind: "NEW",
+        plan: { id: "b", name: "Plan B", version: 3 },
+        cycle: "month",
+        bill: {
+            lines: [planB],
+            totals: { taxPaise: 1_499, totalPaise: 9_824 },
+            cycleStart: "2030-06-16",
+            cycleLast: "2030-07-15",
+        },
+        next: null,
+        collect: null,
+        offer: { applied: true, endsOn: "2030-12-16", refusal: null },
+        coupon: null,
+        effectiveOn: null,
+        pausesOnMove: [],
+        message: null,
+        then: null,
+        ...over,
+    });
+
+    it("a first plan in the offer: the regular price struck, the offer's, and its months", () => {
+        expect(offerStrike(quote(), { months: 6 })).toEqual({
+            was: "₹111",
+            amount: "₹83.25",
+            line: "₹83.25 a month for 6 months, then ₹111 + GST.",
+        });
+    });
+
+    it("a change during the offer says its last day, not the catalogue's months", () => {
+        expect(
+            offerStrike(quote({ kind: "UPGRADE" }), {
+                months: 6,
+                today: "2030-06-16",
+            })?.line,
+        ).toBe("Offer price until 15 Dec, then ₹111 + GST a month.");
+    });
+
+    it("yearly: the first year, then year 2 at the regular price", () => {
+        expect(offerStrike(quote({ cycle: "year" }), { months: 6 })?.line).toBe(
+            "₹83.25 + GST for your first year. Year 2 is ₹111 + GST.",
+        );
+    });
+
+    it("no strike when the offer is refused (R36), not applied, a coupon gave it, or on the old path", () => {
+        expect(
+            offerStrike(
+                quote({
+                    offer: {
+                        applied: false,
+                        endsOn: null,
+                        refusal: OFFER_REFUSED,
+                    },
+                }),
+                { months: 6 },
+            ),
+        ).toBeNull();
+        expect(
+            offerStrike(
+                quote({
+                    offer: { applied: false, endsOn: null, refusal: null },
+                }),
+                { months: 6 },
+            ),
+        ).toBeNull();
+        expect(
+            offerStrike(
+                quote({ coupon: { code: "SAMPLE", applied: true, why: null } }),
+                { months: 6 },
+            ),
+        ).toBeNull();
+        expect(
+            offerStrike(
+                quote({
+                    bill: {
+                        lines: [
+                            {
+                                ...planB,
+                                discountPaise: 0,
+                                taxablePaise: 11_100,
+                            },
+                        ],
+                        totals: { taxPaise: 1_998, totalPaise: 13_098 },
+                        cycleStart: "2030-06-16",
+                        cycleLast: "2030-07-15",
+                    },
+                }),
+                { months: 6 },
+            ),
+        ).toBeNull();
+        // The old path's quote has no `collection: "TOKENS"`.
+        expect(
+            offerStrike(
+                { kind: "UPGRADE", payNowTotalPaise: 100 },
+                { months: 6 },
+            ),
+        ).toBeNull();
+        expect(offerStrike(null, { months: 6 })).toBeNull();
+    });
+});
+
+describe("packToStart (U16 Y3b)", () => {
+    it("the first held pack at its quantity; none without a pack line", () => {
+        const q = {
+            collection: "TOKENS",
+            kind: "CHANGE",
+            plan: { id: "b", name: "Plan B", version: 3 },
+            cycle: "month",
+            bill: {
+                lines: [
+                    {
+                        kind: "CHARGE",
+                        ref: "more-things",
+                        description: "More things × 2",
+                        quantity: 2,
+                        amountPaise: 7_788,
+                    },
+                ],
+                totals: { taxPaise: 1_188, totalPaise: 7_788 },
+                cycleStart: "2030-10-01",
+                cycleLast: "2030-10-31",
+            },
+            next: null,
+            collect: null,
+            offer: { applied: false, endsOn: null, refusal: null },
+            coupon: null,
+            effectiveOn: null,
+            pausesOnMove: [],
+            message: null,
+            then: null,
+        } satisfies TokenQuote;
+        expect(packToStart(q)).toEqual({ addonId: "more-things", quantity: 2 });
+        expect(packToStart({ ...q, bill: null })).toBeNull();
     });
 });

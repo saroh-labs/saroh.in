@@ -11,7 +11,8 @@ interface EditionRequest {
 
 /**
  * The business a route's path names, for the params that name one across the
- * console. A BillingAction has no relation, so it reads its `organizationId`.
+ * console, Saroh's own bills and adjustments included. A BillingAction has no
+ * relation, so it reads its `organizationId`.
  */
 async function editionBehindPath(
     params: Record<string, string | undefined>,
@@ -23,6 +24,8 @@ async function editionBehindPath(
         actionId,
         domainId,
         leadId,
+        billId,
+        adjustmentId,
     } = params;
     const edition = { select: { edition: true } } as const;
     if (organizationId) {
@@ -60,6 +63,21 @@ async function editionBehindPath(
             select: { edition: true },
         });
         return row?.edition;
+    }
+    // Saroh's own bills and their adjustments (U10's controls).
+    if (billId) {
+        const row = await prisma.sarohBill.findUnique({
+            where: { id: billId },
+            select: { organization: edition },
+        });
+        return row?.organization.edition;
+    }
+    if (adjustmentId) {
+        const row = await prisma.sarohBillAdjustment.findUnique({
+            where: { id: adjustmentId },
+            select: { organization: edition },
+        });
+        return row?.organization.edition;
     }
     if (actionId) {
         const action = await prisma.billingAction.findUnique({

@@ -7,6 +7,8 @@ import { useCallback, useRef, useState } from "react";
 import { afterSettingsSave } from "@/lib/query/invalidate";
 import { confirmCheckoutAction } from "@/lib/saroh-billing/billing-actions";
 import type { ConfirmResult } from "@/lib/saroh-billing/plan-view";
+import type { TokenQuote } from "@/lib/saroh-billing/quote-words-tokens";
+import { isTokenQuote } from "@/lib/saroh-billing/quote-words-tokens";
 import type { WindowReturn } from "@/lib/saroh-billing/razorpay-window";
 
 /** How a confirm is going: asking, still waiting for Razorpay, or settled. */
@@ -23,6 +25,13 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export function useCheckoutConfirm(planName: string) {
     const [phase, setPhase] = useState<ConfirmPhase>("idle");
     const busy = useRef(false);
+    // The payment the API offers next (U16: a yearly plan's packs), read once.
+    const next = useRef<TokenQuote | null>(null);
+    const takeNext = useCallback(() => {
+        const quote = next.current;
+        next.current = null;
+        return quote;
+    }, []);
 
     const confirm = useCallback(
         async (
@@ -44,6 +53,12 @@ export function useCheckoutConfirm(planName: string) {
                             ? (res.data.plan?.name ?? planName)
                             : planName;
                         if (state === "completed") {
+                            const then = res.ok ? res.data.next : null;
+                            next.current =
+                                then?.kind === "ADDONS" &&
+                                isTokenQuote(then.quote)
+                                    ? then.quote
+                                    : null;
                             // Saroh's own bills say it in their words (board 11).
                             showSuccess(
                                 (res.ok ? res.data.message : null) ??
@@ -75,5 +90,5 @@ export function useCheckoutConfirm(planName: string) {
         [planName],
     );
 
-    return { phase, confirm };
+    return { phase, confirm, takeNext };
 }

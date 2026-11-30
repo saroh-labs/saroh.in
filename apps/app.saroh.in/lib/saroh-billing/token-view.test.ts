@@ -190,6 +190,30 @@ describe("tokenNotes: one note per true state (U11, board 7)", () => {
         expect(rest.map((n) => n.kind)).toEqual(["addonBillToPay"]);
     });
 
+    it("a card the bank wouldn't take for autopay: board 7's note in place of 'Autopay is off'", () => {
+        const off = {
+            state: "OFF",
+            canCharge: false,
+            replacing: false,
+        } as const;
+        const next = tokens({
+            plan: bill({ autopay: off }),
+            token: null,
+            cardRefused: true,
+        });
+        expect(tokenNotes(next, opts)).toMatchObject([
+            {
+                kind: "setUpAutopay",
+                lead: "This card can't be used for autopay. You've paid for this month; set up autopay with UPI or another card before 16 Jul.",
+                action: { label: "Set up autopay" },
+            },
+        ]);
+        // Without it, the plain off note.
+        expect(
+            words(tokens({ plan: bill({ autopay: off }), token: null })),
+        ).toBe("Autopay is off. Set it up, or pay each bill when we email it.");
+    });
+
     it("the offer ending, with the regular price before GST", () => {
         const next = tokens({
             plan: bill({

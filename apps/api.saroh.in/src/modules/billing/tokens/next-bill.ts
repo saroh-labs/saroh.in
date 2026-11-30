@@ -59,6 +59,12 @@ export interface NextBills {
     plan: NextBill | null;
     addons: NextBill | null;
     token: AutopayToken | null;
+    /**
+     * Board 7's "Card can't do autopay" (U9 GAP-9): no token, and the last
+     * setup was a card the bank rejected after its first payment paid a
+     * bill whose cycle is still running.
+     */
+    cardRefused: boolean;
 }
 
 type Db = Pick<
@@ -79,7 +85,13 @@ export async function nextBillOf(
     });
     const collection = collectionOf(sub);
     if (!sub || sub.status === "CANCELLED" || collection !== "TOKENS") {
-        return { collection, plan: null, addons: null, token: null };
+        return {
+            collection,
+            plan: null,
+            addons: null,
+            token: null,
+            cardRefused: false,
+        };
     }
     const merge =
         sub.billingCycle === "year" && sub.pendingPlan?.interval === "month";
@@ -113,12 +125,48 @@ export async function nextBillOf(
                   now,
               )
             : null;
+    const token = await autopayTokenOf(db, organizationId);
     return {
         collection,
         plan,
         addons,
-        token: await autopayTokenOf(db, organizationId),
+        token,
+        cardRefused: token
+            ? false
+            : await cardRefusedOf(db, organizationId, now),
     };
+}
+
+/** Exported for its unit test. */
+export async function cardRefusedOf(
+    db: Db,
+    organizationId: string,
+    now: Date,
+): Promise<boolean> {
+    const last = await db.sarohMandate.findFirst({
+        where: { organizationId },
+        orderBy: { createdAt: "desc" },
+        select: {
+            status: true,
+            method: true,
+            failureReason: true,
+            setupBillId: true,
+        },
+    });
+    // Saroh's own reasons (`setup_*`: replaced, abandoned, expired) aren't the bank's no.
+    if (
+        last?.status !== "FAILED" ||
+        last.method !== "CARD" ||
+        !last.setupBillId ||
+        (last.failureReason ?? "").startsWith("setup_")
+    ) {
+        return false;
+    }
+    const paid = await db.sarohBill.findUnique({
+        where: { id: last.setupBillId },
+        select: { status: true, cycleEnd: true },
+    });
+    return paid?.status === "PAID" && paid.cycleEnd > now;
 }
 
 async function autopayTokenOf(

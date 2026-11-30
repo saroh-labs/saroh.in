@@ -57,10 +57,11 @@ import { SAROH_TIMEZONE } from "../saroh-invoice-terms";
 import { SarohInvoicesService } from "../saroh-invoices.service";
 import { applyBillCaptureInTx } from "./bill-capture";
 import type { BillStanding } from "./bill-state";
-import { billStanding, chargeInFlight } from "./bill-state";
+import { billStanding, chargeInFlight, heldCollecting } from "./bill-state";
 import { emailOnceInTx, renewalAtOf, toPayLinkInTx } from "./bill-to-pay";
 import type { NextBills } from "./next-bill";
 import { nextBillOf } from "./next-bill";
+import { limitPaymentStarts, paymentStartLimiter } from "./payment-starts";
 import { CheckoutRefused, plainRefusal } from "./token-checkout-rules";
 import { afterBillCaptured, queueCommission } from "./token-confirm";
 import { enqueueTokenSettleInTx } from "./token-job-queue";
@@ -170,6 +171,9 @@ export class BillPayService {
             PAYS_PER_WINDOW,
             PAY_WINDOW_MS,
         ),
+        /** Signed-in Pay now, per business (`payment-starts.ts`). */
+        @Optional()
+        private readonly startLimiter: WindowLimiter = paymentStartLimiter(),
     ) {}
 
     private tokens(): BillingTokenCapability {
@@ -233,6 +237,7 @@ export class BillPayService {
         now = new Date(),
     ): Promise<PayHandoff> {
         authorize(ctx, "billing:manage");
+        await limitPaymentStarts(this.startLimiter, ctx.organizationId, now);
         await assertSarohKeeps(ctx, now);
         if (!input.setUpAutopay) {
             return this.startPay(ctx.organizationId, billId, now);
@@ -271,7 +276,7 @@ export class BillPayService {
             await lockSubInTx(tx, ctx.organizationId);
             const open = await openBillsInTx(tx, ctx.organizationId);
             const busy = open.find(
-                (b) => b.kind === "RENEWAL" && b.charges.some(chargeInFlight),
+                (b) => b.kind === "RENEWAL" && b.charges.some(heldCollecting),
             );
             if (busy) throw collecting(busy);
             const { current } = await currentTokenInTx(tx, ctx.organizationId);
@@ -306,13 +311,16 @@ export class BillPayService {
 
     private async billByToken(
         token: string,
+        now: Date,
     ): Promise<SarohBill & { charges: SarohCharge[] }> {
         const bill = await prisma.sarohBill.findUnique({
             where: { payLinkHash: hashPayToken(token) },
             include: { charges: true },
         });
-        // Every miss looks the same: unknown and retired links alike.
-        if (!bill) throw new NotFoundException("This link has ended.");
+        // Every miss looks the same: unknown, retired and long-closed links alike.
+        if (!bill || payLinkRetired(bill, now)) {
+            throw new NotFoundException("This link has ended.");
+        }
         return bill;
     }
 
@@ -324,7 +332,7 @@ export class BillPayService {
         if (!(await this.readLimiter.take(callerHash ?? hashPayToken(token)))) {
             throw tooMany();
         }
-        const bill = await this.billByToken(token);
+        const bill = await this.billByToken(token, now);
         const org = await prisma.organization.findUniqueOrThrow({
             where: { id: bill.organizationId },
             select: { name: true },
@@ -334,7 +342,7 @@ export class BillPayService {
                 ? "PAID"
                 : bill.status !== "OPEN" || !bill.dueAt || now >= bill.dueAt
                   ? "CLOSED"
-                  : bill.charges.some(heldBy)
+                  : bill.charges.some(heldCollecting)
                     ? "COLLECTING"
                     : "OPEN";
         return {
@@ -359,7 +367,7 @@ export class BillPayService {
         if (!(await this.payLimiter.take(callerHash ?? hashPayToken(token)))) {
             throw tooMany();
         }
-        const bill = await this.billByToken(token);
+        const bill = await this.billByToken(token, now);
         if (bill.status !== "OPEN" || !bill.dueAt || now >= bill.dueAt) {
             throw new GoneException("This link has ended.");
         }
@@ -379,7 +387,7 @@ export class BillPayService {
         if (!(await this.payLimiter.take(callerHash ?? hashPayToken(token)))) {
             throw tooMany();
         }
-        const bill = await this.billByToken(token);
+        const bill = await this.billByToken(token, now);
         // Only this bill's own order: another bill's is refused.
         const charge = bill.charges.find(
             (c) => c.providerOrderId === body.razorpay_order_id,
@@ -498,7 +506,7 @@ export class BillPayService {
                     "checkout-bill",
                 );
             }
-            if (bill.charges.some(heldBy)) throw collecting(bill);
+            if (bill.charges.some(heldCollecting)) throw collecting(bill);
             if (!bill.dueAt || now >= bill.dueAt) {
                 throw refused(
                     "This bill can't be paid any more.",
@@ -736,17 +744,6 @@ export class BillPayService {
 }
 
 /**
- * Held "being collected": a charge in flight, but not Pay now's own setup
- * order still open, which the payer may finish, retry or replace.
- */
-function heldBy(charge: { kind: string; status: string }): boolean {
-    const ownSetup =
-        charge.kind === "SETUP" &&
-        (charge.status === "CREATED" || charge.status === "ORDERED");
-    return chargeInFlight(charge) && !ownSetup;
-}
-
-/**
  * Pay and set up autopay fits this bill (U8 `PayBillDto`): rupees, a
  * monthly bill, its autopay step covering its own total (U15 S9: Razorpay
  * refuses a first payment above the token's max), and a phone for a card.
@@ -779,6 +776,28 @@ export function assertSetupFits(
     if (method === "CARD" && !hasPhone) {
         throw new CheckoutRefused("CARD_NEEDS_PHONE");
     }
+}
+
+/** How long a closed bill's link still answers ("This bill is paid."). */
+export const PAY_LINK_AFTER_CLOSE_MS = 7 * DAY_MS;
+
+/**
+ * A pay link stops naming the business, the amount and the dates a week
+ * after its bill was paid or closed (security review, 30 Nov 2026): it
+ * answers as an unknown link does. EXPIRED has no stamp of its own, so its
+ * last update stands in.
+ */
+export function payLinkRetired(
+    bill: Pick<
+        SarohBill,
+        "status" | "paidAt" | "voidedAt" | "lapsedAt" | "updatedAt"
+    >,
+    now: Date,
+): boolean {
+    if (bill.status === "OPEN") return false;
+    const closed =
+        bill.paidAt ?? bill.voidedAt ?? bill.lapsedAt ?? bill.updatedAt;
+    return now.getTime() - closed.getTime() > PAY_LINK_AFTER_CLOSE_MS;
 }
 
 function tooMany(): HttpException {

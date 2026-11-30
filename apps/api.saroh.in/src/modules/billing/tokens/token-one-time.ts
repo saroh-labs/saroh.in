@@ -35,9 +35,16 @@ export async function typedCoupon(
 /** A frozen or quoted bill as the checkout shows it. */
 export function billView(pb: PeriodBill): NonNullable<TokenQuoteView["bill"]> {
     return {
+        // The plan line's regular price and discount draw the picker's strike (U11).
         lines: pb.lines.map((l) => ({
             kind: l.kind,
+            ref: l.ref,
             description: l.description,
+            quantity: l.quantity,
+            unitPaise: l.unitPaise,
+            discountPaise: l.discountPaise,
+            taxablePaise: l.taxablePaise,
+            gstRateBps: l.gstRateBps,
             amountPaise: l.amountPaise,
         })),
         totals: pb.totals,

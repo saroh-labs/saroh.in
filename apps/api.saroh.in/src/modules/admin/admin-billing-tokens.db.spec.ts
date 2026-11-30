@@ -839,6 +839,23 @@ describe("GET …/tokens: the token billing read", () => {
         expect(theirs.adjustments.map((a) => a.amountPaise)).toEqual([700]);
     });
 
+    it("names SAME_GSTIN when only a GSTIN ties another person's paid business to this one", async () => {
+        // A sample GSTIN of this run's own; two owners and two billing profiles.
+        const gstin = `29AAAAA${String(Date.now()).slice(-4)}A1ZY`;
+        const first = await monthlyOnTokens(plan(), {}, { gstin });
+        const second = await monthlyOnTokens(plan(), {}, { gstin });
+        expect(second.ownerUserId).not.toBe(first.ownerUserId);
+        expect(second.billingProfileId).not.toBe(first.billingProfileId);
+
+        const read = await tokenBillingOf(
+            await staffUser(),
+            second.organizationId,
+            ist("2030-07-10"),
+        );
+        expect(read.offer).toBeNull();
+        expect(read.refusedBy).toBe("SAME_GSTIN");
+    });
+
     it("answers the old path's collection with nulls; an insider's actions are off with the reason", async () => {
         const old = await monthlyOnTokens(plan(), {
             collection: "SUBSCRIPTIONS",

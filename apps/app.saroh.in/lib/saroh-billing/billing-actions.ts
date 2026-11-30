@@ -425,15 +425,25 @@ export async function checkCouponAction(
     return first ?? { ok: false, error: QUOTE_FAILED };
 }
 
-/** Hold this many of an add-on; zero removes it. */
+/**
+ * Hold this many of an add-on; zero removes it. `autopay` (Saroh's own
+ * bills) is how a pack that makes a new bill is paid each month after.
+ */
 export async function setAddonAction(
     addonId: unknown,
     quantity: unknown,
     orgId?: string,
+    autopay?: unknown,
 ): Promise<ApiResult<AddonsView>> {
     if (orgId) {
-        return writeAsOrg(orgId, () => setAddonAction(addonId, quantity));
+        return writeAsOrg(orgId, () =>
+            setAddonAction(addonId, quantity, undefined, autopay),
+        );
     }
+    const way =
+        autopay === "UPI" || autopay === "CARD" || autopay === "OFF"
+            ? autopay
+            : undefined;
     if (typeof addonId !== "string" || !ADDON_ID.test(addonId)) {
         return { ok: false, error: ADDON_FAILED };
     }
@@ -448,7 +458,12 @@ export async function setAddonAction(
         await send<AddonsView>(
             `/billing/addons/${encodeURIComponent(addonId)}`,
             ADDON_FAILED,
-            { method: "PUT", body: JSON.stringify({ quantity }) },
+            {
+                method: "PUT",
+                body: JSON.stringify(
+                    way ? { quantity, autopay: way } : { quantity },
+                ),
+            },
         ),
     );
 }

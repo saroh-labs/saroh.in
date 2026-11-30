@@ -32,6 +32,7 @@ const row = (over: Partial<PickerRow> & { planId: string }): PickerRow => ({
     name: `Plan ${over.planId.toUpperCase()}`,
     price: "₹111 a month + GST",
     amount: "₹111",
+    was: null,
     per: "a month + GST",
     what: `For ${over.planId.toUpperCase()}.`,
     offer: null,
@@ -134,6 +135,24 @@ describe("PlanChooser", () => {
         expect(html).toMatch(
             /href="https:\/\/[^"]+\/pricing"[^>]*>Compare everything on the pricing page/,
         );
+    });
+
+    it("strikes the regular price before the launch offer's, and none on a card without one (board 5)", () => {
+        const html = chooser([
+            rows[0],
+            row({
+                planId: "c",
+                amount: "₹83.25",
+                was: "₹111",
+                offer: "₹83.25 a month for 6 months, then ₹111 + GST.",
+                cta: { label: "Upgrade to Plan C", iso: null, primary: true },
+            }),
+        ]);
+        const [a, c] = cards(html);
+        expect(c).toMatch(/<s [^>]*>.*Regular price.*₹111<\/s>/);
+        expect(c).toMatch(/text-\[32px\][^>]*>₹83\.25</);
+        expect(c).toContain("₹83.25 a month for 6 months, then ₹111 + GST.");
+        expect(a).not.toContain("<s ");
     });
 
     it("says where the business stands under a plan given for a while", () => {

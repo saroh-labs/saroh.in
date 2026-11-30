@@ -289,7 +289,8 @@ Health has seven rows for Saroh's own bills (`billing/billing-health.ts`):
 `billing-webhook-signatures` and `billing-webhooks-quiet`. Every hour a
 failed row emails `SAROH_BILLING_ALERT_EMAILS` (`billing/billing-alert.ts`,
 once an hour per row, claimed in Redis or memory), so a missing webhook
-secret is told hourly; the money check's breaches are emailed once a day,
+secret is told hourly; bad webhook signatures only warn, however many, since
+anyone can post to the public webhook URL; the money check's breaches are emailed once a day,
 and a capture whose follow-up step failed (`saroh_after_capture_failed`)
 once an hour. Unset, nothing is emailed and `billing_alert_no_recipients`
 is logged. The log lines, all ids and counts, never an amount, VPA, phone

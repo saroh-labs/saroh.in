@@ -86,3 +86,19 @@ export function chargeInFlight(charge: {
     ]);
     return autopay.has(charge.kind) && OPEN_STATUSES.has(charge.status);
 }
+
+/**
+ * Held "being collected" for the payer's own moves (Pay now, the pay link,
+ * Turn off autopay, payment due and lapse): a charge in flight, but not Pay
+ * and set up autopay's own SETUP order still open, which the payer may
+ * finish, retry or replace. The check job abandons it within a day.
+ */
+export function heldCollecting(charge: {
+    kind: string;
+    status: string;
+}): boolean {
+    const ownSetup =
+        charge.kind === "SETUP" &&
+        (charge.status === "CREATED" || charge.status === "ORDERED");
+    return chargeInFlight(charge) && !ownSetup;
+}

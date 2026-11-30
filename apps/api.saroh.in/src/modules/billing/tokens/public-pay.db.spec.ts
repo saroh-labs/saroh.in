@@ -15,6 +15,7 @@ import { installCatalogue } from "../../../../test/fixtures/token-bills";
 import type { RenewalWorld } from "../../../../test/fixtures/token-renewals";
 import {
     ist,
+    liveToken,
     monthlyOnTokens,
     RENEWAL,
     renewalBills,
@@ -190,7 +191,7 @@ describe("a Saroh bill's public pay link (billing map U8, R35)", () => {
             where: { id: bill.id },
             data: {
                 status: "VOID",
-                voidedAt: new Date(),
+                voidedAt: ist("2030-07-09", 3),
                 voidReason: "PLAN_ENDED",
             },
         });
@@ -199,6 +200,10 @@ describe("a Saroh bill's public pay link (billing map U8, R35)", () => {
         ).resolves.toMatchObject({
             status: "CLOSED",
         });
+        // A week after it closed, the link names nothing: as an unknown one.
+        await expect(
+            pay.publicView(token, "caller", ist("2030-07-17")),
+        ).rejects.toMatchObject({ status: 404 });
     });
 
     it("the limiter refuses a burst", async () => {
@@ -460,5 +465,40 @@ describe("Pay and set up autopay in one step (billing map U8 PayBillDto)", () =>
         await expect(
             pay.payBill(ctxOf(b), bill.id, {}, at),
         ).resolves.toMatchObject({ amountPaise: bill.totalPaise });
+    });
+
+    it("the payer's own open setup doesn't hold Turn off autopay (F2)", async () => {
+        const b = await monthlyOnTokens(rows.get("b:month")!);
+        // A token below the bill: the renewal is a bill to pay, autopay still on.
+        await liveToken(w, b, 5_000);
+        const now = ist("2030-07-09", 1);
+        w.setNow(now);
+        await w.sweep.sweep(now);
+        const [bill] = await renewalBills(b.organizationId);
+        expect(bill).toMatchObject({ collectBy: "PAY_LINK" });
+        const at = ist("2030-07-12");
+        const setup = await pay.payBill(
+            ctxOf(b),
+            bill!.id,
+            { setUpAutopay: true, method: "UPI" },
+            at,
+        );
+        expect(
+            await prisma.sarohCharge.findUniqueOrThrow({
+                where: { providerOrderId: setup.orderId },
+            }),
+        ).toMatchObject({ kind: "SETUP", status: "ORDERED" });
+
+        await expect(pay.turnOffAutopay(ctxOf(b), at)).resolves.toEqual({
+            ok: true,
+        });
+        expect(
+            await prisma.sarohMandate.count({
+                where: {
+                    organizationId: b.organizationId,
+                    cancelReason: "CUSTOMER",
+                },
+            }),
+        ).toBe(1);
     });
 });

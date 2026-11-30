@@ -207,7 +207,17 @@ export interface TokenQuoteView {
     plan: { id: string; name: string; version: number };
     cycle: "month" | "year";
     bill: {
-        lines: { kind: string; description: string; amountPaise: number }[];
+        lines: {
+            kind: string;
+            ref: string;
+            description: string;
+            quantity: number;
+            unitPaise: number;
+            discountPaise: number;
+            taxablePaise: number;
+            gstRateBps: number;
+            amountPaise: number;
+        }[];
         totals: SarohBillTotals;
         cycleStart: IstDay;
         cycleLast: IstDay;
@@ -232,6 +242,11 @@ export interface TokenQuoteView {
     pausesOnMove: string[];
     /** The one line the checkout says about this change (COPY). */
     message: string | null;
+    /**
+     * Board 13: a move down asked while the next bill is already being
+     * collected waits one cycle more, said in its own note.
+     */
+    notice: string | null;
     /**
      * The second payment of this visit (U16 Y3): a monthly plan's packs
      * move to their own monthly bill, quoted here, paid straight after.

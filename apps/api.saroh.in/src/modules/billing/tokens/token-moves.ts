@@ -52,6 +52,25 @@ export const openBillsInTx = (tx: Tx, organizationId: string) =>
         orderBy: { createdAt: "asc" },
     });
 
+/**
+ * The plan's renewal bill whose charge is with Razorpay: a change at the
+ * cycle start can't touch it, so it lands on the cycle after (board 13).
+ */
+export function collectingRenewal<
+    B extends {
+        kind: string;
+        stream: string;
+        charges: { kind: string; status: string }[];
+    },
+>(open: B[]): B | undefined {
+    return open.find(
+        (b) =>
+            b.kind === "RENEWAL" &&
+            b.stream === "PLAN" &&
+            b.charges.some(chargeInFlight),
+    );
+}
+
 /** Autopay ends for this business: the current token marked, a setup failed. */
 export async function endTokensInTx(
     tx: Tx,
@@ -113,11 +132,8 @@ export async function scheduleChangeInTx(
         now,
         await renewalChooserInTx(tx, organizationId, now),
     );
-    const collecting = (await openBillsInTx(tx, organizationId)).find(
-        (b) =>
-            b.kind === "RENEWAL" &&
-            b.stream === "PLAN" &&
-            b.charges.some(chargeInFlight),
+    const collecting = collectingRenewal(
+        await openBillsInTx(tx, organizationId),
     );
     if (collecting) return istDayOf(collecting.cycleEnd);
     return sub.currentPeriodEnd ? istDayOf(sub.currentPeriodEnd) : null;
@@ -135,11 +151,8 @@ export async function cancelPendingInTx(
     now: Date,
 ): Promise<void> {
     const sub = await lockSubInTx(tx, organizationId);
-    const collecting = (await openBillsInTx(tx, organizationId)).find(
-        (b) =>
-            b.kind === "RENEWAL" &&
-            b.stream === "PLAN" &&
-            b.charges.some(chargeInFlight),
+    const collecting = collectingRenewal(
+        await openBillsInTx(tx, organizationId),
     );
     if (collecting) {
         throw new RenewalInFlight(istDayOf(collecting.cycleStart));

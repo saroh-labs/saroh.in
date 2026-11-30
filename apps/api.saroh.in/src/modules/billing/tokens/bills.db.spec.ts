@@ -102,6 +102,31 @@ describe("freezeBillInTx (billing map U4)", () => {
         );
     });
 
+    it("another person's business with the same GSTIN: the offer is refused as SAME_GSTIN", async () => {
+        const free = rows.get("a:month")!;
+        // A sample GSTIN of this run's own, so no other spec's business shares it; two
+        // owners and two billing profiles, so only the GSTIN ties them.
+        const gstin = `29AAAAA${String(Date.now()).slice(-4)}A1ZY`;
+        const one = await tokenBusiness({ planRowId: free, gstin });
+        const two = await tokenBusiness({ planRowId: free, gstin });
+        expect(two.ownerUserId).not.toBe(one.ownerUserId);
+        const first = (organizationId: string) =>
+            freeze({
+                organizationId,
+                kind: "FIRST",
+                stream: "PLAN",
+                target: { planId: "b", cycle: "month", addons: [] },
+            });
+        const held = await first(one.organizationId);
+        expect(held.bill.holdsOfferId).not.toBeNull();
+        expect(held.offerRefusal).toBeNull();
+
+        const refused = await first(two.organizationId);
+        expect(refused.offerRefusal).toEqual({ rule: "SAME_GSTIN" });
+        expect(refused.bill.holdsOfferId).toBeNull();
+        expect(refused.bill.totalPaise).toBe(13_098);
+    });
+
     it("a change while a renewal is collected is refused with its date; an open renewal without a charge is voided", async () => {
         const { b } = await paidJuneBusiness(rows.get("b:month")!);
         const autopay = await renewal(b.organizationId, () => ({

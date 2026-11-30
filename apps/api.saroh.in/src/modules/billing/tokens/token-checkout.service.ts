@@ -34,6 +34,7 @@ import {
 import { CommissionQueue } from "../../commission/commission-queue";
 import { assertWorkspaceWrite } from "../../organizations/organization-lifecycle.gate";
 import { allows } from "../../organizations/organization-policy";
+import type { WindowLimiter } from "../../rate-limits/shared-window";
 import { istDayOf, istStartOf } from "../bill-dates";
 import { BillingCustomers } from "../billing-customer";
 import type { BillingDetailsSent } from "../billing-details";
@@ -67,6 +68,7 @@ import { assertSarohSells } from "../saroh-bills";
 import { SarohInvoicesService } from "../saroh-invoices.service";
 import { applyFreeBillInTx } from "./bill-capture";
 import { freezeBillInTx } from "./bills";
+import { limitPaymentStarts, paymentStartLimiter } from "./payment-starts";
 import type { AutopaySetUpView } from "./token-autopay";
 import { setUpAutopay } from "./token-autopay";
 import type {
@@ -128,6 +130,9 @@ export class TokenCheckoutService {
         private readonly invoices: SarohInvoicesService,
         @Optional() private readonly audit?: AuditService,
         @Optional() private readonly commission?: CommissionQueue,
+        /** A plan change or a pack that makes an order, per business (`payment-starts.ts`). */
+        @Optional()
+        private readonly startLimiter: WindowLimiter = paymentStartLimiter(),
     ) {
         this.customers = new BillingCustomers(providers, this.logger);
     }
@@ -453,6 +458,7 @@ export class TokenCheckoutService {
     ): Promise<TokenChangeResult> {
         const { organizationId } = ctx;
         const { now } = s;
+        await limitPaymentStarts(this.startLimiter, organizationId, now);
         const { kind, stream, cycle, addons } = billOf(r);
         const catalog = await catalogueOfVersion(prisma, r.row.version);
         const steps = catalog ? autopayStepsOf(catalog) : [];

@@ -1,7 +1,8 @@
 import { PROFILE } from "@/lib/edition";
 import { formatDay } from "@/lib/format/datetime";
 
-import { billMoney, textMoney } from "./money";
+import { billMoney, planMoney, plusTax, textMoney } from "./money";
+import type { OfferStrike } from "./plan-view";
 import type { QuoteLine, QuoteSummary } from "./quote-words";
 
 /**
@@ -64,6 +65,8 @@ export interface TokenQuote {
     effectiveOn: string | null;
     pausesOnMove: string[];
     message: string | null;
+    /** Board 13: a move down that waits a cycle more, past a bill being collected. */
+    notice?: string | null;
     then: TokenQuote | null;
     /** The currency of every amount (Saroh's plan money on this edition). */
     currency?: string;
@@ -98,6 +101,8 @@ export interface TokenQuoteSummary extends QuoteSummary {
     chooses: { link: boolean } | null;
     /** Nothing to pay: a credit covers it (Confirm, no window). */
     free: boolean;
+    /** Board 13: the move waits past a bill already being collected. */
+    notice: string | null;
 }
 
 /** The bill's lines, a discount on one item as its own minus line. */
@@ -194,6 +199,81 @@ export function offerNote(q: TokenQuote, currency: string): string | null {
     return `Offer price until ${last}, then ${textMoney(plan.unitPaise, currency)}${tax} a month.`;
 }
 
+/**
+ * The pack a packs bill quoted after a yearly plan's payment is started
+ * with (U16 Y3b): the add-ons `PUT` of one held pack at its quantity makes
+ * the first monthly bill for every pack held. Null when none is quoted.
+ */
+export function packToStart(
+    q: TokenQuote,
+): { addonId: string; quantity: number } | null {
+    const pack = q.bill?.lines.find(
+        (l) =>
+            l.kind === "CHARGE" &&
+            l.ref !== undefined &&
+            l.ref !== "plan" &&
+            l.ref !== "credit" &&
+            (l.quantity ?? 0) > 0,
+    );
+    return pack?.ref && pack.quantity
+        ? { addonId: pack.ref, quantity: pack.quantity }
+        : null;
+}
+
+/**
+ * The picker's strike for one plan, from the API's quote for it: only on
+ * the token path, only when the plan line carries the launch offer's
+ * discount, and never when the offer is refused (R36) or a coupon gave the
+ * discount. `months`: the catalogue offer's length, said only to a business
+ * starting its first paid plan; any other is told the offer's last day.
+ */
+export function offerStrike(
+    q: unknown,
+    opts: { months: number | null; today?: string },
+): OfferStrike | null {
+    if (!isTokenQuote(q) || q.offer.refusal || !q.offer.applied) return null;
+    if (q.coupon?.applied) return null;
+    const line = q.bill?.lines.find((l) => l.ref === "plan");
+    if (
+        line?.quantity !== 1 ||
+        line.unitPaise === undefined ||
+        line.taxablePaise === undefined ||
+        (line.discountPaise ?? 0) <= 0
+    ) {
+        return null;
+    }
+    const was = planMoney(line.unitPaise);
+    const amount = planMoney(line.taxablePaise);
+    const tax = plusTax();
+    if (q.cycle === "year") {
+        return {
+            was,
+            amount,
+            line: `${amount}${tax} for your first year. Year 2 is ${was}${tax}.`,
+        };
+    }
+    if (q.kind === "NEW" && opts.months) {
+        return {
+            was,
+            amount,
+            line: `${amount} a month for ${opts.months} months, then ${was}${tax}.`,
+        };
+    }
+    const last = q.offer.endsOn
+        ? formatDay(
+              plusDays(q.offer.endsOn, -1),
+              opts.today ? { today: opts.today } : {},
+          )
+        : null;
+    return {
+        was,
+        amount,
+        line: last
+            ? `Offer price until ${last}, then ${was}${tax} a month.`
+            : `Offer price, then ${was}${tax} a month.`,
+    };
+}
+
 export function tokenQuoteSummary(
     q: TokenQuote,
     opts: {
@@ -212,6 +292,7 @@ export function tokenQuoteSummary(
         notes: [] as string[],
         chooses: null,
         free: false,
+        notice: null,
     };
     if (q.kind === "NONE") {
         return {
@@ -248,6 +329,7 @@ export function tokenQuoteSummary(
                     : `You move to ${plan}. Nothing is charged now.`),
             lines: q.bill ? quoteLines(q, cur) : [],
             notes: pauses,
+            notice: q.notice ?? null,
             confirm:
                 q.kind === "TO_FREE" ? `Move to ${plan}` : `Change to ${plan}`,
             toPayment: false,
@@ -283,6 +365,7 @@ export function tokenQuoteSummary(
         notes,
         chooses,
         free,
+        notice: null,
         confirm: free ? "Confirm" : `Pay ${total}`,
         toPayment: !free,
     };

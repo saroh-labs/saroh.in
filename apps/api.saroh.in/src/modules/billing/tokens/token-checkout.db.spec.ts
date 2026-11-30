@@ -744,6 +744,53 @@ describe("token checkout: changes that charge nothing (billing map U7)", () => {
         ).toMatchObject({ isCurrent: true });
     });
 
+    it("board 13: a downgrade asked while the renewal is being collected is quoted, and lands, a cycle later", async () => {
+        const { b } = await paidJune("c", { tokenMax: 40_000 });
+        const renewal = await prisma.$transaction((tx) =>
+            freezeBillInTx(
+                tx,
+                {
+                    organizationId: b.organizationId,
+                    kind: "RENEWAL",
+                    stream: "PLAN",
+                    now: NOW,
+                },
+                () => ({
+                    collectBy: "PAY_LINK",
+                    payLinkReason: "AUTOPAY_OFF",
+                    dueAt: istStartOf("2030-07-08"),
+                }),
+            ),
+        );
+        await prisma.sarohCharge.create({
+            data: {
+                organizationId: b.organizationId,
+                billId: renewal.bill.id,
+                kind: "PAY_LINK",
+                status: "DEBITING",
+                key: `sb_${renewal.bill.id}_1`,
+                attempt: 1,
+                amountPaise: renewal.bill.totalPaise,
+                currency: "INR",
+            },
+        });
+        const quote = (await checkout.routeQuote(
+            ctxOf(b),
+            { plan: "b", cycle: "month" },
+            NOW,
+        )) as TokenQuoteView;
+        expect(quote).toMatchObject({
+            kind: "SCHEDULED",
+            effectiveOn: "2030-08-01",
+            notice: "Your 1 Jul 2030 bill is already being collected, so this applies from 1 Aug 2030.",
+        });
+        expect(quote.message).toMatch(/^From 1 Aug 2030 you're on /);
+        await expect(change(b, "b")).resolves.toMatchObject({
+            kind: "SCHEDULED",
+            effectiveOn: "2030-08-01",
+        });
+    });
+
     it("a removal: pending, and the open renewal bill re-frozen with the lower holdings", async () => {
         const { b } = await paidJune("b");
         await prisma.subscriptionAddon.create({

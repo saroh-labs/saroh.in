@@ -38,7 +38,10 @@ import {
     endingAddonsNote,
     quoteSummary,
 } from "@/lib/saroh-billing/quote-words";
-import type { TokenQuoteSummary } from "@/lib/saroh-billing/quote-words-tokens";
+import type {
+    TokenQuote,
+    TokenQuoteSummary,
+} from "@/lib/saroh-billing/quote-words-tokens";
 import {
     isTokenQuote,
     tokenQuoteSummary,
@@ -68,6 +71,7 @@ import {
     InvoiceDetailsFields,
     needsDetails,
 } from "./invoice-details";
+import { PacksNext } from "./packs-next";
 import { BILLING_HREF } from "./styles";
 import { useCheckoutConfirm } from "./use-checkout-confirm";
 
@@ -157,9 +161,13 @@ export function ChangePlanDialog({
     // Paying: hidden while Razorpay's window is up (a dialog over it would
     // trap its focus), then back to say it's confirming.
     const [paying, setPaying] = useState<"no" | "away" | "confirming">("no");
-    const { phase, confirm: confirmPaid } = useCheckoutConfirm(
-        picked?.name ?? "",
-    );
+    const {
+        phase,
+        confirm: confirmPaid,
+        takeNext,
+    } = useCheckoutConfirm(picked?.name ?? "");
+    // U16 Y1, Y3: a yearly plan paid, its packs' first monthly bill offered next.
+    const [packs, setPacks] = useState<TokenQuote | null>(null);
     const [answer, setAnswer] = useState<Answer | null>(null);
     const [dropped, setDropped] = useState<{
         code: string;
@@ -357,6 +365,11 @@ export function ChangePlanDialog({
                         const state = await confirmPaid(8, undefined, returned);
                         if (state !== "waiting") {
                             setPaying("no");
+                            const next = takeNext();
+                            if (state === "completed" && next) {
+                                setPacks(next);
+                                return;
+                            }
                             onClose();
                             onChanged();
                         }
@@ -428,6 +441,19 @@ export function ChangePlanDialog({
             if (returnTo) window.history.replaceState(null, "", returnTo);
             window.location.assign(res.data.authorisationUrl);
         });
+    }
+
+    if (packs) {
+        return (
+            <PacksNext
+                quote={packs}
+                onDone={() => {
+                    setPacks(null);
+                    onClose();
+                    onChanged();
+                }}
+            />
+        );
     }
 
     if (paying === "confirming") {
@@ -584,6 +610,11 @@ export function ChangePlanDialog({
                         {note}
                     </p>
                 ))}
+                {tokenSummary?.notice ? (
+                    <Notice tone="info" role="note">
+                        <p className="text-pretty">{tokenSummary.notice}</p>
+                    </Notice>
+                ) : null}
                 {tokenSummary?.notes.map((note) => (
                     <p
                         key={note}

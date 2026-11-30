@@ -343,12 +343,8 @@ export async function webhookSignatures(
             summary: `${n(missingSecret)} refused in the last hour because the webhook secret isn't set on this API.`,
         };
     }
-    if (bad >= 5) {
-        return {
-            state: "failed",
-            summary: `${n(bad)} refused for a bad signature in the last hour.`,
-        };
-    }
+    // Anyone can post junk to the public webhook URL, so a bad signature
+    // only warns: failing would email the alert list every hour forever.
     if (bad >= 1) {
         return {
             state: "warn",

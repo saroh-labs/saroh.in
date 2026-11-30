@@ -715,6 +715,43 @@ describe("pickerRows", () => {
         ]);
     });
 
+    it("strikes the regular price beside the launch offer's, only where a strike is given (U11, board 5)", () => {
+        const rows = pickerRows({
+            catalog: CATALOG,
+            subscription: sub(),
+            cycle: "month",
+            trials: new Set(),
+            strikes: new Map([
+                [
+                    "c",
+                    {
+                        was: "₹222",
+                        amount: "₹166.50",
+                        line: "₹166.50 a month for 6 months, then ₹222 + GST.",
+                    },
+                ],
+            ]),
+        });
+        expect(rows.map((r) => [r.was, r.amount, r.offer])).toEqual([
+            [null, "₹0", null],
+            [null, "₹111", null],
+            [
+                "₹222",
+                "₹166.50",
+                "₹166.50 a month for 6 months, then ₹222 + GST.",
+            ],
+        ]);
+        // No strikes (the old path, or the offer refused): the regular prices, unstruck.
+        expect(
+            pickerRows({
+                catalog: CATALOG,
+                subscription: sub(),
+                cycle: "month",
+                trials: new Set(),
+            }).map((r) => r.was),
+        ).toEqual([null, null, null]);
+    });
+
     it("shows every line of a plan, not the first few", () => {
         const many = parseCatalog({
             ...CATALOG,

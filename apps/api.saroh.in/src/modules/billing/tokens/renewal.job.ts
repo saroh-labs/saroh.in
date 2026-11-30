@@ -614,8 +614,8 @@ export class RenewalSweepHandler {
     }
 
     /**
-     * Before a bill lapses or opens its payment due (U9): a one-time or
-     * pay-link order still ORDERED is asked about, so a payer who paid while
+     * Before a bill lapses or opens its payment due (U9): a one-time,
+     * pay-link or Pay now setup order still ORDERED is asked about, so a payer who paid while
      * the webhook was lost is never told "due". Never throws.
      */
     private async settleOrdered(billId: string, now: Date): Promise<void> {
@@ -623,7 +623,8 @@ export class RenewalSweepHandler {
             where: {
                 billId,
                 status: "ORDERED",
-                kind: { in: ["ONE_TIME", "PAY_LINK"] },
+                // SETUP: Pay and set up autopay's own order no longer holds the bill.
+                kind: { in: ["ONE_TIME", "PAY_LINK", "SETUP"] },
             },
         });
         if (ordered === 0) return;

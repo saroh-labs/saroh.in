@@ -2,6 +2,7 @@ import {
     assertBillTransition,
     billStanding,
     chargeInFlight,
+    heldCollecting,
 } from "./bill-state";
 import { BILL_STATUSES, CHARGE_KINDS, CHARGE_STATUSES } from "./values";
 
@@ -107,6 +108,30 @@ describe("chargeInFlight", () => {
         );
         expect(chargeInFlight({ kind: "SETUP", status: "ORDERED" })).toBe(true);
         expect(chargeInFlight({ kind: "ONE_TIME", status: "ORDERED" })).toBe(
+            false,
+        );
+    });
+});
+
+describe("heldCollecting (F2: the payer's own setup doesn't hold the bill)", () => {
+    it("Pay and set up autopay's own open SETUP order is not being collected", () => {
+        expect(heldCollecting({ kind: "SETUP", status: "CREATED" })).toBe(
+            false,
+        );
+        expect(heldCollecting({ kind: "SETUP", status: "ORDERED" })).toBe(
+            false,
+        );
+    });
+
+    it("a setup or debit the provider is debiting, or hasn't answered, still is", () => {
+        expect(heldCollecting({ kind: "SETUP", status: "DEBITING" })).toBe(
+            true,
+        );
+        expect(heldCollecting({ kind: "SETUP", status: "UNKNOWN" })).toBe(true);
+        expect(
+            heldCollecting({ kind: "RENEWAL_DEBIT", status: "ORDERED" }),
+        ).toBe(true);
+        expect(heldCollecting({ kind: "PAY_LINK", status: "ORDERED" })).toBe(
             false,
         );
     });

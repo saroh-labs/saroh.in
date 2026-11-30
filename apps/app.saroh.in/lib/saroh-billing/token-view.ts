@@ -83,6 +83,8 @@ export interface NextBills {
     plan: NextBill | null;
     addons: NextBill | null;
     token?: AutopayToken | null;
+    /** The last setup was a card the bank rejected after it paid this cycle (board 7). */
+    cardRefused?: boolean;
 }
 
 // ── Words ──────────────────────────────────────────────────────────────
@@ -231,7 +233,9 @@ export function tokenNotes(
             out.push(
                 note(
                     "setUpAutopay",
-                    "Autopay is off. Set it up, or pay each bill when we email it.",
+                    next.cardRefused
+                        ? `This card can't be used for autopay. You've paid for this month; set up autopay with UPI or another card before ${day}.`
+                        : "Autopay is off. Set it up, or pay each bill when we email it.",
                     "info",
                     setUp,
                 ),

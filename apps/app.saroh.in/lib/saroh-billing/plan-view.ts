@@ -291,6 +291,11 @@ export interface ConfirmResult {
      * on" before the bank confirms.
      */
     message?: string | null;
+    /**
+     * Saroh's own bills (U16 Y1, Y3): after a yearly plan's payment, its
+     * held packs' first monthly bill, offered straight away.
+     */
+    next?: { kind: "ADDONS"; quote: unknown } | null;
 }
 
 const per = (cycle: Cycle) => (cycle === "year" ? "a year" : "a month");
@@ -831,6 +836,16 @@ export interface PlanCta {
     primary: boolean;
 }
 
+/** A plan card's launch-offer price (board 5, U11): the regular price struck beside it. */
+export interface OfferStrike {
+    /** The regular price, struck. */
+    was: string;
+    /** The offer price, in the card's large type. */
+    amount: string;
+    /** Under the price: how long the offer price lasts. */
+    line: string;
+}
+
 /** One plan of the plan picker: a card. */
 export interface PickerRow {
     planId: string;
@@ -839,6 +854,8 @@ export interface PickerRow {
     price: string;
     /** The same, in two sizes: "₹111", then "a month + GST" ("" on ₹0). */
     amount: string;
+    /** The regular price, struck beside `amount` when the launch offer prices it (board 5). */
+    was: string | null;
     per: string;
     /** Who it's for: the catalogue's one line. */
     what: string;
@@ -933,6 +950,8 @@ export function pickerRows(input: {
     quotes?: ReadonlyMap<string, RowQuote>;
     /** A change already made that waits for its date. */
     waiting?: WaitingMove | null;
+    /** The launch offer's price per plan on this cycle (token path, `offerStrike`). */
+    strikes?: ReadonlyMap<string, OfferStrike>;
     /** The clock, for "is that date still ahead". */
     now?: Date;
 }): PickerRow[] {
@@ -1021,6 +1040,7 @@ export function pickerRows(input: {
                 ? null
                 : timing;
         const pricePaise = planPricePaise(catalog, p, cycle);
+        const strike = free ? undefined : input.strikes?.get(p.id);
         const scheduled = awaited && !givenId ? awaited.iso : null;
         const quiet = (label: string): PlanCta => ({
             label: later ? `${label} from ` : label,
@@ -1060,15 +1080,19 @@ export function pickerRows(input: {
             price: free
                 ? planMoney(0)
                 : `${priceWords(pricePaise, cycle)}${plusTax()}`,
-            amount: free ? planMoney(0) : planMoney(pricePaise),
+            amount: free
+                ? planMoney(0)
+                : (strike?.amount ?? planMoney(pricePaise)),
+            was: strike?.was ?? null,
             per: free ? "" : `${per(cycle)}${plusTax()}`,
             what: p.tagline,
-            offer:
-                firstPaise > 0
-                    ? `First month ${planMoney(firstPaise)}${plusTax()}`
-                    : trialDays
-                      ? `${trialDays}-day free trial`
-                      : null,
+            offer: strike
+                ? strike.line
+                : firstPaise > 0
+                  ? `First month ${planMoney(firstPaise)}${plusTax()}`
+                  : trialDays
+                    ? `${trialDays}-day free trial`
+                    : null,
             current,
             cta,
             scheduled,
