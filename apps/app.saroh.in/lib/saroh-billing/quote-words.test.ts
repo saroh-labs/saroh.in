@@ -568,7 +568,7 @@ describe("a change's quote on Saroh's own bills (U11, boards 2, 15)", () => {
                 {
                     kind: "CHARGE",
                     ref: "more-things",
-                    description: "More things × 1, 16 Jun to 15 Jul 2030",
+                    description: "More things × 1, 16 Jun to 15 Jul",
                     quantity: 1,
                     unitPaise: 3_300,
                     discountPaise: 825,
@@ -580,7 +580,7 @@ describe("a change's quote on Saroh's own bills (U11, boards 2, 15)", () => {
                     kind: "CREDIT",
                     ref: "credit",
                     description:
-                        "Credit for unused days, 16 Jun to 30 Jun 2030 (invoice SA/30-31/00012)",
+                        "Credit for unused days, 16 Jun to 30 Jun (invoice SA/30-31/00012)",
                     quantity: 1,
                     unitPaise: 0,
                     discountPaise: 0,
@@ -618,7 +618,7 @@ describe("a change's quote on Saroh's own bills (U11, boards 2, 15)", () => {
     it("a credit prints with its minus and its invoice number; the offer is its own minus line", () => {
         const lines = quoteLines(tq(), "INR");
         expect(lines).toContainEqual({
-            label: "Credit for unused days, 16 Jun to 30 Jun 2030 (invoice SA/30-31/00012)",
+            label: "Credit for unused days, 16 Jun to 30 Jun (invoice SA/30-31/00012)",
             value: "−₹6.00",
         });
         expect(lines).toContainEqual({
@@ -823,7 +823,7 @@ describe("offerStrike: the picker's launch-offer price (U11, board 5)", () => {
     const planB = {
         kind: "CHARGE",
         ref: "plan",
-        description: "Plan B plan, 16 Jun to 15 Jul 2030",
+        description: "Plan B, 16 Jun to 15 Jul",
         quantity: 1,
         unitPaise: 11_100,
         discountPaise: 2_775,

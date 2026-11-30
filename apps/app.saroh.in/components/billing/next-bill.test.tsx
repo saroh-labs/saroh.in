@@ -21,7 +21,7 @@ describe("NextBillCard (U11, board 1)", () => {
     it("the bill line by line: the offer struck, GST, the total, and how it's paid", () => {
         const [html] = draw();
         expect(html).toContain("Next bill · 16 Jul");
-        expect(html).toContain("Plan B plan, 16 Jul to 15 Aug 2030");
+        expect(html).toContain("Plan B, 16 Jul to 15 Aug");
         expect(html).toMatch(/<s[^>]*>.*₹111\.00<\/s>₹83\.25/);
         expect(html).toContain("GST (18%)");
         expect(html).toContain("₹98.24");
@@ -38,7 +38,7 @@ describe("NextBillCard (U11, board 1)", () => {
                             kind: "CREDIT",
                             ref: "credit",
                             description:
-                                "Credit for unused days, 16 Jun to 30 Jun 2030 (invoice SA/30-31/00012)",
+                                "Credit for unused days, 16 Jun to 30 Jun (invoice SA/30-31/00012)",
                             discountPaise: 0,
                             taxablePaise: -4_463,
                             amountPaise: -5_266,

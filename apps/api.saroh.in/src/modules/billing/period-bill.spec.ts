@@ -137,7 +137,7 @@ describe("periodBill (billing map U4)", () => {
                 taxPaise: -750,
                 creditedInvoiceId: "inv-june",
                 description:
-                    "Credit for unused days, 16 Jun to 30 Jun 2030 (invoice SA/30-31/0001)",
+                    "Credit for unused days, 16 Jun to 30 Jun (invoice SA/30-31/0001)",
             });
             expect(bill.totals).toMatchObject({
                 creditPaise: 4_163,
@@ -163,10 +163,19 @@ describe("periodBill (billing map U4)", () => {
                 reason: null,
             });
             expect(line(bill, "plan")?.description).toBe(
-                "Plan B plan, 16 Jun to 15 Jul 2030",
+                "Plan B, 16 Jun to 15 Jul",
             );
             expect(line(bill, PACK)?.description).toBe(
-                "More things × 1, 16 Jun to 15 Jul 2030",
+                "More things × 1, 16 Jun to 15 Jul",
+            );
+        });
+
+        it("a month across the new year carries the year on its last day only (board 11)", () => {
+            const bill = periodBill(
+                input({ cycleStart: "2030-12-30", anchorDay: 30 }),
+            );
+            expect(line(bill, "plan")?.description).toBe(
+                "Plan B, 30 Dec to 29 Jan 2031",
             );
         });
 
@@ -362,7 +371,7 @@ describe("periodBill (billing map U4)", () => {
                 unitPaise: 99_900,
                 discountPaise: 11_100,
                 taxablePaise: 88_800,
-                description: "Plan B plan, yearly, 1 Apr 2030 to 31 Mar 2031",
+                description: "Plan B yearly, 1 Apr 2030 to 31 Mar 2031",
             });
             expect(bill.totals).toMatchObject({
                 taxPaise: 15_984,
