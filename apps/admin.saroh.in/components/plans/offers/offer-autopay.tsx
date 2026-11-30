@@ -7,6 +7,8 @@ import {
     catalogMoney,
 } from "@saroh/pricing-catalog";
 import { Button } from "@saroh/ui/button";
+import { IconButton } from "@saroh/ui/icon-button";
+import { Plus, X } from "lucide-react";
 import { useMemo } from "react";
 
 import { planCurrencySign } from "@/lib/plan-money";
@@ -83,60 +85,57 @@ export function OfferAutopay() {
                         plan picks its step in its sheet; a plan that
                         doesn&apos;t takes the lowest.
                     </span>
-                    {steps.map((paise, i) => (
-                        <div
-                            // Steps have no id of their own; their place is it.
-                            key={i}
-                            className="flex flex-wrap items-center gap-2 text-[12.5px] text-muted-foreground"
-                        >
-                            Step {i + 1}
-                            <span>{planCurrencySign()}</span>
-                            <RupeesField
-                                aria-label={`Autopay step ${i + 1}`}
-                                paise={paise}
-                                disabled={!canEdit}
-                                className="w-28"
-                                onPaise={(v) =>
-                                    setSteps(
-                                        steps.map((x, j) => (j === i ? v : x)),
-                                    )
-                                }
-                            />
-                            {canEdit ? (
-                                <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="sm"
-                                    onClick={() =>
+                    {/* Board BT9: each step a field with its ×, then Add a step, wrapping. */}
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                        {steps.map((paise, i) => (
+                            <span
+                                // Steps have no id of their own; their place is it.
+                                key={i}
+                                className="inline-flex items-center gap-1"
+                            >
+                                <RupeesField
+                                    aria-label={`Autopay step ${i + 1}`}
+                                    paise={paise}
+                                    disabled={!canEdit}
+                                    className="w-24"
+                                    onPaise={(v) =>
                                         setSteps(
-                                            steps.filter((_, j) => j !== i),
+                                            steps.map((x, j) =>
+                                                j === i ? v : x,
+                                            ),
                                         )
                                     }
-                                >
-                                    Remove
-                                    <span className="sr-only">
-                                        {" "}
-                                        step {i + 1}
-                                    </span>
-                                </Button>
-                            ) : null}
-                        </div>
-                    ))}
-                    {canEdit && steps.length < MAX_STEPS ? (
-                        <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            className="justify-self-start"
-                            // A new step starts at the top one; the operator
-                            // raises it (no amount is written into the console).
-                            onClick={() =>
-                                setSteps([...steps, steps.at(-1) ?? 0])
-                            }
-                        >
-                            Add a step
-                        </Button>
-                    ) : null}
+                                />
+                                {canEdit ? (
+                                    <IconButton
+                                        label={`Remove step ${i + 1}`}
+                                        icon={<X />}
+                                        variant="ghost"
+                                        onClick={() =>
+                                            setSteps(
+                                                steps.filter((_, j) => j !== i),
+                                            )
+                                        }
+                                    />
+                                ) : null}
+                            </span>
+                        ))}
+                        {canEdit && steps.length < MAX_STEPS ? (
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                // A new step starts at the top one; the operator
+                                // raises it (no amount is written into the console).
+                                onClick={() =>
+                                    setSteps([...steps, steps.at(-1) ?? 0])
+                                }
+                            >
+                                <Plus aria-hidden />
+                                Add a step
+                            </Button>
+                        ) : null}
+                    </div>
                 </section>
             ) : null}
             {problems.map((m) => (

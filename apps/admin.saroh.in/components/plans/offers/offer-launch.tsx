@@ -1,12 +1,12 @@
 "use client";
 
 import type { CatalogOffer } from "@saroh/pricing-catalog";
-import { planYearlySold } from "@saroh/pricing-catalog";
+import { planYearlySold, regularYearlyPaise } from "@saroh/pricing-catalog";
 import { Button } from "@saroh/ui/button";
 import { DatePicker } from "@saroh/ui/date-picker";
 import { useId, useMemo } from "react";
 
-import { planCurrencySign, planTaxed } from "@/lib/plan-money";
+import { planCurrencySign, planMoney, planTaxed } from "@/lib/plan-money";
 import { useDraft } from "../draft-store";
 import { errorsByPath } from "../plans/catalog-edits";
 import { fieldClass, RupeesField, WholeField } from "./number-field";
@@ -55,7 +55,7 @@ export function OfferLaunch() {
     const err = (path: string) => errors.get(`offer.${path}`);
 
     return (
-        <OfferCard label="Launch offer">
+        <OfferCard label="Launch offer" className="p-5">
             <span className="flex items-center gap-2 font-semibold">
                 Launch offer
                 <ChangedDot on={changed} />
@@ -81,99 +81,31 @@ export function OfferLaunch() {
                 </Button>
             ) : (
                 <div className="grid gap-3">
-                    <label className="grid gap-1 text-[12.5px] font-medium">
-                        Offer name (id)
-                        <input
-                            value={offer.id}
-                            disabled={!canEdit}
-                            aria-invalid={!!err("id")}
-                            aria-describedby={`${id}-id-err`}
-                            onChange={(e) =>
-                                change((o) => {
-                                    o.id = e.target.value;
-                                })
-                            }
-                            className={fieldClass}
-                        />
-                        <Problem id={`${id}-id-err`} text={err("id")} />
-                    </label>
-                    {offerablePlans(catalog).map((p) => {
-                        const entry = offer.plans[p.id] as
-                            CatalogOffer["plans"][string] | undefined;
-                        const yearly = planYearlySold(catalog, p.id);
-                        const at = (f: string) =>
-                            err(`plans.${p.id}.${f}`) ?? err(`plans.${p.id}`);
-                        return (
-                            <div key={p.id} className="grid gap-1">
-                                <span className="text-[12.5px] font-semibold">
-                                    {p.name}
-                                </span>
-                                <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-muted-foreground">
-                                    <span aria-hidden>Monthly offer price</span>
-                                    {planCurrencySign()}
-                                    <RupeesField
-                                        aria-label={`${p.name} monthly offer price${before}`}
-                                        paise={entry?.monthlyPaise ?? 0}
-                                        disabled={!canEdit}
-                                        className="w-24"
-                                        onPaise={(v) =>
-                                            change((o) =>
-                                                setOfferPrice(
-                                                    o,
-                                                    p.id,
-                                                    "month",
-                                                    v,
-                                                ),
-                                            )
-                                        }
-                                    />
-                                    {yearly ? (
-                                        <>
-                                            <span aria-hidden>
-                                                Yearly offer price
-                                            </span>
-                                            {planCurrencySign()}
-                                            <RupeesField
-                                                aria-label={`${p.name} yearly offer price${before}`}
-                                                paise={entry?.yearlyPaise ?? 0}
-                                                disabled={!canEdit || !entry}
-                                                className="w-24"
-                                                onPaise={(v) =>
-                                                    change((o) =>
-                                                        setOfferPrice(
-                                                            o,
-                                                            p.id,
-                                                            "year",
-                                                            v,
-                                                        ),
-                                                    )
-                                                }
-                                            />
-                                        </>
-                                    ) : null}
-                                </div>
-                                <Problem
-                                    id={`${id}-${p.id}-err`}
-                                    text={
-                                        at("monthlyPaise") ?? at("yearlyPaise")
-                                    }
-                                />
-                            </div>
-                        );
-                    })}
-                    <span className="text-[12px] text-muted-foreground">
-                        Prices are before tax; 0 is no offer on that plan. A
-                        yearly offer price needs a monthly one.
-                    </span>
-                    <div className="flex flex-wrap gap-4">
-                        <label className="grid gap-1 text-[12.5px] font-medium">
+                    {/* Board BT9: the offer's four facts on one row, then its prices by plan. */}
+                    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(180px,100%),1fr))] gap-3">
+                        <label className="grid content-start gap-1 text-[12.5px] font-medium">
+                            Offer name (id)
+                            <input
+                                value={offer.id}
+                                disabled={!canEdit}
+                                aria-invalid={!!err("id")}
+                                aria-describedby={`${id}-id-err`}
+                                onChange={(e) =>
+                                    change((o) => {
+                                        o.id = e.target.value;
+                                    })
+                                }
+                                className={fieldClass}
+                            />
+                            <Problem id={`${id}-id-err`} text={err("id")} />
+                        </label>
+                        <label className="grid content-start gap-1 text-[12.5px] font-medium">
                             Off add-ons (%)
                             <WholeField
                                 value={offer.addonPercentOff}
                                 min={0}
                                 max={90}
                                 disabled={!canEdit}
-                                className="w-20"
                                 onValue={(n) =>
                                     change((o) => {
                                         o.addonPercentOff = n;
@@ -181,14 +113,13 @@ export function OfferLaunch() {
                                 }
                             />
                         </label>
-                        <label className="grid gap-1 text-[12.5px] font-medium">
+                        <label className="grid content-start gap-1 text-[12.5px] font-medium">
                             Months
                             <WholeField
                                 value={offer.months}
                                 min={1}
                                 max={24}
                                 disabled={!canEdit}
-                                className="w-20"
                                 onValue={(n) =>
                                     change((o) => {
                                         o.months = n;
@@ -196,7 +127,7 @@ export function OfferLaunch() {
                                 }
                             />
                         </label>
-                        <div className="grid gap-1 text-[12.5px] font-medium">
+                        <div className="grid content-start gap-1 text-[12.5px] font-medium">
                             <label htmlFor={`${id}-last`}>
                                 Last day to sign up
                             </label>
@@ -212,7 +143,7 @@ export function OfferLaunch() {
                                 disabled={!canEdit}
                                 aria-describedby={`${id}-last-err`}
                                 aria-invalid={!!err("lastSignupDay")}
-                                className="h-[30px] w-[9.5rem] rounded-[7px] border-border-strong bg-card px-2 text-[13px]"
+                                className="h-[30px] w-full rounded-[7px] border-border-strong bg-card px-2 text-[13px]"
                             />
                             <Problem
                                 id={`${id}-last-err`}
@@ -220,6 +151,145 @@ export function OfferLaunch() {
                             />
                         </div>
                     </div>
+                    <div className="overflow-x-auto rounded-[10px] border border-border">
+                        <table className="w-full min-w-[560px] border-collapse text-[13px]">
+                            <thead>
+                                <tr className="border-b border-border text-left text-[11px] uppercase tracking-[0.06em] text-muted-foreground">
+                                    <th
+                                        scope="col"
+                                        className="px-4 py-2.5 font-semibold"
+                                    >
+                                        Plan
+                                    </th>
+                                    <th
+                                        scope="col"
+                                        className="px-4 py-2.5 font-semibold"
+                                    >
+                                        Regular, a month
+                                    </th>
+                                    <th
+                                        scope="col"
+                                        className="px-4 py-2.5 font-semibold"
+                                    >
+                                        Monthly offer price (
+                                        {planCurrencySign()})
+                                    </th>
+                                    <th
+                                        scope="col"
+                                        className="px-4 py-2.5 font-semibold"
+                                    >
+                                        Yearly offer price ({planCurrencySign()}
+                                        )
+                                    </th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {offerablePlans(catalog).map((p, i) => {
+                                    const entry = offer.plans[p.id] as
+                                        | CatalogOffer["plans"][string]
+                                        | undefined;
+                                    const yearly = planYearlySold(
+                                        catalog,
+                                        p.id,
+                                    );
+                                    const at = (f: string) =>
+                                        err(`plans.${p.id}.${f}`) ??
+                                        err(`plans.${p.id}`);
+                                    const problem =
+                                        at("monthlyPaise") ?? at("yearlyPaise");
+                                    return (
+                                        <tr
+                                            key={p.id}
+                                            className={
+                                                i > 0
+                                                    ? "border-t border-border/70"
+                                                    : undefined
+                                            }
+                                        >
+                                            <th
+                                                scope="row"
+                                                className="px-4 py-2.5 text-left font-semibold"
+                                            >
+                                                {p.name}
+                                            </th>
+                                            <td className="px-4 py-2.5 tabular-nums text-foreground/80">
+                                                {planMoney(p.pricePaise)}
+                                            </td>
+                                            <td className="px-4 py-2.5 align-top">
+                                                <RupeesField
+                                                    aria-label={`${p.name} monthly offer price${before}`}
+                                                    paise={
+                                                        entry?.monthlyPaise ?? 0
+                                                    }
+                                                    disabled={!canEdit}
+                                                    aria-invalid={!!problem}
+                                                    aria-describedby={`${id}-${p.id}-err`}
+                                                    className="w-28"
+                                                    onPaise={(v) =>
+                                                        change((o) =>
+                                                            setOfferPrice(
+                                                                o,
+                                                                p.id,
+                                                                "month",
+                                                                v,
+                                                            ),
+                                                        )
+                                                    }
+                                                />
+                                                <Problem
+                                                    id={`${id}-${p.id}-err`}
+                                                    text={problem}
+                                                />
+                                            </td>
+                                            <td className="px-4 py-2.5">
+                                                {yearly ? (
+                                                    <span className="flex flex-wrap items-center gap-2 text-[12.5px] text-muted-foreground">
+                                                        <RupeesField
+                                                            aria-label={`${p.name} yearly offer price${before}`}
+                                                            paise={
+                                                                entry?.yearlyPaise ??
+                                                                0
+                                                            }
+                                                            disabled={
+                                                                !canEdit ||
+                                                                !entry
+                                                            }
+                                                            className="w-28"
+                                                            onPaise={(v) =>
+                                                                change((o) =>
+                                                                    setOfferPrice(
+                                                                        o,
+                                                                        p.id,
+                                                                        "year",
+                                                                        v,
+                                                                    ),
+                                                                )
+                                                            }
+                                                        />
+                                                        of{" "}
+                                                        {planMoney(
+                                                            regularYearlyPaise(
+                                                                catalog,
+                                                                p,
+                                                            ),
+                                                        )}
+                                                    </span>
+                                                ) : (
+                                                    <span className="text-[12.5px] text-muted-foreground">
+                                                        No yearly
+                                                    </span>
+                                                )}
+                                            </td>
+                                        </tr>
+                                    );
+                                })}
+                            </tbody>
+                        </table>
+                    </div>
+                    <span className="text-[12px] text-muted-foreground">
+                        Prices are before tax; 0 is no offer on that plan. A
+                        yearly offer price needs a monthly one.
+                    </span>
                     {/* Anything the fields above don't name (a plan that isn't sold). */}
                     {messagesUnder(errors, "offer")
                         .filter(
