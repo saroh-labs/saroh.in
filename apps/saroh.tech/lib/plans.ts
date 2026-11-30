@@ -40,29 +40,58 @@ const indiaOnly = (text: string) => indiaOnlyWord(text) !== null;
  */
 const NOT_ON_GLOBAL_YET: ReadonlySet<string> = new Set(["subscriptions"]);
 
+/** What this site may not claim on /pricing (`check-claims`: Stripe, "who can change", …). */
+const claimed = (text: string | undefined) =>
+    Boolean(text) && findClaims("/pricing", text).length > 0;
+
+/** A text the page may print, or blank. */
+const safe = (text: string) => (claimed(text) ? "" : text);
+
 /**
  * The catalogue as this edition's pricing page may show it (owner, 8 Nov
  * 2026: "filter and flag"): a row whose name says something India-only is
  * hidden, and a plan's words that do are left blank, so the page never
  * prints them. The admin console flags the same words on the draft.
- * A row's description (`what`, under its name in Compare) that says what
- * this site may not claim on /pricing (`check-claims`: Stripe, "who can
- * change") is left blank too: the catalogue is shared words, the claims are
- * this site's.
+ *
+ * Every catalogue text /pricing prints also passes this site's claim rules
+ * (30 Nov 2026: the Global catalogue's row descriptions said "Stripe" and
+ * "who can change"): a plan's tagline and button words, a row's
+ * description, menu words and cells are left blank when they break one; a
+ * row whose name or group does is hidden, and so is an add-on so named. The
+ * catalogue is shared words; the claims are this site's. A plan's own name
+ * isn't touched: `check-claims` still fails the build on one.
  */
 export function withoutIndiaWords(catalog: Catalog): Catalog {
+    const hiddenGroups = new Set(
+        catalog.groups.filter((g) => claimed(g.name)).map((g) => g.id),
+    );
     return {
         ...catalog,
+        plans: catalog.plans.map((p) => ({
+            ...p,
+            tagline: safe(p.tagline),
+            cta: safe(p.cta),
+        })),
+        addons: catalog.addons.filter((a) => !claimed(a.name)),
         modules: catalog.modules.map((m) =>
-            NOT_ON_GLOBAL_YET.has(m.id) || indiaOnly(`${m.name} ${m.what}`)
+            NOT_ON_GLOBAL_YET.has(m.id) ||
+            indiaOnly(`${m.name} ${m.what}`) ||
+            claimed(m.name) ||
+            hiddenGroups.has(m.group)
                 ? { ...m, pricing: "hidden" }
                 : {
                       ...m,
-                      what: findClaims("/pricing", m.what).length ? "" : m.what,
+                      what: safe(m.what),
+                      ...(m.menu !== undefined ? { menu: safe(m.menu) } : {}),
+                      ...(m.child !== undefined
+                          ? { child: safe(m.child) }
+                          : {}),
                       cells: Object.fromEntries(
                           Object.entries(m.cells).map(([plan, cell]) => [
                               plan,
-                              cell.inc && indiaOnly(`${cell.text} ${cell.card}`)
+                              cell.inc &&
+                              (indiaOnly(`${cell.text} ${cell.card}`) ||
+                                  claimed(`${cell.text} ${cell.card}`))
                                   ? { ...cell, text: "", card: "" }
                                   : cell,
                           ]),

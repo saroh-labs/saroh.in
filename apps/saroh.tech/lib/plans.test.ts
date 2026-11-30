@@ -2,6 +2,8 @@ import type { CatalogInput } from "@saroh/pricing-catalog";
 import { parseCatalog } from "@saroh/pricing-catalog";
 import { describe, expect, it, vi } from "vitest";
 
+import { findClaims } from "../scripts/claims.mjs";
+
 import { faqs, PAY_CARD_ONLINE } from "@/content/faq";
 import { FREE_PLAN_LINE } from "@/content/home";
 import { planWords } from "@/content/plan-words";
@@ -319,17 +321,46 @@ describe("Global's paid plans, at their prices (owner, 15 Nov 2026: shown before
         expect(model.tax.toggle).toBe(false);
     });
 
-    it("blanks a row's description this site may not claim on /pricing (Stripe, who can change); the row and a harmless one stay", () => {
+    it("every catalogue text /pricing prints passes this site's claim rules (30 Nov 2026: Stripe, who can change); harmless words stay", () => {
         const input = fakeInput();
         input.currency = "USD";
         input.tax = "none";
+        const bad =
+            "Paid into your own Stripe account. People who can change things.";
+        input.plans[1].tagline = bad;
+        input.plans[1].cta = "Pay by UPI";
+        input.groups.push({ id: "bad", name: "Your team and permissions" });
         input.modules[0].what = "Things you sell.";
-        input.modules[1].what = "People who can change things.";
-        input.modules[6].what = "Paid into your own Stripe account.";
-        const rows = JSON.stringify(pricingModel(parseCatalog(input)));
-        expect(rows).toContain("Things you sell.");
-        expect(rows).not.toMatch(/who can change|Stripe/i);
-        expect(rows).toContain("Storage");
+        input.modules[1].what = bad;
+        input.modules[1].menu = "Stripe";
+        input.modules[6].cells = {
+            grow: {
+                inc: true,
+                text: "Stripe",
+                card: "Card payments through Stripe",
+            },
+        };
+        input.modules.push(
+            {
+                id: "integrations",
+                name: "Stripe and email",
+                group: "one",
+                cells: { grow: { inc: true, text: "Included" } },
+            },
+            {
+                id: "members",
+                name: "Members",
+                group: "bad",
+                cells: { grow: { inc: true, text: "3" } },
+            },
+        );
+        input.addons![0].name = "Razorpay packs";
+        const model = pricingModel(parseCatalog(input));
+        const printed = JSON.stringify(model);
+        expect(findClaims("/pricing", printed)).toEqual([]);
+        expect(printed).toContain("Things you sell.");
+        expect(printed).toContain("Storage");
+        expect(model.placeholder).toBe(false);
     });
 
     it("leaves out rows and words that only mean something in India (owner, 8 Nov 2026)", () => {
