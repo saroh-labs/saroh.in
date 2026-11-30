@@ -7516,3 +7516,11 @@ object doesn't prove the read carries the field.
 **Fix**: `deleteSeeded` matches each table with an `organizationId` on its business too, deletes discount uses and legacy payments before orders and the sample plans after the businesses; `reset` runs it in one transaction (`resetSeeded`). The showcase script clears the API's aggregates in these businesses every run, clears the sales the seed didn't write with `--clear-test-data` (counted on every run), counts only tables its own transaction wrote, per table, and checks jobs by `xmin`, so the API's concurrent jobs neither fail nor swell a run. `seed-reset.db.spec.ts` and `showcase-businesses.db.spec.ts` build such a business.
 **Rule**: anything that deletes or rewrites seeded businesses assumes a database the product has run on: rows the seed didn't write live inside them. A multi-step delete runs in one transaction. Runbook `SHOWCASE_BUSINESSES.md`.
 **Category**: data · `packages/database`
+
+## A Home test failed in the hour after midnight IST (1 Dec 2026)
+
+**Symptom**: CI's API unit run on PR #1538, at 00:52 IST, failed `home.sources.spec.ts` with "Late · 3 days" where it expected "Late · 2 days". The PR touched nothing in Home.
+**Cause**: the fixture's overdue invoice was due 49 hours before the real clock (`ago(2 * DAY + 3600_000, new Date())`), and "Late · N days" counts calendar days in IST. In the hour after IST midnight, 49 hours back lands three calendar days ago.
+**Fix**: the fixture is 48 hours and a second back, the same time of day two days ago, so it is two calendar days late at any hour.
+**Rule**: a test on the real clock that checks calendar days uses whole days (plus seconds), never whole days plus hours; or it fixes the clock. `docs/patterns/00-universal.md` (tests).
+**Category**: testing · `api.saroh.in`
