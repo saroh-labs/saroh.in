@@ -7,6 +7,7 @@ import Link from "next/link";
 import { BusinessTable } from "@/components/business/business-table";
 import { FilterBar, FilterSelect, FilterText } from "@/components/filter-bar";
 import { FailedPanel } from "@/components/states/failed-panel";
+import { BUSINESS_KIND_OPTIONS, businessKindOf } from "@/lib/business-words";
 import type { BusinessQuery } from "@/lib/businesses";
 import { listBusinesses, listPlans } from "@/lib/businesses";
 import { can, requireStaff } from "@/lib/console";
@@ -43,6 +44,7 @@ export default async function BusinessesPage({
         module: clean(raw.module),
         health: raw.health === "attention" ? "attention" : undefined,
         legalHold: raw.legalHold === "on" ? "on" : undefined,
+        kind: businessKindOf(raw.kind),
         cursor: clean(raw.cursor),
     };
     // Which page this is, carried beside the cursor so the range is true.
@@ -60,6 +62,7 @@ export default async function BusinessesPage({
         query.module,
         query.health,
         query.legalHold,
+        query.kind,
     ].some((value) => value !== undefined);
     const canSearchEmail = can(staff, "organization:pii:read");
 
@@ -88,6 +91,13 @@ export default async function BusinessesPage({
                         />
                     }
                 >
+                    <FilterSelect
+                        label="Businesses"
+                        name="kind"
+                        defaultValue={query.kind}
+                        anyLabel="Real"
+                        options={BUSINESS_KIND_OPTIONS}
+                    />
                     <FilterSelect
                         label="State"
                         name="lifecycle"

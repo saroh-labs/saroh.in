@@ -193,6 +193,40 @@ export class AdminLifecycleService {
     }
 
     /**
+     * Mark a business a showcase, or clear the mark (DEC-284). It changes
+     * only which numbers count the business; it works as before either way.
+     * On the admin ledger with the operator's reason.
+     */
+    async setShowcase(command: OperatorCommand & { showcase: boolean }) {
+        const reason = requireReason(command.reason);
+        return prisma.$transaction(async (tx) => {
+            const organization = await tx.organization.findUnique({
+                where: { id: command.organizationId },
+                select: { id: true, isShowcase: true },
+            });
+            if (!organization)
+                throw new NotFoundException("Organization not found");
+            if (organization.isShowcase === command.showcase) {
+                return { ok: true, changed: false };
+            }
+            await tx.organization.update({
+                where: { id: organization.id },
+                data: { isShowcase: command.showcase },
+            });
+            await this.ledger(tx, {
+                command: { ...command, reason },
+                permission: AdminPermission.OrganizationLifecycleWrite,
+                action: command.showcase
+                    ? "organization.showcase.marked"
+                    : "organization.showcase.cleared",
+                targetType: "organization",
+                targetId: organization.id,
+            });
+            return { ok: true, changed: true };
+        });
+    }
+
+    /**
      * Lift a legal hold (DEC-122): a Platform Owner's, with a reason
      * (`organization:legal-hold:lift`, which no other role carries). The
      * business stays in the state it is in. A deleted one gets its clean-up

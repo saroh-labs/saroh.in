@@ -189,6 +189,8 @@ interface PublicSiteView {
     icon?: unknown;
     /** The host the site is primarily served at; absent from an older API. */
     primaryHost?: unknown;
+    /** True for a showcase business's site (DEC-284); absent otherwise. */
+    noindex?: unknown;
 }
 
 /**
@@ -221,6 +223,11 @@ export interface ResolvedSite {
      * the request came on then stands.
      */
     primaryHost?: string | null;
+    /**
+     * A showcase business's site (DEC-284): every page says noindex, so
+     * the team's seeded businesses never reach a search engine.
+     */
+    noindex?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -1002,6 +1009,7 @@ function siteViewOf(raw: unknown): ResolvedSite | null {
         mode: "live",
         release: null,
         primaryHost: hostOrNull(body.primaryHost),
+        noindex: body.noindex === true,
     };
 }
 

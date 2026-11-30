@@ -477,11 +477,13 @@ export class AdminBillingService {
         }
         const [rows, refunded] = await Promise.all([
             prisma.sarohInvoice.findMany({
-                // A demo business (DEC-188) is no one's sale.
+                // A public demo (DEC-188) or a showcase business (DEC-284) is no one's sale.
                 where: {
                     AND: [
                         invoiceWhere({ month: query.month }, [], edition),
-                        { organization: { isDemo: false } },
+                        {
+                            organization: { isDemo: false, isShowcase: false },
+                        },
                     ],
                 },
                 orderBy: [{ issuedAt: "asc" }, { number: "asc" }],

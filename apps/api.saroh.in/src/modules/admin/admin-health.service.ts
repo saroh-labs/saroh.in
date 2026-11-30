@@ -279,7 +279,14 @@ export class AdminHealthService {
             };
         }
         const startedAt = await catalogueStartedAt(prisma);
-        const where = { subscription: null, deletedRetainedAt: null };
+        // A public demo or a showcase business is on a plan override with no
+        // row by design (DEC-188, DEC-284).
+        const where = {
+            subscription: null,
+            deletedRetainedAt: null,
+            isDemo: false,
+            isShowcase: false,
+        };
         const [missing, before] = await Promise.all([
             prisma.organization.count({ where }),
             startedAt

@@ -13,6 +13,7 @@ import { SERVER_PAGED } from "@/lib/server-paged";
 
 import {
     attentionLabel,
+    DemoBadge,
     LegalHoldBadge,
     LifecycleBadge,
 } from "./lifecycle-badge";
@@ -40,6 +41,7 @@ const COLUMNS: DataColumn<BusinessRow>[] = [
             <div className="flex flex-wrap gap-1">
                 <LifecycleBadge status={row.lifecycleStatus} />
                 {row.legalHold && <LegalHoldBadge />}
+                {row.demo && <DemoBadge kind={row.demo} />}
                 {row.attention.map((reason) => (
                     <Badge key={reason} variant="warning">
                         {attentionLabel(reason, row.lastActiveAt)}

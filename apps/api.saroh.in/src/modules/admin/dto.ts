@@ -172,6 +172,12 @@ export class OperatorReasonDto {
     idempotencyKey!: string;
 }
 
+/** Mark a business a showcase, or clear the mark (DEC-284). */
+export class ShowcaseDto extends OperatorReasonDto {
+    @IsBoolean()
+    showcase!: boolean;
+}
+
 /** Destructive lifecycle changes are confirmed by typing the business's name. */
 export class ConfirmedOperatorDto extends OperatorReasonDto {
     @IsString()
@@ -277,6 +283,11 @@ export class ListOrganizationsDto {
     @IsOptional()
     @IsIn(["on"])
     legalHold?: "on";
+
+    /** Real businesses (the default), demos, or both (DEC-284). */
+    @IsOptional()
+    @IsIn(["real", "demo", "all"])
+    kind?: "real" | "demo" | "all";
 
     /** `picker`: the flag screen's id/name/slug list, unpaged. */
     @IsOptional()

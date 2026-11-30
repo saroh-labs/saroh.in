@@ -10,7 +10,8 @@ import type { Edition } from "@saroh/edition";
 
 import { CatalogueAccessService } from "../billing/catalogue-access.service";
 import { siteRootDomain } from "../sites/site-host-mode";
-import { editionWhere } from "./admin-edition";
+import type { BusinessKind } from "./admin-edition";
+import { editionWhere, kindWhere } from "./admin-edition";
 import { businessesWaitingOnRefunds } from "./deletion-trail";
 import type { EffectivePlan } from "./effective-plan";
 import { effectivePlan } from "./effective-plan";
@@ -38,6 +39,8 @@ export interface OrganizationDirectoryQuery {
     health?: "attention";
     /** `on`: only businesses on legal hold (DEC-122). */
     legalHold?: "on";
+    /** Real businesses (the default), demos, or both (DEC-284). */
+    kind?: BusinessKind;
     cursor?: string;
     limit?: number;
 }
@@ -76,6 +79,11 @@ export interface OrganizationDirectoryRow {
      * when and why are on the business page, behind a support session.
      */
     legalHold: boolean;
+    /**
+     * A demo, and which (DEC-284): a showcase business the team signs in
+     * to, or a public demo anyone looks at (DEC-188). Null for a real one.
+     */
+    demo: "showcase" | "public" | null;
     createdAt: Date;
     members: number;
     enabledModules: string[];
@@ -104,6 +112,8 @@ const ROW_SELECT = {
     slug: true,
     lifecycleStatus: true,
     legalHoldAt: true,
+    isDemo: true,
+    isShowcase: true,
     createdAt: true,
     _count: { select: { memberships: true } },
     organizationModules: {
@@ -312,6 +322,9 @@ export class AdminOrganizationsService {
             });
         }
 
+        // Real businesses unless asked (DEC-284).
+        if (query.kind !== "all") and.push(kindWhere(query.kind));
+
         return and.length > 0 ? { AND: and } : {};
     }
 
@@ -415,6 +428,11 @@ export class AdminOrganizationsService {
                 slug: record.slug,
                 lifecycleStatus: record.lifecycleStatus,
                 legalHold: record.legalHoldAt !== null,
+                demo: record.isShowcase
+                    ? "showcase"
+                    : record.isDemo
+                      ? "public"
+                      : null,
                 createdAt: record.createdAt,
                 members: record._count.memberships,
                 enabledModules: record.organizationModules.map(

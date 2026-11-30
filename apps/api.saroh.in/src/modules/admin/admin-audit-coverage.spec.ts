@@ -39,6 +39,7 @@ const AUDITED = new Set([
     "admin-organizations.controller.ts#moveToLive",
     "admin-organizations.controller.ts#openOrganizationAccess",
     "admin-organizations.controller.ts#placeLegalHold",
+    "admin-organizations.controller.ts#setShowcase",
     "admin-organizations.controller.ts#raiseLimit",
     "admin-organizations.controller.ts#reinstate",
     "admin-organizations.controller.ts#removeOverride",

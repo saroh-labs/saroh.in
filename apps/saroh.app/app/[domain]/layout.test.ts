@@ -179,6 +179,23 @@ describe("a merchant page's icon", () => {
         expect(metadata?.robots).toEqual({ index: false, follow: false });
     });
 
+    it("says noindex for a showcase business's site, and only for it (DEC-284)", async () => {
+        site.resolved = resolved({
+            url: OWN,
+            type: "image/png",
+            source: "site",
+        });
+        expect((await metadataFor())?.robots).toBeUndefined();
+        site.resolved = {
+            ...resolved({ url: OWN, type: "image/png", source: "site" }),
+            noindex: true,
+        };
+        expect((await metadataFor())?.robots).toEqual({
+            index: false,
+            follow: false,
+        });
+    });
+
     it("names none for a host with no live site", async () => {
         expect(await metadataFor("nobody.saroh.app")).toBeNull();
     });

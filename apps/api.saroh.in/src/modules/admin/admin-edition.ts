@@ -31,6 +31,39 @@ export function viaBusiness(edition: Edition | null) {
 }
 
 /**
+ * Which businesses a list or a count covers (DEC-284): real ones unless
+ * asked. A demo is a showcase business (`isShowcase`, seeded with logins
+ * for the team) or a public demo (`isDemo`, DEC-188).
+ */
+export type BusinessKind = "real" | "demo" | "all";
+
+/** For a query on `Organization`: the businesses of that kind. */
+export function kindWhere(kind: BusinessKind = "real") {
+    if (kind === "all") return {};
+    return kind === "demo"
+        ? { OR: [{ isDemo: true }, { isShowcase: true }] }
+        : { isDemo: false, isShowcase: false };
+}
+
+/** {@link viaBusiness}, real businesses only: the dashboards' numbers. */
+export function viaRealBusiness(edition: Edition | null) {
+    return { organization: { ...editionWhere(edition), ...kindWhere() } };
+}
+
+/**
+ * People who belong to a real business, or to none yet (a sign-up): not
+ * someone whose every business is a demo, as the showcase's logins are.
+ */
+export const REAL_PEOPLE = {
+    NOT: {
+        AND: [
+            { memberships: { some: {} } },
+            { memberships: { every: { organization: kindWhere("demo") } } },
+        ],
+    },
+};
+
+/**
  * For a row whose `organization` relation is optional: a row of no business
  * (a system job, an unmatched webhook) is the machinery's, shown on both.
  */

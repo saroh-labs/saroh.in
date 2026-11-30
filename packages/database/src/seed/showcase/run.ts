@@ -206,14 +206,22 @@ export async function seedShowcase(
     };
 
     await retireBusinesses(ctx);
-    await seedNorthwind(ctx, roleUsers);
-    const businesses: { id: string; name: string; prefix: string }[] = [
-        {
+    // Northwind is the base seed's business: the showcase adds to it where
+    // it exists, and goes without it where only the showcase is written
+    // (`backfill/showcase-businesses.ts`, on production).
+    const northwind = await prisma.organization.findUnique({
+        where: { id: NORTHWIND.orgId },
+        select: { id: true },
+    });
+    const businesses: { id: string; name: string; prefix: string }[] = [];
+    if (northwind) {
+        await seedNorthwind(ctx, roleUsers);
+        businesses.push({
             id: NORTHWIND.orgId,
             name: "Northwind Supply",
             prefix: sid("nw", ""),
-        },
-    ];
+        });
+    }
     // The beauty & dresses boutique the products screens are filmed in (#471).
     businesses.push(
         await seedBoutique({ prisma, now, demoUserId: ctx.demoUserId }),
@@ -346,8 +354,15 @@ export async function seedShowcase(
     }
 
     // Every shelf the showcase set opens its stock log (#513), counted by
-    // each business's owner at the seed's (past) now.
-    await balanceStockLog(prisma, { at: now });
+    // each business's owner at the seed's (past) now. Seeded businesses
+    // only: on a shared database a real business's log is its owner's.
+    const seeded = await prisma.organization.findMany({
+        where: { id: { startsWith: SEED_PREFIX } },
+        select: { id: true },
+    });
+    for (const { id: organizationId } of seeded) {
+        await balanceStockLog(prisma, { organizationId, at: now });
+    }
     // Which ways each storefront offers, now its orders exist (B2a).
     await syncStorefrontFulfilmentTypes(
         prisma,

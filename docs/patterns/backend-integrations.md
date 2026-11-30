@@ -111,6 +111,14 @@ a note saying so.
   are never emailed from Saroh's address: with no provider of its own, they
   are not emailed (DEC-086 reversed; its code removed in #1134, and
   `no-saroh-customer-mail.spec.ts` keeps it out).
+- **Current** — **Saroh's own email never goes to a reserved or test name**
+  (example.com/.org/.net, `*.example`, `*.test`, `*.invalid`, `*.localhost`;
+  RFC 2606, 6761). `send` in `common/email.ts`, the one point every Saroh
+  mail leaves through, drops such recipients with one info line
+  (`email_reserved_recipients_dropped`: count and domains, never an address)
+  and, with nobody left, returns `"skipped"` without throwing, so nothing
+  retries it. Seeded people use these names (DEC-284); a send there would
+  only bounce and cost SES reputation (`common/reserved-email.ts`).
 - **Current** — **Settings → Providers is one row per provider, connected
   first** (DEC-036): a disconnected one stays listed as theirs, only what the
   API can connect is offered, and a row shows only what the API sends as

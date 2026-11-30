@@ -196,6 +196,12 @@ model Organization {
   // Its owner can't sign in. Set only by the demo-businesses script.
   isDemo Boolean @default(false)
 
+  // A showcase business (DEC-284): seeded, with logins, that the team signs
+  // in to for examples, checks and load tests. It works with no limit, unlike
+  // a public demo; only product numbers and the admin dashboards leave it out.
+  // Set by the showcase-businesses script, or by staff in admin.
+  isShowcase Boolean @default(false)
+
   // Which edition this business runs under: the rules it follows, its currency
   // and tax system, its addresses (DEC-204). Set once, when the business is
   // made, from its country (@saroh/edition, editionForCountry). Nothing changes
