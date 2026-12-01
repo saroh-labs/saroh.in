@@ -1,7 +1,9 @@
 import { ForbiddenException } from "@nestjs/common";
 import { prisma } from "@saroh/database";
+import { editionProfile } from "@saroh/edition";
 import type { AccessState } from "@saroh/pricing-catalog";
 
+import { editionOf } from "../../common/app-url";
 import type { PlatformAdminInfo } from "../../common/decorators/platform-admin-context.decorator";
 import { mapEntry } from "../billing/catalogue-access";
 import type { CatalogueAccessService } from "../billing/catalogue-access.service";
@@ -60,6 +62,11 @@ export interface OfferOptions {
     }[];
     /** While in a trial not billed by a provider: when it ends. */
     trialEndsAt: string | null;
+    /**
+     * The money a custom price is typed in, and whether it is before GST:
+     * the business's edition's, as Saroh bills it (stage 9, KTD6).
+     */
+    money: { currency: "INR" | "USD"; tax: "gst" | "none" };
     maxEndDays: number;
     raiseMaxDays: number;
     trialMaxDays: number;
@@ -80,12 +87,13 @@ export async function offerOptions(
     if (why && accessWhy(staff, "limit")) throw new ForbiddenException(why);
     await organizationOpen(organizationId);
 
-    const [a, sub] = await Promise.all([
+    const [a, sub, edition] = await Promise.all([
         access.resolve(organizationId, now),
         prisma.subscription.findUnique({
             where: { organizationId },
             select: { status: true, provider: true, currentPeriodEnd: true },
         }),
+        editionOf(organizationId),
     ]);
     const catalogue = a.source === "catalogue" ? a : null;
     const live = catalogue ? null : await liveCatalog(organizationId);
@@ -187,6 +195,7 @@ export async function offerOptions(
             trialing && !provider
                 ? (sub.currentPeriodEnd?.toISOString() ?? null)
                 : null,
+        money: editionProfile(edition).sarohPlanMoney,
         maxEndDays: MAX_END_DAYS,
         raiseMaxDays: RAISE_MAX_DAYS,
         trialMaxDays: TRIAL_MAX_DAYS,

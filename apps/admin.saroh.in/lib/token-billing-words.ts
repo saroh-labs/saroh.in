@@ -14,6 +14,8 @@ export interface AdminTokenToken {
     method: string;
     displayHint: string | null;
     maxAmountPaise: number;
+    /** The mandate's own: what its limit is in. */
+    currency: string;
     expiresAt: string | null;
     /** Shortened by the API: first 6 + last 4. */
     providerTokenId: string | null;

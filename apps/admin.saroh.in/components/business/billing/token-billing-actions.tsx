@@ -13,6 +13,7 @@ import {
     cancelTokenAutopayAction,
     sendPayLinkAction,
 } from "@/lib/billing-actions";
+import { currencyWord } from "@/lib/billing-words";
 import {
     ADD_ADJUSTMENT_HELP,
     CANCEL_AUTOPAY_EFFECT,
@@ -115,7 +116,7 @@ export function AddAdjustment({
                 if (amountPaise === null) {
                     return {
                         ok: false,
-                        error: `Give the amount in ${currency === "INR" ? "rupees, like 200 or 200.50" : "dollars, like 20 or 20.50"}.`,
+                        error: `Give the amount in ${currencyWord(currency)}, like 200 or 200.50.`,
                     };
                 }
                 const result = await addAdjustmentAction({

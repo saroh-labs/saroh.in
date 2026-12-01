@@ -5,8 +5,13 @@ import { regularYearlyPaise } from "@saroh/pricing-catalog";
 import { Checkbox } from "@saroh/ui/checkbox";
 import { useId } from "react";
 
-import { planCurrencySign, planMoney } from "@/lib/plan-money";
-import { PRICE_HINT, parseRupees, rupeesText } from "./catalog-edits";
+import {
+    planBeforeTax,
+    planCurrencySign,
+    planCurrencyWord,
+    planMoney,
+} from "@/lib/plan-money";
+import { parseRupees, priceHint, rupeesText } from "./catalog-edits";
 import { FIELD, Field, NumberField } from "./fields";
 
 /**
@@ -75,13 +80,13 @@ export function PlanFields({
                 // A new plan is a new field: what was typed for the last
                 // plan never carries over.
                 key={plan.id}
-                label="Price a month, before GST"
+                label={`Price a month${planBeforeTax()}`}
                 prefix={planCurrencySign()}
                 value={plan.pricePaise}
                 format={rupeesText}
                 parse={(t) => parseRupees(t) ?? undefined}
                 onCommit={(pricePaise) => onChange({ pricePaise })}
-                hint={PRICE_HINT}
+                hint={priceHint()}
                 error={errors.pricePaise}
                 note={
                     `A new price reaches businesses already on ${name} only at their renewal, after you publish.` +
@@ -96,7 +101,7 @@ export function PlanFields({
             {yearlyOn ? (
                 <NumberField<number | null>
                     key={`${plan.id}-year`}
-                    label="Yearly offer price, before GST"
+                    label={`Yearly offer price${planBeforeTax()}`}
                     prefix={planCurrencySign()}
                     value={plan.yearlyOfferPaise ?? null}
                     format={(v) => (v === null ? "" : rupeesText(v))}
@@ -110,7 +115,7 @@ export function PlanFields({
                     onCommit={(v) =>
                         onChange({ yearlyOfferPaise: v ?? undefined })
                     }
-                    hint="Enter rupees above 0, like 4999, or leave it blank for no offer"
+                    hint={`Enter ${planCurrencyWord()} above 0, like 4999, or leave it blank for no offer`}
                     error={errors.yearlyOfferPaise}
                     note={`What a yearly buyer pays. The pricing page shows it with the regular ${regularYear} a year struck through. Leave it blank to charge the regular price.`}
                     inputMode="decimal"

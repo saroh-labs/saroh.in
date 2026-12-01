@@ -7,6 +7,7 @@ import type {
 } from "@saroh/pricing-catalog";
 import { cellOf, formatCount } from "@saroh/pricing-catalog";
 
+import { planCurrencyWord } from "@/lib/plan-money";
 import type { ModuleUsage } from "@/lib/pricing-types";
 
 /**
@@ -226,7 +227,9 @@ export function parseLimit(text: string): number | null | undefined {
     return n > 0 ? n : undefined;
 }
 
-export const PRICE_HINT = "Enter rupees, like 499 or 499.50";
+/** "Enter rupees, like 499 or 499.50", in the catalogue's currency. */
+export const priceHint = (): string =>
+    `Enter ${planCurrencyWord()}, like 499 or 499.50`;
 export const LIMIT_HINT =
     "A whole number above 0 (storage GB can have a fraction, like 2.5), or blank for no limit";
 

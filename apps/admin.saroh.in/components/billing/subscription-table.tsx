@@ -112,7 +112,10 @@ const COLUMNS: DataColumn<SarohSubscriptionRow>[] = [
                     </p>
                     <p className="text-[12px] text-muted-foreground">
                         {istDate(row.lastInvoice.issuedAt)} ·{" "}
-                        {formatPaise(row.lastInvoice.totalPaise)}
+                        {formatPaise(
+                            row.lastInvoice.totalPaise,
+                            row.lastInvoice.currency,
+                        )}
                     </p>
                 </div>
             ) : (

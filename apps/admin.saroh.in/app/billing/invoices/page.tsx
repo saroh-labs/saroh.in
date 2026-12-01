@@ -71,6 +71,11 @@ export default async function BillingInvoicesPage({
         );
     }
 
+    // A sum only means something in one currency, the invoices' own.
+    const { currency } = result.totals;
+    const totalIn = (paise: number) =>
+        currency === null ? "—" : formatPaise(paise, currency);
+
     return (
         <>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -79,17 +84,27 @@ export default async function BillingInvoicesPage({
                     value={result.totals.count.toLocaleString("en-IN")}
                     hint={filtered ? "matching the filters" : "all time"}
                 />
-                <StatCard
-                    label="Before GST"
-                    value={formatPaise(result.totals.taxablePaise)}
-                />
-                <StatCard
-                    label="GST"
-                    value={formatPaise(result.totals.taxPaise)}
-                />
+                {result.totals.taxed ? (
+                    <>
+                        <StatCard
+                            label="Before GST"
+                            value={totalIn(result.totals.taxablePaise)}
+                        />
+                        <StatCard
+                            label="GST"
+                            value={totalIn(result.totals.taxPaise)}
+                        />
+                    </>
+                ) : null}
                 <StatCard
                     label="Total charged"
-                    value={formatPaise(result.totals.totalPaise)}
+                    value={totalIn(result.totals.totalPaise)}
+                    hint={
+                        result.totals.count > 0 &&
+                        result.totals.currency === null
+                            ? "in more than one currency"
+                            : undefined
+                    }
                 />
             </div>
 

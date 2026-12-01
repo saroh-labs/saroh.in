@@ -1,4 +1,5 @@
-import { formatPaise } from "./billing-words";
+import type { BillingMoney } from "./billing-words";
+import { beforeTax, currencyWord, formatPaise } from "./billing-words";
 import { formatDate } from "./format";
 import { endOfDayIso, rupeesToPaise } from "./overrides";
 
@@ -47,6 +48,8 @@ export interface OfferOptions {
         per: string;
     }[];
     trialEndsAt: string | null;
+    /** The business's money: what a custom price is typed in, and GST on it or none. */
+    money: BillingMoney;
     maxEndDays: number;
     raiseMaxDays: number;
     trialMaxDays: number;
@@ -99,10 +102,10 @@ export interface OfferDraft {
     expiresAt?: string;
 }
 
-/** The sheet's fields, as typed. Dates are `YYYY-MM-DD`, money rupees. */
+/** The sheet's fields, as typed. Dates are `YYYY-MM-DD`, money in the business's currency. */
 export interface OfferFields {
     planKey: string;
-    rupees: string;
+    price: string;
     moduleKey: string;
     limitKey: string;
     value: string;
@@ -111,7 +114,7 @@ export interface OfferFields {
 
 export const EMPTY_FIELDS: OfferFields = {
     planKey: "",
-    rupees: "",
+    price: "",
     moduleKey: "",
     limitKey: "",
     value: "",
@@ -150,6 +153,7 @@ export const KIND_CARD: Record<OfferKind, { title: string; note: string }> = {
 export function draftFrom(
     kind: PreviewKind,
     f: OfferFields,
+    money: BillingMoney,
 ): { draft: OfferDraft | null; error: string | null } {
     const until = f.until ? endOfDayIso(f.until) : undefined;
     if (f.until && !until) return { draft: null, error: "Pick a real date." };
@@ -161,12 +165,13 @@ export function draftFrom(
                 error: null,
             };
         case "price": {
-            if (!f.rupees.trim()) return { draft: null, error: null };
-            const pricePaise = rupeesToPaise(f.rupees);
+            if (!f.price.trim()) return { draft: null, error: null };
+            // Two decimals in rupees and dollars alike: the same conversion.
+            const pricePaise = rupeesToPaise(f.price);
             if (pricePaise === null) {
                 return {
                     draft: null,
-                    error: "Write the price in rupees, like 1250 or 1250.50.",
+                    error: `Write the price in ${currencyWord(money.currency)}, like 1250 or 1250.50.`,
                 };
             }
             return {
@@ -214,13 +219,13 @@ function cap(value: number | null, per: string): string {
     return `${value.toLocaleString("en-IN")}${per ? ` a ${per}` : ""}`;
 }
 
-/** One change in a sentence, as the business meets it. */
-export function changeLine(change: OfferChange): string {
+/** One change in a sentence, as the business meets it, in its money. */
+export function changeLine(change: OfferChange, money: BillingMoney): string {
     switch (change.type) {
         case "plan":
             return `They are on ${change.to} instead of ${change.from}.`;
         case "price":
-            return `They pay ${formatPaise(change.toPaise)} a month before GST instead of ${formatPaise(change.fromPaise)}.`;
+            return `They pay ${formatPaise(change.toPaise, money.currency)} a month${beforeTax(money.tax)} instead of ${formatPaise(change.fromPaise, money.currency)}.`;
         case "module":
             return change.to === "on"
                 ? `${change.name} opens for them.`
@@ -235,8 +240,11 @@ export function changeLine(change: OfferChange): string {
 }
 
 /** "What they'll see": each change, then when it ends and what follows. */
-export function previewLines(preview: OfferPreview): string[] {
-    const lines = preview.changes.map(changeLine);
+export function previewLines(
+    preview: OfferPreview,
+    money: BillingMoney,
+): string[] {
+    const lines = preview.changes.map((c) => changeLine(c, money));
     if (preview.kind === "plan") {
         lines.push("Their price doesn't change.");
     }
@@ -274,7 +282,10 @@ function endLine(preview: OfferPreview): string {
 }
 
 /** The confirm button: the action, named. */
-export function confirmLabel(preview: OfferPreview): string {
+export function confirmLabel(
+    preview: OfferPreview,
+    money: BillingMoney,
+): string {
     const until = preview.endsAt ? ` until ${formatDate(preview.endsAt)}` : "";
     const subject = preview.subject ?? "it";
     switch (preview.kind) {
@@ -283,7 +294,7 @@ export function confirmLabel(preview: OfferPreview): string {
         case "price": {
             const price = preview.changes.find((c) => c.type === "price");
             return price?.type === "price"
-                ? `Set their price to ${formatPaise(price.toPaise)}${until}`
+                ? `Set their price to ${formatPaise(price.toPaise, money.currency)}${until}`
                 : `Set their price${until}`;
         }
         case "module":

@@ -84,6 +84,7 @@ const plan: OverviewPlan = {
     pricePaise: 12_345,
     planPricePaise: 22_200,
     customPrice: { pricePaise: 12_345, expiresAt: "2026-12-31T18:29:59.000Z" },
+    money: { currency: "INR", tax: "gst" },
     nextCharge: {
         at: "2026-11-01T00:00:00.000Z",
         how: "AUTOPAY",

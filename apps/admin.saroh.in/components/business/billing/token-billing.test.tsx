@@ -75,6 +75,7 @@ function tokens(over: Partial<AdminTokenBilling> = {}): AdminTokenBilling {
                 method: "UPI",
                 displayHint: "••••@okaxis",
                 maxAmountPaise: 20_000,
+                currency: "INR",
                 expiresAt: null,
                 providerTokenId: "token_…9f2d",
                 cancelRequestedAt: null,

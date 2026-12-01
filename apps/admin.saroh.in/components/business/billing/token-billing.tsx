@@ -636,7 +636,6 @@ function AutopayValue({ data, now }: { data: AdminTokenBilling; now?: Date }) {
         );
     }
     const status = mandateStatusWords(token.status);
-    const currency = data.nextBill.plan?.currency ?? "INR";
     return (
         <Lines
             first={
@@ -648,7 +647,7 @@ function AutopayValue({ data, now }: { data: AdminTokenBilling; now?: Date }) {
                         {[
                             token.method === "CARD" ? "Card" : "UPI",
                             token.displayHint,
-                            `limit ${textMoney(token.maxAmountPaise, currency)}`,
+                            `limit ${textMoney(token.maxAmountPaise, token.currency)}`,
                         ]
                             .filter(Boolean)
                             .join(" · ")}

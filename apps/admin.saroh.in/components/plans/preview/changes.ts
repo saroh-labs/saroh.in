@@ -15,7 +15,7 @@ import {
 import type { PlansTab } from "@/lib/pricing-draft";
 import type { AdminPlanCount, Impact } from "@/lib/pricing-types";
 
-import { planMoney } from "@/lib/plan-money";
+import { planMoney, planTaxed } from "@/lib/plan-money";
 import type { PlansFocus } from "../plans-nav";
 import { removeModule, removePlan } from "../plans/structure-edits";
 
@@ -538,7 +538,7 @@ function offerChanges(live: Catalog, draft: Catalog): DraftChange[] {
                 reaches: [p.id],
                 what:
                     fb > 0
-                        ? `${p.name}: first ${tb.days} days cost ${planMoney(fb)} + GST`
+                        ? `${p.name}: first ${tb.days} days cost ${planMoney(fb)}${planTaxed() ? " + GST" : ""}`
                         : `${p.name}: first ${tb.days} days free`,
                 edit: offers,
                 undo: trial((now) => {

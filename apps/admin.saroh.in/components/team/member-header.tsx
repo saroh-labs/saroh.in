@@ -2,8 +2,8 @@ import { Badge } from "@saroh/ui/badge";
 import { StatCard } from "@saroh/ui/stat-card";
 import Link from "next/link";
 
-import { formatPaise } from "@/lib/billing-words";
 import type { EarningsSummary } from "@/lib/commission-words";
+import { formatCommission } from "@/lib/commission-words";
 import { formatDate, plural } from "@/lib/format";
 import { ROLE_LABEL } from "@/lib/roles";
 import type { TeamMember } from "@/lib/team-member-words";
@@ -94,7 +94,9 @@ export function MemberCounts({
                 <StatCard
                     label="Earnings due"
                     value={
-                        earnings ? formatPaise(earnings.totals.duePaise) : "—"
+                        earnings
+                            ? formatCommission(earnings.totals.duePaise)
+                            : "—"
                     }
                     hint={
                         earnings ? (
@@ -102,7 +104,7 @@ export function MemberCounts({
                                 href={`${base}/earnings`}
                                 className="underline"
                             >
-                                {`${formatPaise(earnings.totals.pendingPaise)} not payable yet`}
+                                {`${formatCommission(earnings.totals.pendingPaise)} not payable yet`}
                             </Link>
                         ) : (
                             "Couldn't read their earnings."

@@ -59,7 +59,12 @@ afterEach(cleanup);
 describe("Billing's status cards", () => {
     it("a card is a toggle: pressed, it filters; pressed again, it clears", () => {
         const { rerender } = render(
-            <StatusCards mrrPaise={10_000} currency="INR" counts={COUNTS} />,
+            <StatusCards
+                mrrPaise={10_000}
+                currency="INR"
+                tax="gst"
+                counts={COUNTS}
+            />,
         );
         const paying = screen.getByRole("button", { name: /^Active/ });
         expect(paying.getAttribute("aria-pressed")).toBe("false");
@@ -72,7 +77,12 @@ describe("Billing's status cards", () => {
         // The address now has it on.
         nav.search = "status=ACTIVE";
         rerender(
-            <StatusCards mrrPaise={10_000} currency="INR" counts={COUNTS} />,
+            <StatusCards
+                mrrPaise={10_000}
+                currency="INR"
+                tax="gst"
+                counts={COUNTS}
+            />,
         );
         const on = screen.getByRole("button", { name: /^Active/ });
         expect(on.getAttribute("aria-pressed")).toBe("true");
@@ -89,7 +99,12 @@ describe("Billing's status cards", () => {
 
     it("On a paid plan is its own toggle, by the paying view (Free left out)", () => {
         render(
-            <StatusCards mrrPaise={10_000} currency="INR" counts={COUNTS} />,
+            <StatusCards
+                mrrPaise={10_000}
+                currency="INR"
+                tax="gst"
+                counts={COUNTS}
+            />,
         );
         const paying = screen.getByRole("button", { name: /^On a paid plan/ });
         expect(paying.textContent).toContain("4");
@@ -103,7 +118,12 @@ describe("Billing's status cards", () => {
 
     it("shows the month's total with its fine print behind ⓘ", () => {
         render(
-            <StatusCards mrrPaise={12_345} currency="INR" counts={COUNTS} />,
+            <StatusCards
+                mrrPaise={12_345}
+                currency="INR"
+                tax="gst"
+                counts={COUNTS}
+            />,
         );
         expect(screen.getByText("A month, at list price")).toBeTruthy();
         expect(screen.getByText("₹123.45")).toBeTruthy();
@@ -117,6 +137,7 @@ describe("Billing's status cards", () => {
             <StatusCards
                 mrrPaise={0}
                 currency="INR"
+                tax="gst"
                 counts={COUNTS}
                 glance={{
                     renewalsSoon: { total: 3, autopay: 2, link: 1 },
@@ -134,7 +155,14 @@ describe("Billing's status cards", () => {
     });
 
     it("leaves the glance out when the API sends none", () => {
-        render(<StatusCards mrrPaise={0} currency="INR" counts={COUNTS} />);
+        render(
+            <StatusCards
+                mrrPaise={0}
+                currency="INR"
+                tax="gst"
+                counts={COUNTS}
+            />,
+        );
         expect(
             screen.queryByRole("list", { name: "Saroh's own bills" }),
         ).toBeNull();

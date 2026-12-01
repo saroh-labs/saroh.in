@@ -122,6 +122,9 @@ export interface BusinessCatalogue {
     basePlanId: string;
     pricePaise: number;
     planPricePaise: number;
+    /** The business's catalogue's money: its currency, and GST on it or none. */
+    currency: string;
+    tax: "gst" | "none";
     planOverride: {
         id: string;
         planKey: string;

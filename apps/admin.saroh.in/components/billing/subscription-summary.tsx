@@ -172,6 +172,7 @@ export function SubscriptionSummary({
                                         detail.invoices[0].providerPaymentId
                                     }
                                     totalPaise={detail.invoices[0].totalPaise}
+                                    currency={detail.invoices[0].currency}
                                     onDone={() =>
                                         onDone?.(
                                             `Refund recorded on ${detail.invoices[0]?.number ?? "the invoice"}.`,

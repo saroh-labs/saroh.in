@@ -4,6 +4,7 @@ import { Label } from "@saroh/ui/label";
 import { Textarea } from "@saroh/ui/textarea";
 import { useEffect, useRef, useState } from "react";
 
+import type { BillingMoney } from "@/lib/billing-words";
 import { offerOptionsAction, previewOfferAction } from "@/lib/business-actions";
 import type { OfferDraft, OfferOptions, OfferPreview } from "@/lib/offer-words";
 import { offerable, previewLines } from "@/lib/offer-words";
@@ -134,9 +135,12 @@ export function useAttemptKey(): (draftKey: string) => string {
 /** "What they'll see": the dry run's answer in sentences, or why not yet. */
 export function WhatTheyllSee({
     state,
+    money,
     idle = "Fill in the offer to see what they'll see.",
 }: {
     state: PreviewState;
+    /** The business's money (`OfferOptions.money`). */
+    money: BillingMoney;
     idle?: string;
 }) {
     return (
@@ -149,7 +153,7 @@ export function WhatTheyllSee({
             <p className="font-semibold">What they&apos;ll see</p>
             {state.status === "ok" ? (
                 <ul className="grid gap-1 text-muted-foreground">
-                    {previewLines(state.preview).map((line) => (
+                    {previewLines(state.preview, money).map((line) => (
                         <li key={line}>{line}</li>
                     ))}
                 </ul>

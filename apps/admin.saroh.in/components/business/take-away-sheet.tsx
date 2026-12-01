@@ -121,7 +121,11 @@ function TakeAwayForm({
 
     const option = options.kinds.remove;
     const parsed = option.available
-        ? draftFrom("remove", { ...EMPTY_FIELDS, moduleKey, until })
+        ? draftFrom(
+              "remove",
+              { ...EMPTY_FIELDS, moduleKey, until },
+              options.money,
+          )
         : { draft: null, error: option.why };
     const { state, draftKey } = useOfferPreview(
         organizationId,
@@ -218,6 +222,7 @@ function TakeAwayForm({
                 />
                 <WhatTheyllSee
                     state={state}
+                    money={options.money}
                     idle="Pick a module to see what they'll see."
                 />
                 {error && (
@@ -239,7 +244,7 @@ function TakeAwayForm({
                     {pending
                         ? "Working…"
                         : preview
-                          ? confirmLabel(preview)
+                          ? confirmLabel(preview, options.money)
                           : "Take it away"}
                 </Button>
             </SheetFooter>
