@@ -135,6 +135,36 @@ describe("runMoneyCheck (billing map U14)", () => {
         expect(rows[0]!.dedupeKey).toMatch(/^saroh_renewal_missing:bill:/);
     });
 
+    it("an invoice series gap is raised once, and a second gap in it raises again", async () => {
+        const series = "ZT/99-00";
+        const gaps = () =>
+            prisma.billingAction.findMany({
+                where: {
+                    code: "saroh_invoice_series_gap",
+                    refs: { equals: { series } },
+                },
+                orderBy: { createdAt: "asc" },
+            });
+        await prisma.sarohInvoiceSequence.create({ data: { series, last: 1 } });
+        const now = new Date("2030-07-20T10:00:00Z");
+        await runMoneyCheck(now);
+        await runMoneyCheck(new Date(now.getTime() + 24 * HOUR));
+        const first = await gaps();
+        expect(first).toHaveLength(1);
+        await prisma.billingAction.update({
+            where: { id: first[0]!.id },
+            data: { resolvedAt: now, resolution: "recorded" },
+        });
+
+        await prisma.sarohInvoiceSequence.update({
+            where: { series },
+            data: { last: 2 },
+        });
+        await runMoneyCheck(new Date(now.getTime() + 48 * HOUR));
+        await runMoneyCheck(new Date(now.getTime() + 72 * HOUR));
+        expect(await gaps()).toHaveLength(2);
+    });
+
     it("a clean business raises nothing, and the day's counts are logged", async () => {
         const b = await monthlyOnTokens(plan(), {
             currentPeriodEnd: new Date("2030-08-16T00:00:00Z"),

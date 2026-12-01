@@ -417,8 +417,9 @@ async function seriesGaps(): Promise<Breach[]> {
             organizationId: null,
             refs: { series: s.series },
             note: `Invoice series ${s.series} has given out ${s.last} numbers but ${written.get(s.series) ?? 0} invoices carry them. Find the missing number and ask the CA how to record it.`,
-            // Once per series, not per day: a gap stays until it's recorded.
-            dedupeKey: `saroh_invoice_series_gap:prefix:${s.series}`,
+            // Once per gap, not per day: a gap never closes, so the key carries how many
+            // numbers are missing, and a later gap in the same series raises again.
+            dedupeKey: `saroh_invoice_series_gap:prefix:${s.series}:missing:${s.last - (written.get(s.series) ?? 0)}`,
         }));
 }
 
