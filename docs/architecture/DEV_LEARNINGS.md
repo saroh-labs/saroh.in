@@ -7554,3 +7554,9 @@ object doesn't prove the read carries the field.
 **Fix**: `CatalogueService.visitorCatalog` drops the offer unless `SAROH_BILLING_TOKENS` is on for everyone and today (IST) is on or before `lastSignupDay`, for the live read and the draft preview. Admin's offer editor says it isn't in use while token billing is off. `samePayer` takes a typed GSTIN, the quote passes it, and `changePlan` quotes again once the details are saved, so its quote and its bill read the same payer. `FEATURE_RELEASE.md` says to redeploy `web` and `tech` the day after the last sign-up day.
 **Rule**: a public read serves a price only while a checkout charges it, gated by the same switch the checkout reads. A quote reads the payer the bill will read. Tests: `public-pricing.db.spec.ts` (switch, last day, preview), `token-checkout.db.spec.ts` (quote and bill agree).
 **Category**: billing · `api.saroh.in`
+## A coupon on a CHANGE bill took its full months again; staff could move money on their own business (1 Dec 2026)
+
+- **Symptom:** a monthly-to-yearly or in-year yearly CHANGE inside a coupon's window took the coupon's full months off again; a staff member in a business could change its plan, raise limits, start a trial, mark showcase and sync its customer.
+- **Cause:** `period-bill` capped the coupon only at the line and never prorated it, unlike the launch offer; the older lifecycle writes never got `assertNotOwnBusiness` when the newer billing writes did.
+- **Fix:** the coupon takes only the months left to `endsOn`, prorated on a yearly in-year change; the guard is on every one of those writes.
+- **Rule:** any money or plan write in admin calls `assertNotOwnBusiness`; a discount on a CHANGE bill is bounded by what is left of its window. `backend-auth-and-access.md`, `backend-billing-and-classes.md`.

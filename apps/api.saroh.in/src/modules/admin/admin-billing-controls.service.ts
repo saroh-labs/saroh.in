@@ -5,12 +5,7 @@ import {
     Logger,
     NotFoundException,
 } from "@nestjs/common";
-import type { Prisma } from "@saroh/database";
-import {
-    liveCatalogueVersion,
-    outsideOrgContext,
-    prisma,
-} from "@saroh/database";
+import { liveCatalogueVersion, prisma } from "@saroh/database";
 import { catalogPlanIdForKey } from "@saroh/pricing-catalog";
 import { editionOf } from "../../common/app-url";
 
@@ -42,6 +37,7 @@ import {
 import { requireReason } from "./admin-lifecycle.service";
 import { AdminPermission } from "./admin-permissions";
 import { endTokenAutopayInTx, sendPayLinkInTx } from "./admin-token-actions";
+import { assertNotOwnBusiness } from "./own-business";
 
 type Staff = PlatformAdminInfo;
 
@@ -351,6 +347,7 @@ export class AdminBillingControlsService {
     ): Promise<{ ok: true; changed: boolean }> {
         assertSarohBillingActor(staff);
         const reason = requireReason(reasonText);
+        await assertNotOwnBusiness(staff, organizationId);
         return prisma.$transaction(async (tx) => {
             const org = await tx.organization.findUnique({
                 where: { id: organizationId },
@@ -550,38 +547,8 @@ export function assertSarohBillingActor(staff: Staff | undefined): void {
     }
 }
 
-export const OWN_BUSINESS =
-    "You belong to this business, so another admin must do this.";
-
-/**
- * Saroh's money is never moved by someone inside the business it is about
- * (billing map U10): a staff user with a membership in the organization is
- * refused every money action there, and another admin does it. Reads are
- * not refused. Read outside the business's row-level security.
- */
-export async function assertNotOwnBusiness(
-    staff: Pick<Staff, "userId">,
-    organizationId: string,
-    db?: Pick<Prisma.TransactionClient, "membership">,
-): Promise<void> {
-    if (await isOwnBusiness(staff.userId, organizationId, db)) {
-        throw new ForbiddenException(OWN_BUSINESS);
-    }
-}
-
-/** Whether `userId` is a member of the organization (the read behind the refusal). */
-export async function isOwnBusiness(
-    userId: string,
-    organizationId: string,
-    db?: Pick<Prisma.TransactionClient, "membership">,
-): Promise<boolean> {
-    const find = (d: Pick<Prisma.TransactionClient, "membership">) =>
-        d.membership.findFirst({
-            where: { organizationId, userId },
-            select: { id: true },
-        });
-    const row = db
-        ? await find(db)
-        : await outsideOrgContext(() => find(prisma));
-    return row !== null;
-}
+export {
+    assertNotOwnBusiness,
+    isOwnBusiness,
+    OWN_BUSINESS,
+} from "./own-business";

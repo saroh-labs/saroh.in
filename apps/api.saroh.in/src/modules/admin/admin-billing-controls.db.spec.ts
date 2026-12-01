@@ -460,6 +460,12 @@ describe("Admin › Billing controls: who may read and act (DEC-166)", () => {
             ((await res.json()) as { error: { message: string } }).error
                 .message,
         ).toBe("You belong to this business, so another admin must do this.");
+        const sync = await post(
+            `/billing/organizations/${paying.organizationId}/customer/sync`,
+            body({}),
+            insider,
+        );
+        expect(sync.status).toBe(403);
         expect((await get("/billing/actions", insider)).status).toBe(200);
         expect(
             (
