@@ -1,4 +1,9 @@
 import {
+    BadRequestException,
+    Injectable,
+    type PipeTransform,
+} from "@nestjs/common";
+import {
     IsBoolean,
     IsIn,
     IsOptional,
@@ -42,11 +47,19 @@ export class SetUpAutopayDto {
     method!: "UPI" | "CARD";
 }
 
-/** `POST …/billing/bills/:billId/pay` (billing map U8): the bill, by id. */
-export class PayBillParams {
-    @IsString()
-    @Matches(/^c[a-z0-9]{20,32}$/, { message: "billId isn't a bill" })
-    billId!: string;
+/**
+ * `POST …/billing/bills/:billId/pay` (billing map U8): the bill, by id. A pipe on
+ * the one param, not a DTO of all params: the path also carries
+ * `organizationId`, which the whitelisting ValidationPipe would reject.
+ */
+@Injectable()
+export class ParseBillIdPipe implements PipeTransform<unknown, string> {
+    transform(value: unknown): string {
+        if (typeof value !== "string" || !/^c[a-z0-9]{20,32}$/.test(value)) {
+            throw new BadRequestException("billId isn't a bill");
+        }
+        return value;
+    }
 }
 
 /**

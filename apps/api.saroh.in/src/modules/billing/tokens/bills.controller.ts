@@ -20,7 +20,7 @@ import type { BillingProviderFactory } from "../providers/billing-provider.port"
 import { BILLING_PROVIDER_FACTORY } from "../providers/billing-provider.port";
 import type { BillView, PayHandoff } from "./bill-pay.service";
 import { BillPayService } from "./bill-pay.service";
-import { PayBillDto, PayBillParams, SetUpAutopayDto } from "./dto";
+import { ParseBillIdPipe, PayBillDto, SetUpAutopayDto } from "./dto";
 import type { NextBills } from "./next-bill";
 import type { AutopaySetUpView } from "./token-autopay";
 import { TokenCheckoutService } from "./token-checkout.service";
@@ -72,10 +72,10 @@ export class BillsController {
     @HttpCode(200)
     payBill(
         @OrgContext() ctx: OrganizationContext,
-        @Param() params: PayBillParams,
+        @Param("billId", ParseBillIdPipe) billId: string,
         @Body() dto: PayBillDto,
     ): Promise<PayHandoff> {
-        return this.pay.payBill(ctx, params.billId, dto);
+        return this.pay.payBill(ctx, billId, dto);
     }
 
     /** Turn off autopay: the plan stays; the next bills come by link. */
