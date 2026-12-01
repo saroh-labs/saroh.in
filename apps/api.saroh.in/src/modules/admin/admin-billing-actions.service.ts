@@ -208,8 +208,11 @@ export class AdminBillingActionsService {
         assertSarohBillingActor(staff);
         const reason = requireReason(reasonText);
         return prisma.$transaction(async (tx) => {
-            const action = await tx.billingAction.findUnique({
-                where: { id: actionId },
+            const action = await tx.billingAction.findFirst({
+                where: {
+                    id: actionId,
+                    ...(await byBusinessIds(staff.edition)),
+                },
                 select: { id: true, organizationId: true, code: true },
             });
             if (!action) throw new NotFoundException("Action not found");
@@ -258,9 +261,16 @@ export class AdminBillingActionsService {
     }> {
         assertSarohBillingActor(staff);
         const reason = requireReason(reasonText);
-        const action = await prisma.billingAction.findUnique({
-            where: { id: actionId },
-            select: { id: true, organizationId: true, code: true, refs: true },
+        // Only the console's edition, as the list shows (DEC-204): another's is not found.
+        const action = await prisma.billingAction.findFirst({
+            where: { id: actionId, ...(await byBusinessIds(staff.edition)) },
+            select: {
+                id: true,
+                organizationId: true,
+                code: true,
+                refs: true,
+                resolvedAt: true,
+            },
         });
         if (!action) throw new NotFoundException("Action not found");
         const organizationId = action.organizationId;
@@ -274,7 +284,12 @@ export class AdminBillingActionsService {
         let changed = false;
         const issued = await issueRefusedInvoice(
             { providers: this.providers, invoices: this.invoices },
-            { organizationId, refs: stringRecord(action.refs), now },
+            {
+                organizationId,
+                refs: stringRecord(action.refs),
+                now,
+                resolved: action.resolvedAt !== null,
+            },
             async (tx, invoice) => {
                 const { count } = await tx.billingAction.updateMany({
                     where: { id: action.id, resolvedAt: null },

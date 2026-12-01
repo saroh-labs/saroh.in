@@ -19,10 +19,15 @@ import { planRows } from "@saroh/pricing-catalog";
 import { fakeCatalog } from "../../../test/fixtures/pricing-catalog";
 import { IdempotencyService } from "../../common/idempotency/idempotency.service";
 import { AdminAuditService } from "../admin/admin-audit.service";
+import { takeCouponPlaceInTx } from "../billing/coupon-checkout";
 import { AdminPricingController } from "./admin-pricing.controller";
 import { CatalogueWritesService } from "./catalogue-writes.service";
 import { CatalogueService } from "./catalogue.service";
-import { CouponsService } from "./coupons.service";
+import {
+    couponMadeInsideWords,
+    CouponsService,
+    findUsableCoupon,
+} from "./coupons.service";
 import { ImpactService } from "./impact.service";
 
 const tag = `${process.pid}-${Date.now()}`;
@@ -105,6 +110,52 @@ describe("coupons (DB, U4)", () => {
         expect((await controller.listCoupons(null)).map((x) => x.code)).toEqual(
             ["FAKE-111"],
         );
+    });
+
+    it("is never used by a business its maker belongs to, at the quote or the freeze", async () => {
+        const c = await create({ active: true });
+        const row = await prisma.pricingCoupon.findUniqueOrThrow({
+            where: { id: c.id },
+        });
+        const mine = await prisma.organization.create({
+            data: { name: "Mine", slug: `coupons-mine-${tag}` },
+        });
+        const theirs = await prisma.organization.create({
+            data: { name: "Theirs", slug: `coupons-theirs-${tag}` },
+        });
+        await prisma.membership.create({
+            data: { organizationId: mine.id, userId: staffId, role: "OWNER" },
+        });
+        const ask = (organizationId: string) =>
+            findUsableCoupon({
+                code: c.code,
+                organizationId,
+                edition: row.edition,
+                planId: "b",
+                planName: "B",
+                now: new Date(),
+            });
+
+        await expect(ask(mine.id)).rejects.toMatchObject({
+            status: 400,
+            response: { message: couponMadeInsideWords(c.code) },
+        });
+        await expect(
+            prisma.$transaction((tx) =>
+                takeCouponPlaceInTx(tx, row, mine.id, new Date()),
+            ),
+        ).rejects.toMatchObject({
+            status: 409,
+            response: { message: couponMadeInsideWords(c.code) },
+        });
+
+        // Anyone else's business uses it as usual.
+        await expect(ask(theirs.id)).resolves.toMatchObject({ id: c.id });
+        await expect(
+            prisma.$transaction((tx) =>
+                takeCouponPlaceInTx(tx, row, theirs.id, new Date()),
+            ),
+        ).resolves.toBeUndefined();
     });
 
     it("refuses a code that exists, whatever its case", async () => {

@@ -19,6 +19,7 @@ import {
     AdminAuditService,
 } from "../admin/admin-audit.service";
 import { AdminPermission } from "../admin/admin-permissions";
+import { isOwnBusiness } from "../admin/own-business";
 import { autopayTakes } from "../billing/autopay-currency";
 import { couponMonthPaise } from "../billing/checkout-quote";
 import {
@@ -790,6 +791,25 @@ export async function couponUsedByPayer(
     });
 }
 
+/**
+ * Saroh's money is never moved by someone inside the business it is about
+ * (`assertNotOwnBusiness`): a coupon is never used by a business its maker
+ * belongs to. Asked at the quote (`couponProblem`) and at the freeze
+ * (`takeCouponPlaceInTx`).
+ */
+export async function couponMadeInside(
+    coupon: Pick<PricingCoupon, "createdByUserId">,
+    organizationId: string,
+): Promise<boolean> {
+    return (
+        !!coupon.createdByUserId &&
+        isOwnBusiness(coupon.createdByUserId, organizationId)
+    );
+}
+
+export const couponMadeInsideWords = (code: string) =>
+    `Coupon ${code} was made by someone in this business, so it can't be used here.`;
+
 /** Said when a launch offer was had by a business sharing this one's payer. */
 export const LAUNCH_OFFER_USED_ELSEWHERE =
     "The launch discount is once per person, and you've already had it, or paid for a plan, with another business.";
@@ -818,6 +838,9 @@ async function couponProblem(
     }
     if (!coupon.planIds.includes(input.planId)) {
         return `Coupon ${code} doesn't apply to ${input.planName}.`;
+    }
+    if (await couponMadeInside(coupon, input.organizationId)) {
+        return couponMadeInsideWords(code);
     }
     if (coupon.automatic) {
         const had = await hadPaidPlanOrLaunchOffer(input.organizationId);

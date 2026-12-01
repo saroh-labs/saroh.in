@@ -21,7 +21,12 @@ import type { PlatformAdminInfo } from "../../common/decorators/platform-admin-c
 import type { OrganizationContext } from "../../common/types/organization-context";
 import { BillingWebhookService } from "../billing/billing-webhook.service";
 import { CheckoutService } from "../billing/checkout.service";
-import { NOT_ISSUABLE, STILL_REFUSED } from "../billing/issue-invoice";
+import {
+    ALREADY_RESOLVED,
+    NOT_ISSUABLE,
+    PART_REFUNDED,
+    STILL_REFUSED,
+} from "../billing/issue-invoice";
 import { PlansService } from "../billing/plans.service";
 import {
     FakeBillingProvider,
@@ -414,6 +419,59 @@ describe("Issue the invoice (Needs action, 1 Dec 2026)", () => {
         await expect(
             actions.issueInvoice(staff, row!.id, "My own business"),
         ).rejects.toMatchObject({ status: 403, message: OWN_BUSINESS });
+
+        expect(
+            await prisma.sarohInvoice.count({
+                where: { organizationId: ctx.organizationId },
+            }),
+        ).toBe(0);
+        expect(await ledger(row!.id)).toHaveLength(0);
+    });
+
+    it("is refused on a row resolved by hand, on a refunded payment, and from another edition's console", async () => {
+        const ctx = await globalBusiness();
+        const paid = await buys(ctx, "b");
+        const [row] = await rowsOf(ctx.organizationId);
+        Object.assign(seller, SET);
+
+        // The India console can't see a Global business's row.
+        await expect(
+            actions.issueInvoice(
+                { ...staff, edition: "INDIA" },
+                row!.id,
+                "Wrong console",
+            ),
+        ).rejects.toMatchObject({ status: 404 });
+        await expect(
+            actions.resolve(
+                { ...staff, edition: "INDIA" },
+                row!.id,
+                "Wrong console",
+            ),
+        ).rejects.toMatchObject({ status: 404 });
+
+        // Part of the payment refunded: not invoiced in full.
+        const refund = await prisma.billingRefund.create({
+            data: {
+                organizationId: ctx.organizationId,
+                provider: "RAZORPAY",
+                providerRefundId: `rfnd_${tag}`.replace(/-/g, ""),
+                providerPaymentId: paid.payment,
+                amountPaise: 100,
+                status: "PROCESSED",
+                source: "PROVIDER",
+            },
+        });
+        await expect(
+            actions.issueInvoice(staff, row!.id, "Refunded in part"),
+        ).rejects.toMatchObject({ status: 409, message: PART_REFUNDED });
+        await prisma.billingRefund.delete({ where: { id: refund.id } });
+
+        // Marked resolved by hand: nothing to issue from it.
+        await actions.resolve(staff, row!.id, "Refunded by hand");
+        await expect(
+            actions.issueInvoice(staff, row!.id, "After resolving"),
+        ).rejects.toMatchObject({ status: 409, message: ALREADY_RESOLVED });
 
         expect(
             await prisma.sarohInvoice.count({
