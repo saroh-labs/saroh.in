@@ -227,6 +227,42 @@ describe("reading the catalogue at build", () => {
         }
         warn.mockRestore();
     });
+
+    it("a deploy's build tries again, then fails rather than go live without pricing", async () => {
+        vi.stubEnv("CF_DEPLOY", "1");
+        vi.stubEnv("NEXT_PHASE", "phase-production-build");
+        vi.useFakeTimers();
+        const warn = vi.spyOn(console, "warn").mockReturnValue(undefined);
+        try {
+            const down = vi.fn(() =>
+                Promise.reject(new Error("down")),
+            ) as unknown as typeof fetch;
+            const read = readCatalog("https://api.test", down);
+            const failed = expect(read).rejects.toThrow("down");
+            await vi.runAllTimersAsync();
+            await failed;
+            expect(down).toHaveBeenCalledTimes(5);
+            // Nothing published is no fallback either.
+            const none = readCatalog("https://api.test", answer(404, {}));
+            const refused = expect(none).rejects.toThrow("404");
+            await vi.runAllTimersAsync();
+            await refused;
+            // A read that comes back during the retries is used.
+            const flaky = vi
+                .fn()
+                .mockRejectedValueOnce(new Error("restarting"))
+                .mockResolvedValue(
+                    new Response(JSON.stringify({ catalog: fakeInput() })),
+                ) as unknown as typeof fetch;
+            const later = readCatalog("https://api.test", flaky);
+            await vi.runAllTimersAsync();
+            expect(await later).not.toBeNull();
+        } finally {
+            warn.mockRestore();
+            vi.useRealTimers();
+            vi.unstubAllEnvs();
+        }
+    });
 });
 
 describe("the pricing page's plans, with no catalogue", () => {
