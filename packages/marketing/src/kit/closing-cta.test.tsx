@@ -57,10 +57,15 @@ describe("ClosingCTA, the K band (#46)", () => {
         expect(address(container)).toBe("petal-lane.saroh.app");
         expect(petal.getAttribute("aria-pressed")).toBe("true");
         expect(
-            screen.getByText(
-                "petal-lane.saroh.app, one of the businesses on Saroh",
-            ),
+            screen.getByText("petal-lane.saroh.app, an example address"),
         ).toBeTruthy();
+    });
+
+    // Owner, 1 Dec 2026: these are example businesses, never "on Saroh".
+    it("calls the names examples, never businesses on Saroh", () => {
+        const { container } = render(band());
+        expect(container.textContent).toContain("For example:");
+        expect(container.textContent).not.toMatch(/on Saroh/i);
     });
 
     it("types: after the hold the address deletes letter by letter", () => {
