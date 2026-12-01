@@ -909,7 +909,7 @@ describe("a capture after the bill was paid or its checkout ran out (review 1 De
             data: {
                 organizationId: b.organizationId,
                 provider: "RAZORPAY",
-                method: "upi",
+                method: "UPI",
                 maxAmountPaise: 100_000,
                 currency: "INR",
                 frequency: "MONTHLY",

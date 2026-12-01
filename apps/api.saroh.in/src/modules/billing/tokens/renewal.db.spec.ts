@@ -727,10 +727,40 @@ describe("a yearly plan (billing map U8)", () => {
             where: { id: bill!.id },
         });
         const year = 365 * 24 * 60 * 60 * 1000;
+        // A PAID bill carries its invoice (CHECK SarohBill_paid, enforced
+        // where migrations run: the RLS mode).
+        const yearInvoice = await prisma.sarohInvoice.create({
+            data: {
+                organizationId: rest.organizationId,
+                number: `TST/YR/${bill!.id.slice(-8)}`,
+                series: "TST/YR",
+                chargeKey: `year-before:${bill!.id}`,
+                source: "NEW",
+                provider: "RAZORPAY",
+                providerEventId: `evt_year_before_${bill!.id}`,
+                planName: "Plan B",
+                cycle: "year",
+                periodStart: new Date(bill!.cycleStart.getTime() - year),
+                periodEnd: bill!.cycleStart,
+                issuedAt: ist("2030-04-01", 1),
+                sellerName: "Saroh",
+                billToName: "A shop",
+                taxType: "INTRA",
+                subtotalPaise: 10_000,
+                discountPaise: 10_000,
+                taxablePaise: 0,
+                cgstPaise: 0,
+                sgstPaise: 0,
+                igstPaise: 0,
+                taxPaise: 0,
+                totalPaise: 0,
+            },
+        });
         const paid = await prisma.sarohBill.create({
             data: {
                 ...rest,
                 bill: frozen as object,
+                invoiceId: yearInvoice.id,
                 kind: "FIRST",
                 status: "PAID",
                 collectBy: "ONE_TIME",
@@ -738,7 +768,16 @@ describe("a yearly plan (billing map U8)", () => {
                 payBy: null,
                 dueAt: null,
                 paidAt: ist("2030-04-01", 1),
+                // Its money adds up (CHECK SarohBill_sums): a discounted year.
+                subtotalPaise: 110_000,
                 discountPaise: 10_000,
+                creditPaise: 0,
+                taxablePaise: 100_000,
+                cgstPaise: 0,
+                sgstPaise: 0,
+                igstPaise: 0,
+                taxPaise: 0,
+                totalPaise: 100_000,
                 cycleStart: new Date(bill!.cycleStart.getTime() - year),
                 cycleEnd: bill!.cycleStart,
             },

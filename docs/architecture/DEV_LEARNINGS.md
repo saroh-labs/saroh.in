@@ -7616,3 +7616,11 @@ object doesn't prove the read carries the field.
 **Fix**: Issue the invoice on the row (`POST /admin/billing/actions/:id/issue-invoice`, `billing/issue-invoice.ts`, offered for `saroh_export_invoice_unset` only): it re-runs the path that refused the charge (`invoiceCheckoutChargeInTx` for a plan paid by order, `applyBillCaptureInTx` for a Saroh bill) on Razorpay's own word on the payment (`capturedOrderOf`, as the reconcile reads it), refuses with the same rule (`refusalInTx`) while the settings are still unset, writes and emails the invoice, resolves the row and writes the ledger in one transaction; once per charge key. `admin-issue-invoice.db.spec.ts`, `public-pay.db.spec.ts`.
 **Rule**: a Needs-action row's fix names a tool that exists. A new action code that asks staff to _do_ something ships with the endpoint that does it, or its words say who does it by hand (the CA, Razorpay's dashboard).
 **Category**: backend · `api.saroh.in` billing · `admin.saroh.in`
+
+## New DB spec fixtures passed locally and broke CI's RLS shard on CHECK constraints (1 Dec 2026)
+
+**Symptom**: PR #1540's `Integration (rls, shard 3/4)` failed `bill-capture.db.spec.ts` (`SarohMandate_values`: `method: "upi"`), and locally `renewal.db.spec.ts` then failed `SarohBill_paid` (a PAID bill with no invoice) and `SarohBill_sums` (a discount with totals left unchanged). All of these had passed a full serial run of 2,949 DB tests.
+**Cause**: the normal DB-spec mode builds the test database with `prisma db push` from `schema.prisma`, which knows nothing of the raw-SQL `CHECK` constraints in the migrations. Only `TEST_RLS=on` applies the real migrations, so only it enforces them. The fixtures wrote rows the real database refuses.
+**Fix**: the fixtures write valid rows: `UPI`, a minimal invoice for the paid bill, totals that add up. All 9 changed DB spec files pass in both modes.
+**Rule**: a new or changed DB spec that inserts rows directly is run with `TEST_RLS=on` as well before a push. Tell unit agents so in their briefs.
+**Category**: testing · `api.saroh.in`
