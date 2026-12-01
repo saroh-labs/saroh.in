@@ -83,6 +83,7 @@ describe("OrganizationContextService.resolve", () => {
                     id: "org_1",
                     name: "Rye",
                     slug: "rye",
+                    createdAt: new Date("2026-11-01T00:00:00Z"),
                     lifecycleStatus: "ACTIVE",
                 },
             },
@@ -90,6 +91,7 @@ describe("OrganizationContextService.resolve", () => {
 
         const [org] = await service.listForUser("user_1");
 
+        expect(org?.createdAt).toBe("2026-11-01T00:00:00.000Z");
         expect(org?.actions).toContain("payment:read");
         expect(org?.actions).not.toContain("payment:manage");
     });
@@ -171,6 +173,7 @@ describe("OrganizationContextService.resolve", () => {
                     id: "org_live",
                     name: "Live",
                     slug: "live",
+                    createdAt: new Date("2026-11-01T00:00:00Z"),
                     lifecycleStatus: "ACTIVE",
                 },
             },
@@ -182,6 +185,7 @@ describe("OrganizationContextService.resolve", () => {
                     id: "org_gone",
                     name: "Gone",
                     slug: "gone",
+                    createdAt: new Date("2026-11-01T00:00:00Z"),
                     lifecycleStatus: "DELETED_RETAINED",
                 },
             },
@@ -243,6 +247,7 @@ describe("OrganizationContextService.listForUser", () => {
                     id: "org_1",
                     name: "Acme",
                     slug: "acme",
+                    createdAt: new Date("2026-11-01T00:00:00Z"),
                 },
             },
         ]);
@@ -267,6 +272,7 @@ describe("OrganizationContextService.listForUser", () => {
                     id: "org_1",
                     name: "Acme",
                     slug: "acme",
+                    createdAt: new Date("2026-11-01T00:00:00Z"),
                 },
             },
             {
@@ -276,6 +282,7 @@ describe("OrganizationContextService.listForUser", () => {
                     id: "org_2",
                     name: "Beta",
                     slug: "beta",
+                    createdAt: new Date("2026-11-01T00:00:00Z"),
                     lifecycleStatus: "SUSPENDED",
                     kind: "WORK",
                     businessProfile: {
@@ -293,6 +300,7 @@ describe("OrganizationContextService.listForUser", () => {
                 id: "org_1",
                 name: "Acme",
                 slug: "acme",
+                createdAt: "2026-11-01T00:00:00.000Z",
                 role: "OWNER",
                 // No kind on the row reads as a business (DEC-070).
                 kind: "BUSINESS",
@@ -304,6 +312,7 @@ describe("OrganizationContextService.listForUser", () => {
                 id: "org_2",
                 name: "Beta",
                 slug: "beta",
+                createdAt: "2026-11-01T00:00:00.000Z",
                 role: "MEMBER",
                 // So the person's list can say why it is not taking changes.
                 lifecycleStatus: "SUSPENDED",
@@ -331,6 +340,7 @@ describe("OrganizationContextService.listForUser", () => {
                     id: "org_1",
                     name: "Acme",
                     slug: "acme",
+                    createdAt: new Date("2026-11-01T00:00:00Z"),
                 },
             },
         ]);

@@ -381,6 +381,8 @@ export class CheckoutService {
             cycle: BillingCycle;
             coupon?: string | null;
             autopay?: AutopayChoice | null;
+            /** Typed at checkout: the token quote asks the offer with it (review #6). */
+            gstin?: string | null;
         },
         now: Date = new Date(),
     ): Promise<ChangePlanQuoteView | TokenQuoteView> {
@@ -389,7 +391,12 @@ export class CheckoutService {
         }
         authorize(ctx, "billing:read");
         await assertSarohKeeps(ctx, now);
-        await this.limitCouponTries(ctx, input.coupon, now);
+        // A typed GSTIN asks whether its payer took the launch offer (review #6): it must
+        // check out, and counts as a coupon try, so the quote can't probe other GSTINs.
+        const gstin = nonEmpty(input.gstin)?.toUpperCase() ?? null;
+        const problem = gstin ? gstinProblem(gstin) : null;
+        if (problem) throw new BadRequestException(problem);
+        await this.limitCouponTries(ctx, nonEmpty(input.coupon) ?? gstin, now);
         return this.tokens.quote(ctx, input, now);
     }
 
@@ -817,7 +824,7 @@ export class CheckoutService {
         );
         if (!byOrg || !byPerson) {
             throw new HttpException(
-                "Too many coupon tries. Wait a minute and try again.",
+                "Too many tries. Wait a minute and try again.",
                 HttpStatus.TOO_MANY_REQUESTS,
             );
         }

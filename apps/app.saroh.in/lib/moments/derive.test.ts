@@ -8,6 +8,7 @@ import {
     firstBookingMoment,
     homeMayHaveFirstBooking,
     homeMayHaveFirstOrder,
+    knewOldMenu,
     MOMENT_FRESH_MS,
     newFeatureMoment,
     orderFact,
@@ -404,5 +405,23 @@ describe("Home's New card", () => {
                 href: "/settings/developers/ai",
             },
         });
+    });
+});
+
+describe("who is told the menu has moved", () => {
+    it("is a business made before the move", () => {
+        expect(knewOldMenu("2026-10-01T00:00:00Z")).toBe(true);
+    });
+
+    it("counts from the production release (29 Nov), not development's 26 Nov", () => {
+        // Prod still had the old menu on 28 Nov.
+        expect(knewOldMenu("2026-11-28T12:00:00+05:30")).toBe(true);
+        expect(knewOldMenu("2026-11-29T23:59:00+05:30")).toBe(true);
+        expect(knewOldMenu("2026-11-30T00:01:00+05:30")).toBe(false);
+    });
+
+    it("is not one made after, nor an unknown date", () => {
+        expect(knewOldMenu("2026-12-01T00:00:00Z")).toBe(false);
+        expect(knewOldMenu(undefined)).toBe(false);
     });
 });

@@ -284,6 +284,7 @@ const AUDIT_WORDS: Record<string, string> = {
     "billing.refund.recheck": "The refund was checked again",
     "billing.profile.sync": "The Razorpay customer was synced again",
     "billing.action.resolved": "A Needs-action row was resolved",
+    "billing.invoice.issued": "An invoice Saroh held back was issued",
     "billing.double_charge.refund": "Saroh found a double charge",
     "billing.double_charge.refunded": "Saroh refunded the double charge",
     "organization.override.revoked": "An offer was taken back",

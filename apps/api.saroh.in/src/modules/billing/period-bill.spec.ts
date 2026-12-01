@@ -639,6 +639,53 @@ describe("periodBill (billing map U4)", () => {
             expect(year(4_000)).toBe(79_900);
         });
 
+        it("a CHANGE to yearly takes only the coupon months it has left", () => {
+            const bill = periodBill(
+                input({
+                    kind: "CHANGE",
+                    cycle: "year",
+                    cycleStart: "2030-06-16",
+                    offer: null,
+                    coupon: coupon({
+                        discountPaise: 1_000,
+                        months: 5,
+                        endsOn: "2030-08-16",
+                    }),
+                    credited: credited(),
+                }),
+            );
+            // two months left of five: 2 x 1,000, not 5 x 1,000.
+            expect(plan(bill)).toBe(2_000);
+        });
+
+        it("a yearly in-year CHANGE prorates the coupon like the offer", () => {
+            const bill = periodBill(
+                input({
+                    kind: "CHANGE",
+                    planId: "c",
+                    cycle: "year",
+                    cycleStart: "2030-10-01",
+                    offer: null,
+                    coupon: coupon({
+                        discountPaise: 1_000,
+                        months: 12,
+                        endsOn: "2031-04-01",
+                    }),
+                    credited: credited({
+                        cycle: "year",
+                        cycleStart: "2030-04-01",
+                        cycleEnd: "2031-04-01",
+                        creditBasis: {
+                            lines: [{ ref: "plan", taxablePaise: 88_800 }],
+                            totalPaise: 88_800,
+                        },
+                    }),
+                }),
+            );
+            // six months left: 6,000 prorated by 182/365.
+            expect(plan(bill)).toBe(2_992);
+        });
+
         it("chosen each cycle: the offer once the coupon has ended", () => {
             const c = coupon({ percentOff: 50, endsOn: "2030-07-01" });
             expect(plan(periodBill(input({ coupon: c })))).toBe(5_550);

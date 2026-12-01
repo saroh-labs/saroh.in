@@ -1,3 +1,4 @@
+import { PROFILE } from "@/lib/edition";
 import { GST_STATES } from "@/lib/invoices/gst";
 import { gstinProblem } from "@/lib/invoices/gstin";
 
@@ -112,6 +113,8 @@ export function addressLine(profile: {
 export function billingProblems(
     values: BillingValues,
     billing: SetupBilling,
+    /** A payer abroad (the edition): a phone, and a free postcode. */
+    abroad: boolean = PROFILE.address !== "indian-state-and-pin",
 ): [BillingField, string][] {
     const choice = values.billingChoice ?? "";
     const known =
@@ -153,6 +156,20 @@ export function billingProblems(
     }
     if ((values.billCity ?? "").trim().length > 60) {
         out.push(["billCity", "Keep this under 60 characters."]);
+    }
+    if (abroad) {
+        // Every payment from abroad refuses without one (the API's
+        // `missingBillingDetails`), so it is asked for here, in its words.
+        const phone = (values.billPhone ?? "").trim();
+        if (!phone) {
+            out.push([
+                "billPhone",
+                "Add a phone for Saroh's billing: card payments from abroad need one.",
+            ]);
+        } else if (!phone.startsWith("+")) {
+            out.push(["billPhone", "Start with + and the country code."]);
+        }
+        return out;
     }
     const pin = (values.billPin ?? "").replace(/\s+/g, "");
     if (pin && !PIN.test(pin)) {

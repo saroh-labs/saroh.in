@@ -55,6 +55,27 @@ describe("Razorpay token events for Saroh billing (billing map U9)", () => {
         });
     });
 
+    it("reads when the payer paid by Razorpay's clock (payment created_at), not the event's (review 1 Dec)", () => {
+        const paid = new Date("2031-06-01T00:28:00Z");
+        const e = parsed(
+            "payment.captured",
+            paymentPayload({
+                id: "pay_s9",
+                orderId: "order_s9",
+                amount: 100,
+                createdAt: paid,
+            }),
+            new Date("2031-06-01T00:35:00Z"),
+        );
+        expect(e.paymentCreatedAt).toEqual(paid);
+        expect(
+            parsed(
+                "payment.captured",
+                paymentPayload({ id: "pay_s10", orderId: "o", amount: 1 }),
+            ).paymentCreatedAt,
+        ).toBeUndefined();
+    });
+
     it("drops notes that aren't a cuid", () => {
         const e = parsed(
             "payment.captured",

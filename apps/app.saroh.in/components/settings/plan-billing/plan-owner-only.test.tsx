@@ -471,14 +471,17 @@ describe("Your plan, read without billing:manage", () => {
         expect(html).not.toContain("Checking your payment");
     });
 
-    it("keeps all three for the owner", () => {
+    it("keeps the payment under way and the note for the owner", () => {
         // One message at a time: the payment under way, then the note.
         const html = yourPlan(true);
-        expect(html).toMatch(/>Change</);
+        // No "Change" beside the method: there is no flow behind it yet
+        // (owner, 1 Dec 2026).
+        expect(html).not.toMatch(/>Change</);
+        expect(html).toContain("Paid through Razorpay");
         expect(html).toContain("Checking your payment for Plan B");
         expect(html).not.toContain("Authorise");
         const after = yourPlan(true, false);
-        expect(after).toMatch(/>Change</);
+        expect(after).not.toMatch(/>Change</);
         expect(after).toContain("Authorise");
         expect(after).toContain("/settings/billing/plans?plan=b");
     });

@@ -30,7 +30,7 @@ import type {
 import { assertSubscriptionTransition } from "../subscription-state";
 import { holdXactLock } from "../xact-lock";
 import { typedCouponEndsOn } from "./bill-inputs";
-import { billingCycleLock } from "./bills";
+import { billingCycleLock, expireBillInTx, reopenOnTimeInTx } from "./bills";
 
 type Tx = Prisma.TransactionClient;
 
@@ -42,6 +42,8 @@ export interface CapturedPayment {
     amountPaise: number;
     currency: string;
     capturedAt: Date;
+    /** When the payer paid, by Razorpay's clock (`created_at`); null when it didn't say. Never `capturedAt`. */
+    paidAt?: Date | null;
     method: string | null;
     via: "CONFIRM" | "WEBHOOK" | "RECONCILE";
     /** The payment's money facts, for an export invoice (stage 9). */
@@ -99,12 +101,60 @@ export async function capturedFactsOf(
     tokens: Pick<BillingTokenCapability, "paymentFacts">,
     organizationId: string,
     providerPaymentId: string,
-): Promise<{ facts: PaymentFacts; method: string | null }> {
-    const { method, ...facts } = await tokens.paymentFacts({
+): Promise<{
+    facts: PaymentFacts;
+    method: string | null;
+    paidAt: Date | null;
+}> {
+    const { method, createdAt, ...facts } = await tokens.paymentFacts({
         organizationId,
         providerPaymentId,
     });
-    return { facts, method };
+    return { facts, method, paidAt: createdAt };
+}
+
+/**
+ * What Razorpay says paid an order, read as the reconcile reads it (the
+ * order, then its payment's facts), outside any transaction. Null while
+ * nothing has paid it. Throws as the provider does.
+ */
+export async function capturedOrderOf(
+    tokens: Pick<BillingTokenCapability, "findCharge" | "paymentFacts">,
+    order: {
+        organizationId: string;
+        providerOrderId: string;
+        /** Saroh's, for an order whose currency Razorpay didn't say. */
+        currency: string;
+        method: string | null;
+    },
+    now: Date,
+    via: CapturedPayment["via"],
+): Promise<CapturedPayment | null> {
+    const found = await tokens.findCharge({
+        organizationId: order.organizationId,
+        providerOrderId: order.providerOrderId,
+    });
+    const paymentId = found.providerPaymentId;
+    const amountPaise = found.amountPaise;
+    if (
+        found.status !== "SUCCEEDED" ||
+        !paymentId ||
+        typeof amountPaise !== "number"
+    ) {
+        return null;
+    }
+    const read = await capturedFactsOf(tokens, order.organizationId, paymentId);
+    return {
+        providerOrderId: order.providerOrderId,
+        providerPaymentId: paymentId,
+        amountPaise,
+        currency: found.currency ?? order.currency,
+        capturedAt: now,
+        paidAt: read.paidAt,
+        method: read.method ?? order.method,
+        via,
+        facts: read.facts,
+    };
 }
 
 /** Apply one captured payment to the bill its order was made for. */
@@ -147,11 +197,14 @@ export async function applyBillCaptureInTx(
 
     // 3. Already paid by this payment: fill what is missing, nothing else.
     if (bill.status === "PAID") {
-        const paidBy = bill.charges.find(
-            (c) =>
-                c.status === "CAPTURED" &&
-                c.providerPaymentId === payment.providerPaymentId,
-        );
+        const paidBy =
+            bill.sarohInvoice?.providerPaymentId ===
+                payment.providerPaymentId ||
+            bill.charges.some(
+                (c) =>
+                    c.status === "CAPTURED" &&
+                    c.providerPaymentId === payment.providerPaymentId,
+            );
         if (paidBy) {
             if (!charge.providerPaymentId) {
                 await tx.sarohCharge.update({
@@ -180,11 +233,30 @@ export async function applyBillCaptureInTx(
             };
         }
     }
+    // A checkout is judged by when the payer paid (Razorpay's clock), never by when Saroh
+    // got to it: paid after it ran out → ended (it can't take the offer late); paid in time
+    // → applied, even once the sweep ended it (`reopenOnTimeInTx`). Unknown → applied as before.
+    if (payment.paidAt) {
+        if (
+            bill.status === "EXPIRED" &&
+            (await reopenOnTimeInTx(tx, bill, payment.paidAt))
+        ) {
+            bill.status = "OPEN";
+        } else if (
+            bill.status === "OPEN" &&
+            (await expireBillInTx(tx, bill.id, payment.paidAt))
+        ) {
+            bill.status = "EXPIRED";
+        }
+    }
     if (bill.status !== "OPEN") {
-        await tx.sarohCharge.update({
-            where: { id: charge.id },
-            data: captured,
-        });
+        // A charge already holding a captured payment keeps it: that one may be what paid the bill.
+        if (charge.status !== "CAPTURED") {
+            await tx.sarohCharge.update({
+                where: { id: charge.id },
+                data: captured,
+            });
+        }
         await recordDoubleChargeInTx(tx, logger, {
             organizationId: bill.organizationId,
             provider: "RAZORPAY",

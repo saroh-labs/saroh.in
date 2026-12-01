@@ -99,6 +99,7 @@ import {
 import { DoubleChargeRefundHandler } from "../billing/double-charge-refund.job";
 import { PlansService } from "../billing/plans.service";
 import { BILLING_PROVIDER_CANCEL_TYPE } from "../billing/provider-cancel.job";
+import { BILLING_PROVIDER_FACTORY } from "../billing/providers/billing-provider.port";
 import {
     FakeBillingProvider,
     FakeBillingProviderFactory,
@@ -280,6 +281,11 @@ beforeAll(async () => {
             AdminAccessService,
             IdempotencyService,
             { provide: CheckoutService, useValue: checkout },
+            { provide: BILLING_PROVIDER_FACTORY, useValue: factory },
+            {
+                provide: SarohInvoicesService,
+                useValue: new SarohInvoicesService(SELLER),
+            },
             PlatformAdminGuard,
             PlatformPermissionGuard,
             OrganizationAccessSessionGuard,
@@ -460,6 +466,12 @@ describe("Admin › Billing controls: who may read and act (DEC-166)", () => {
             ((await res.json()) as { error: { message: string } }).error
                 .message,
         ).toBe("You belong to this business, so another admin must do this.");
+        const sync = await post(
+            `/billing/organizations/${paying.organizationId}/customer/sync`,
+            body({}),
+            insider,
+        );
+        expect(sync.status).toBe(403);
         expect((await get("/billing/actions", insider)).status).toBe(200);
         expect(
             (

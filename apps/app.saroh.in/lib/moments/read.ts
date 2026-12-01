@@ -1,4 +1,5 @@
 import { apiFetch, orgBase } from "@/lib/api/http";
+import { helpArticleUrl } from "@/lib/help/links";
 import type { HomeModel } from "@/lib/home/service";
 import type { OrderListPage } from "@/lib/orders/business-service";
 import { orderListQuery } from "@/lib/orders/business-service";
@@ -12,6 +13,7 @@ import {
     firstBookingMoment,
     homeMayHaveFirstBooking,
     homeMayHaveFirstOrder,
+    knewOldMenu,
     newFeatureMoment,
     ordersMoment,
     unseen,
@@ -26,7 +28,8 @@ import { getSeenMoments } from "./service";
  * none pays nothing. Server-only.
  */
 
-type Viewer = { actions?: readonly string[] } | null | undefined;
+type Viewer =
+    { actions?: readonly string[]; createdAt?: string } | null | undefined;
 
 /** Orders: the first, 10th or 100th order, on the whole list's first page. */
 export async function ordersListMoment(
@@ -89,8 +92,11 @@ export async function homeNewFeature(
     viewer: Viewer,
 ): Promise<MomentView | null> {
     const open = {
-        // Everyone whose Home has a news slot knew the old menu (DEC-262).
-        "new-menu": true,
+        // Told to a business that knew the old menu (DEC-262): made before
+        // the move, and only where Help has the article its button opens.
+        "new-menu":
+            knewOldMenu(viewer?.createdAt) &&
+            helpArticleUrl("where-things-are-in-the-menu") !== null,
         "new-ai-apps": apiAreaOn(),
         "new-share": sharePostsOn() && permits(viewer, "social:read"),
         // TODO(plan 2026-11-13-001): Ask AI has no app switch yet. Open it

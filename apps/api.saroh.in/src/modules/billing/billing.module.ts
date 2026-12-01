@@ -65,6 +65,7 @@ import {
     PROVIDER_PLAN_SYNC_TYPE,
     ProviderPlanSyncService,
 } from "./provider-plan-sync.service";
+import { BILLING_PROVIDER_FACTORY } from "./providers/billing-provider.port";
 import { billingProviderFactoryProvider } from "./providers/provider.factory";
 import { SarohInvoicesService } from "./saroh-invoices.service";
 import { SubscriptionsService } from "./subscriptions.service";
@@ -233,6 +234,9 @@ const HEALTH_CHECK_MS = 60 * 60 * 1000;
         // Admin's dev renewal tool calls U8's own steps (billing map U13).
         RenewalSweepHandler,
         RenewalChargeHandler,
+        // Admin's Issue the invoice re-runs the invoice writer (1 Dec 2026).
+        SarohInvoicesService,
+        BILLING_PROVIDER_FACTORY,
     ],
 })
 export class BillingModule implements OnModuleInit, OnModuleDestroy {

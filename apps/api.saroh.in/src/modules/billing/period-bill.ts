@@ -22,7 +22,12 @@ import {
 import { z } from "zod";
 
 import type { IstDay } from "./bill-dates";
-import { addDays, cycleEndOf, daysBetween } from "./bill-dates";
+import {
+    addDays,
+    addMonthsAnchored,
+    cycleEndOf,
+    daysBetween,
+} from "./bill-dates";
 import type { SarohBillLineInput, SarohTaxType } from "./saroh-invoice-terms";
 import { SAROH_LINE_KINDS, taxSarohBill } from "./saroh-invoice-terms";
 import type { BillKind, BillStream } from "./tokens/values";
@@ -271,6 +276,13 @@ function couponOffPaise(
     return Math.max(0, Math.min(off, chargePaise));
 }
 
+/** Whole months of a coupon's window still ahead of `from` (a CHANGE bill must not hand back months already used). */
+function couponMonthsLeft(from: IstDay, endsOn: IstDay, anchorDay: number) {
+    let n = 0;
+    while (addMonthsAnchored(from, n, anchorDay) < endsOn) n++;
+    return n;
+}
+
 interface Charged {
     period: PeriodBill["period"];
     inputs: SarohBillLineInput[];
@@ -362,7 +374,24 @@ function charges(input: PeriodBillInput): Charged {
                 coupon &&
                 input.cycleStart < coupon.endsOn &&
                 coupon.planIds.includes(plan.id)
-                    ? couponOffPaise(coupon, unitPaise, monthly, input.cycle)
+                    ? prorate(
+                          couponOffPaise(
+                              {
+                                  ...coupon,
+                                  months: Math.min(
+                                      coupon.months,
+                                      couponMonthsLeft(
+                                          input.cycleStart,
+                                          coupon.endsOn,
+                                          input.anchorDay,
+                                      ),
+                                  ),
+                              },
+                              full,
+                              monthly,
+                              input.cycle,
+                          ),
+                      )
                     : null;
             if (
                 offerOff !== null &&

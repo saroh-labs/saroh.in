@@ -513,6 +513,7 @@ export class RazorpayBillingProvider implements BillingProvider {
                         base_amount?: number;
                         base_currency?: string;
                         customer_id?: string | null;
+                        created_at?: number;
                     };
                 };
                 order?: { entity?: { id?: string } };
@@ -551,6 +552,13 @@ export class RazorpayBillingProvider implements BillingProvider {
                 ? { paymentAmountPaise: body.payload.payment.entity.amount }
                 : {}),
             ...paymentFacts(body.payload?.payment?.entity),
+            ...(typeof body.payload?.payment?.entity?.created_at === "number"
+                ? {
+                      paymentCreatedAt: unixDate(
+                          body.payload.payment.entity.created_at,
+                      ),
+                  }
+                : {}),
             ...(customerId ? { providerCustomerId: customerId } : {}),
             // A refund or a dispute on a payment (DEC-166).
             ...razorpayRefundOrDispute(type, payload),

@@ -640,6 +640,7 @@ export class RenewalChargeHandler {
                         amountPaise,
                         currency: found.currency ?? charge.currency,
                         capturedAt: now,
+                        paidAt: read.paidAt,
                         method: read.method ?? charge.method,
                         via: "RECONCILE",
                         facts: read.facts,

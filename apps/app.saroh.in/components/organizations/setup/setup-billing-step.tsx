@@ -295,7 +295,6 @@ function AbroadFields() {
             <TextField
                 name="billPhone"
                 label="Phone"
-                optional
                 hint="With + and the country code. Card payments from abroad need one."
                 autoComplete="tel"
                 type="tel"

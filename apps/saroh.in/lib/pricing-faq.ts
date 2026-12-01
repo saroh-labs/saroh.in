@@ -75,8 +75,9 @@ export function pricingQuestions(
         const pct = pcts.size === 1 ? [...pcts][0] : null;
         const months =
             block.months === 1 ? "first month" : `first ${block.months} months`;
+        // The last signup day is inclusive.
         const by = PRICING_SITE.date
-            ? ` before ${PRICING_SITE.date(block.lastSignupDay)}`
+            ? ` by ${PRICING_SITE.date(block.lastSignupDay)}`
             : "";
         const packs = block.addonPercentOff > 0;
         const list = (f: (p: (typeof inOffer)[number]) => string) =>
@@ -95,9 +96,6 @@ export function pricingQuestions(
                     "or",
                 )} + GST.`,
                 "It's for new subscriptions in India.",
-                catalog.yearly.on && packs
-                    ? `A yearly plan has its own price, and its packs and extra team members still get the ${block.addonPercentOff}% in your ${months}.`
-                    : "",
             ]
                 .filter(Boolean)
                 .join(" "),
@@ -108,6 +106,7 @@ export function pricingQuestions(
             .filter((e): e is string => !!e)
             .sort()[0];
         const before =
+            // `endsAt` is the instant the offer ends, not a last day.
             ends && PRICING_SITE.date
                 ? ` before ${PRICING_SITE.date(ends)}`
                 : "";
@@ -158,7 +157,11 @@ export function pricingQuestions(
             a: [
                 `Yes, on ${sentenceList(yearlySold.map((p) => p.name))}.`,
                 ...years,
-                "Packs and extra team members stay monthly, billed after the month they cover.",
+                // The old path charges what is left of the year on adding
+                // (`addons.service.ts`, a year paid once).
+                tokens
+                    ? "Packs and extra team members are paid monthly, by autopay or a link."
+                    : "Packs and extra team members added during the year are paid when you add them, for the rest of the year.",
                 block && packPct > 0
                     ? `Packs and extra team members are ${packPct}% off in your ${block.months === 1 ? "first month" : `first ${block.months} months`}, then the regular price. The yearly plan price is itself the offer, so the plan's launch offer is for monthly plans only.`
                     : "",

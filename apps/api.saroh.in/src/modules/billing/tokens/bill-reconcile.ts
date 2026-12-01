@@ -23,7 +23,7 @@ import { prisma } from "@saroh/database";
 import type { CommissionQueue } from "../../commission/commission-queue";
 import type { BillingTokenCapability } from "../providers/billing-provider.port";
 import type { SarohInvoicesService } from "../saroh-invoices.service";
-import { applyBillCaptureInTx, capturedFactsOf } from "./bill-capture";
+import { applyBillCaptureInTx, capturedOrderOf } from "./bill-capture";
 import type { LookOutcome } from "./renewal-charge.job";
 import { applyMandateCheckCaptureInTx } from "./token-check";
 import { afterBillCapturedOrRaise, queueCommission } from "./token-confirm";
@@ -156,40 +156,20 @@ async function chargeOnce(
         }
         const providerOrderId = charge.providerOrderId;
         if (!providerOrderId) return;
-        const found = await deps.tokens.findCharge({
-            organizationId: charge.organizationId,
-            providerOrderId,
-        });
-        const paymentId = found.providerPaymentId;
-        const amountPaise = found.amountPaise;
-        if (
-            found.status !== "SUCCEEDED" ||
-            !paymentId ||
-            typeof amountPaise !== "number"
-        ) {
-            return;
-        }
-        // The payment's facts, outside the transaction, as the webhook brings them.
-        const read = await capturedFactsOf(
+        const payment = await capturedOrderOf(
             deps.tokens,
-            charge.organizationId,
-            paymentId,
+            {
+                organizationId: charge.organizationId,
+                providerOrderId,
+                currency: charge.currency,
+                method: charge.method,
+            },
+            now,
+            "RECONCILE",
         );
+        if (!payment) return;
         const applied = await prisma.$transaction((tx) =>
-            applyBillCaptureInTx(
-                tx,
-                {
-                    providerOrderId,
-                    providerPaymentId: paymentId,
-                    amountPaise,
-                    currency: found.currency ?? charge.currency,
-                    capturedAt: now,
-                    method: read.method ?? charge.method,
-                    via: "RECONCILE",
-                    facts: read.facts,
-                },
-                deps.invoices,
-            ),
+            applyBillCaptureInTx(tx, payment, deps.invoices),
         );
         if (applied.outcome === "APPLIED") report.applied += 1;
         if (applied.outcome === "REFUND_CLAIMED") report.refunded += 1;

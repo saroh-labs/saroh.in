@@ -54,7 +54,7 @@ export const PRICING = {
     priceNote: "Prices aren't available right now",
     usageNotes: [
         "Saroh warns you as you near a limit, and it never deletes what you already have.",
-        "A limit counted by the month starts again on the 1st, in your business's time zone.",
+        "On Free, a limit counted by the month starts again on the 1st, in your business's time zone.",
         "Bookings you add yourself and the sessions of a course don't count towards online bookings.",
     ],
 } as const;

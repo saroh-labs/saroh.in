@@ -339,6 +339,28 @@ describe("Global's paid plans, at their prices (owner, 15 Nov 2026: shown before
         }
     });
 
+    it("draws no launch offer on a Coming soon card (review #1)", () => {
+        const c = parseCatalog({
+            ...fakeInput(),
+            currency: "USD",
+            tax: "none",
+            yearly: { on: true, paid: 10 },
+            offer: {
+                id: "sample-global",
+                plans: { pro: { monthlyPaise: 11_100 } },
+                addonPercentOff: 0,
+                months: 4,
+                lastSignupDay: "2030-12-31",
+            },
+        });
+        for (const key of ["month-excl", "year-excl"] as const) {
+            const view = pricingModel(c, false).views[key];
+            expect(view.notice).toBeFalsy();
+            expect(view.plans.some((p) => p.was !== undefined)).toBe(false);
+        }
+        expect(pricingModel(c, true).views["month-excl"].notice).toBeTruthy();
+    });
+
     it("shows Plan B and Plan C at their dollar prices, with no tax", () => {
         const model = pricingModel(usd());
         const all = JSON.stringify(model.views["month-excl"]);
@@ -530,5 +552,12 @@ describe("paidPlansOn: the API's offered, and off with no answer", () => {
         expect(await paidPlansOn({ offered: true })).toBe(true);
         expect(await paidPlansOn({ offered: false })).toBe(false);
         expect(await paidPlansOn(null)).toBe(false);
+    });
+});
+
+describe("the usage notes under the plans", () => {
+    it("say a monthly limit restarts on the 1st on Free only (a paid plan's month follows its cycle)", () => {
+        const reset = PRICING.usageNotes.find((n) => n.includes("the 1st"));
+        expect(reset).toMatch(/^On Free, /);
     });
 });

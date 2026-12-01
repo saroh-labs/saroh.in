@@ -29,6 +29,7 @@ import type { AdminAuditInput } from "./admin-audit.service";
 import { AdminAuditOutcome, AdminAuditService } from "./admin-audit.service";
 import { AdminPermission } from "./admin-permissions";
 import { enqueueDeletionCleanup } from "./organization-deletion-cleanup.handler";
+import { assertNotOwnBusiness } from "./own-business";
 
 type Tx = Prisma.TransactionClient;
 
@@ -199,6 +200,8 @@ export class AdminLifecycleService {
      */
     async setShowcase(command: OperatorCommand & { showcase: boolean }) {
         const reason = requireReason(command.reason);
+        // DEC-283: never on a business the staff member belongs to.
+        await assertNotOwnBusiness(command.staff, command.organizationId);
         return prisma.$transaction(async (tx) => {
             const organization = await tx.organization.findUnique({
                 where: { id: command.organizationId },
@@ -347,6 +350,8 @@ export class AdminLifecycleService {
      */
     async changePlan(command: OperatorCommand & { planId: string }) {
         const reason = requireReason(command.reason);
+        // DEC-283: never on a business the staff member belongs to.
+        await assertNotOwnBusiness(command.staff, command.organizationId);
         const plan = await prisma.plan.findUnique({
             where: { id: command.planId },
             select: {
@@ -436,6 +441,8 @@ export class AdminLifecycleService {
      */
     async trial(command: OperatorCommand & { days: number; planId?: string }) {
         const reason = requireReason(command.reason);
+        // DEC-283: never on a business the staff member belongs to.
+        await assertNotOwnBusiness(command.staff, command.organizationId);
         if (
             !Number.isInteger(command.days) ||
             command.days < 1 ||
@@ -544,6 +551,8 @@ export class AdminLifecycleService {
         command: OperatorCommand & { key: string; value: number; days: number },
     ) {
         const reason = requireReason(command.reason);
+        // DEC-283: never on a business the staff member belongs to.
+        await assertNotOwnBusiness(command.staff, command.organizationId);
         if (
             !Number.isInteger(command.days) ||
             command.days < 1 ||

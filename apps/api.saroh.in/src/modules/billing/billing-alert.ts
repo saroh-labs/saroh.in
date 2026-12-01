@@ -54,6 +54,7 @@ export class BillingAlertSender {
         windowMs: number = HOUR_MS,
     ): Promise<number> {
         let sent = 0;
+        let claimKey: string | undefined;
         try {
             const to = this.recipients();
             if (to.length === 0) {
@@ -62,14 +63,8 @@ export class BillingAlertSender {
                 );
                 return 0;
             }
-            if (
-                !(await this.store.claim(
-                    `billing-alert:${alert.key ?? alert.code}`,
-                    windowMs,
-                ))
-            ) {
-                return 0;
-            }
+            claimKey = `billing-alert:${alert.key ?? alert.code}`;
+            if (!(await this.store.claim(claimKey, windowMs))) return 0;
             for (const [i, address] of to.entries()) {
                 const outcome = await this.mail(address, alert);
                 if (outcome === "sent") sent += 1;
@@ -79,7 +74,11 @@ export class BillingAlertSender {
                     );
                 }
             }
+            // Nothing went: free the window so the next try can send.
+            if (sent === 0) await this.store.take(claimKey);
         } catch (error) {
+            if (claimKey && sent === 0)
+                await this.store.take(claimKey).catch(() => false);
             this.logger.error(
                 `billing_alert failed code=${alert.code}: ${error instanceof Error ? error.name : "unknown"}`,
             );

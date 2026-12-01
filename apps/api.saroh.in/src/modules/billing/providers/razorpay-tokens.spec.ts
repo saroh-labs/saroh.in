@@ -646,6 +646,7 @@ describe("paymentFacts (review 30 Nov)", () => {
                 base_currency: "INR",
                 method: "CARD",
                 card: { last4: "1111" },
+                created_at: 1_938_738_480,
             }),
         );
         await expect(
@@ -659,6 +660,7 @@ describe("paymentFacts (review 30 Nov)", () => {
             baseAmount: 83_000,
             baseCurrency: "INR",
             method: "card",
+            createdAt: new Date(1_938_738_480 * 1000),
         });
         expect(call(0)).toMatchObject({
             url: `https://api.razorpay.com/v1/payments/${PAY}`,
@@ -685,6 +687,7 @@ describe("paymentFacts (review 30 Nov)", () => {
             baseAmount: null,
             baseCurrency: null,
             method: null,
+            createdAt: null,
         });
     });
 

@@ -7517,13 +7517,6 @@ object doesn't prove the read carries the field.
 **Rule**: anything that deletes or rewrites seeded businesses assumes a database the product has run on: rows the seed didn't write live inside them. A multi-step delete runs in one transaction. Runbook `SHOWCASE_BUSINESSES.md`.
 **Category**: data · `packages/database`
 
-## A Home test failed in the hour after midnight IST (1 Dec 2026)
-
-**Symptom**: CI's API unit run on PR #1538, at 00:52 IST, failed `home.sources.spec.ts` with "Late · 3 days" where it expected "Late · 2 days". The PR touched nothing in Home.
-**Cause**: the fixture's overdue invoice was due 49 hours before the real clock (`ago(2 * DAY + 3600_000, new Date())`), and "Late · N days" counts calendar days in IST. In the hour after IST midnight, 49 hours back lands three calendar days ago.
-**Fix**: the fixture is 48 hours and a second back, the same time of day two days ago, so it is two calendar days late at any hour.
-**Rule**: a test on the real clock that checks calendar days uses whole days (plus seconds), never whole days plus hours; or it fixes the clock. `docs/patterns/00-universal.md` (tests).
-**Category**: testing · `api.saroh.in`
 ## A Global billing profile couldn't be added: its country never left the app (1 Dec 2026)
 
 **Symptom**: on Global dev, Change plan › Choose who Saroh bills › New billing profile, with United Kingdom chosen in Country, was refused with "Choose the country of the billing address."
@@ -7531,3 +7524,111 @@ object doesn't prove the read carries the field.
 **Fix**: `ProfileEdit`, `PROFILE_LIMITS` and the edit's field list carry `country`, `taxId` and `phone`; `postcodeOf` strips spaces only from an all-digit PIN, for both create and edit. `billing-profile-fields.test.ts` mocks the HTTP layer and checks the body the create and edit actions send.
 **Rule**: a server action that whitelists fields is tested by the request it makes, not only by its form. A field added to a form (or an edition) is added to every whitelist on its way to the API.
 **Category**: frontend · `app.saroh.in`
+
+## A Home test failed in the hour after midnight IST (1 Dec 2026)
+
+**Symptom**: CI's API unit run on PR #1538, at 00:52 IST, failed `home.sources.spec.ts` with "Late · 3 days" where it expected "Late · 2 days". The PR touched nothing in Home.
+**Cause**: the fixture's overdue invoice was due 49 hours before the real clock (`ago(2 * DAY + 3600_000, new Date())`), and "Late · N days" counts calendar days in IST. In the hour after IST midnight, 49 hours back lands three calendar days ago.
+**Fix**: the fixture is 48 hours and a second back, the same time of day two days ago, so it is two calendar days late at any hour.
+**Rule**: a test on the real clock that checks calendar days uses whole days (plus seconds), never whole days plus hours; or it fixes the clock. `docs/patterns/00-universal.md` (tests).
+**Category**: testing · `api.saroh.in`
+
+## A second payment on a paid Saroh bill got the real payment refunded too (1 Dec 2026)
+
+**Symptom**: review (pentest): a FIRST bill paid by P1, then a second payment P2 on the same order. P2 was refunded as a double charge, and the next delivery of P1 (order.paid, a redelivered payment.captured, reconcile) refunded P1 as well. The bill stayed PAID with an invoice naming P1.
+**Cause**: `applyBillCaptureInTx`'s non-OPEN branch wrote P2 over the charge's `providerPaymentId` before claiming its refund, and "already paid by this payment" only looked at the charges. P1 then looked like a stranger to its own bill. The refund job never asked whether a payment had paid a bill.
+**Fix**: a charge already holding a captured payment keeps it; "paid by" also matches the invoice's `providerPaymentId`. `DoubleChargeRefundHandler` refuses a payment that an invoice or a PAID bill's captured charge names, and raises `billing_double_charge_refund_given_up` for a person to check. `bill-capture.db.spec.ts` pays P1, captures P2, redelivers P1 and expects one refund, for P2.
+**Rule**: a refund path never trusts its caller's word that a payment is extra: it checks the payment didn't pay anything. A row that records the payment that paid something is never overwritten by a later one.
+**Category**: billing · `api.saroh.in`
+
+## A checkout on a business not yet on tokens never expired, so a late payment took the launch offer (1 Dec 2026)
+
+**Symptom**: review (adversarial + pentest): an OPEN FIRST bill on a business whose `collection` was null stayed OPEN after `expiresAt`. Paid later, it was applied and stamped the launch offer, after the offer's hold had lapsed and a second business on the same GSTIN had taken it, or after the last signup day. An expired checkout's SETUP charge also stayed ORDERED, so admin Cancel autopay and Send pay link said "a renewal is being collected" for good.
+**Cause**: the sweep's `expireCheckouts` read bills through `subWhere`, which requires `collection = 'TOKENS'`, a value only a paid bill writes. Capture never looked at `expiresAt`. `expireBillInTx` changed only the bill, and the in-flight checks read charges whatever their bill's status.
+**Fix**: `expireCheckouts` reads FIRST/CHANGE bills on any collection (scoped to the business when asked). At capture, an OPEN checkout past `expiresAt` is expired and the payment refunded as a double charge (`BILL_ENDED`). `expireBillInTx` abandons the bill's CREATED/ORDERED charges (SETUP too) and fails their PENDING setups (`setup_expired`); `chargeInFlightInTx` and the admin page's charge read count OPEN bills only. Specs in `bill-capture.db.spec.ts` (collection null).
+**Rule**: a deadline is enforced where the money lands, not only by a sweep; and a sweep's filter must not depend on a state that only the thing it guards can create.
+
+## The pricing page promised a launch offer checkout didn't charge (1 Dec 2026)
+
+**Symptom**: review of the token billing batch: with a launch offer in the live catalogue and `SAROH_BILLING_TOKENS` off, saroh.in, saroh.tech and the app's plan pages showed the offer price while checkout (the old Subscriptions path) charged list price. After the offer's last sign-up day the marketing pages kept showing it until a redeploy. Separately, the change-plan quote could show the offer while the frozen bill charged full price, for a payer whose GSTIN, typed at checkout, already took the offer.
+**Cause**: `GET /public/pricing` served `catalog.offer` as stored, with no check of whether any checkout would honour it or whether its day had passed. The quote asked "taken already?" of the payer before the typed GSTIN was saved, and the bill asked after.
+**Fix**: `CatalogueService.visitorCatalog` drops the offer unless `SAROH_BILLING_TOKENS` is on for everyone and today (IST) is on or before `lastSignupDay`, for the live read and the draft preview. Admin's offer editor says it isn't in use while token billing is off. `samePayer` takes a typed GSTIN, the quote passes it, and `changePlan` quotes again once the details are saved, so its quote and its bill read the same payer. `FEATURE_RELEASE.md` says to redeploy `web` and `tech` the day after the last sign-up day.
+**Rule**: a public read serves a price only while a checkout charges it, gated by the same switch the checkout reads. A quote reads the payer the bill will read. Tests: `public-pricing.db.spec.ts` (switch, last day, preview), `token-checkout.db.spec.ts` (quote and bill agree).
+**Category**: billing · `api.saroh.in`
+
+## A coupon on a CHANGE bill took its full months again; staff could move money on their own business (1 Dec 2026)
+
+- **Symptom:** a monthly-to-yearly or in-year yearly CHANGE inside a coupon's window took the coupon's full months off again; a staff member in a business could change its plan, raise limits, start a trial, mark showcase and sync its customer.
+- **Cause:** `period-bill` capped the coupon only at the line and never prorated it, unlike the launch offer; the older lifecycle writes never got `assertNotOwnBusiness` when the newer billing writes did.
+- **Fix:** the coupon takes only the months left to `endsOn`, prorated on a yearly in-year change; the guard is on every one of those writes.
+- **Rule:** any money or plan write in admin calls `assertNotOwnBusiness`; a discount on a CHANGE bill is bounded by what is left of its window. `backend-auth-and-access.md`, `backend-billing-and-classes.md`.
+
+## Global's Home card linked to a help page that 404s (1 Dec 2026)
+
+**Symptom**: on Global, Home's "The menu has moved" card linked to saroh.tech/help/where-things-are-in-the-menu, a 404. The card is also for people who knew the old menu, which Global never had.
+**Cause**: `helpArticleUrl` built every link as the edition's site plus `/help/<slug>`, but the slug list was India's (`apps/saroh.in/content/help`); saroh.tech publishes its own, smaller set. The `new-menu` moment was open to every business.
+**Fix**: `EDITION_HELP_SLUGS` in `lib/help/links.ts` lists each edition's slugs; `helpArticleUrl` returns null for one the edition lacks and callers fall back to the Help home or leave the row out. `new-menu` is for India's businesses made before 26 Nov 2026 (the API's membership list now carries `createdAt`). `links.test.ts` reads both sites' content and fails on a slug one doesn't publish.
+**Rule**: a help link is built per edition and checked against that edition's site. A new in-app help link goes through `helpArticleUrl`, never a typed `/help/...` URL.
+
+## A payer abroad was told Phone was optional, then refused for having none (1 Dec 2026)
+
+**Symptom**: on Global, Choose who Saroh bills › New billing profile marked Phone "(optional)"; saving through a plan change refused "Add a phone for Saroh's billing: card payments from abroad need one." The change-plan dialog also marked it optional, held a UK postcode to India's six-digit PIN, and drew GST's state and GSTIN.
+**Cause**: the API's `missingBillingDetails` requires a phone for every profile abroad before any payment, but the app's `billingProblems` and `detailsAsked` were written for India and never read the edition; `addressProblems` and the step's PIN check had one rule for every country.
+**Fix**: `billingProblems(values, billing, abroad)` requires the phone with a leading + in the API's words, and skips the PIN rule abroad; the field loses "(optional)". `detailsAsked` reads `missing: ["phone"]` as required; `addressProblems` takes `india`; `InvoiceDetailsFields` draws state and GSTIN in India only. Tests pass the edition explicitly.
+**Rule**: a field marked optional is one no save or payment refuses without; when the API's rule differs by edition, the app's check takes the edition as an argument and its test runs both.
+
+## A Global billing profile couldn't be added: its country never left the app (1 Dec 2026)
+
+**Symptom**: on Global dev, Change plan › Choose who Saroh bills › New billing profile, with United Kingdom chosen in Country, was refused with "Choose the country of the billing address."
+**Cause**: the form held the country, and `billingSent` passed it on, but the server action's `cleanProfile` (`lib/saroh-billing/billing-actions.ts`) only keeps the keys of `PROFILE_LIMITS`, which listed India's fields. Country, tax number and phone (stage 9's abroad fields) were dropped before the API, so it saw no country. The edit sheet had the same gap: `profileValues` and `profileEdit` (`lib/billing-profiles/view.ts`) neither filled nor sent them. The edit also stripped spaces from every postcode (India's PIN rule), so a UK postcode counted as changed on every save. The sheets' tests rendered the form and mocked the action, so none saw what reached the API.
+**Fix**: `ProfileEdit`, `PROFILE_LIMITS` and the edit's field list carry `country`, `taxId` and `phone`; `postcodeOf` strips spaces only from an all-digit PIN, for both create and edit. `billing-profile-fields.test.ts` mocks the HTTP layer and checks the body the create and edit actions send.
+**Rule**: a server action that whitelists fields is tested by the request it makes, not only by its form. A field added to a form (or an edition) is added to every whitelist on its way to the API.
+**Category**: frontend · `app.saroh.in`
+
+## Pay now refused every bill with 400 (1 Dec 2026)
+
+**Symptom**: the 1 Dec pentest on the local stack: `POST organizations/:organizationId/billing/bills/:billId/pay` answered 400 for every bill, so no bill could be paid in the app.
+**Cause**: the handler took `@Param() params: PayBillParams`, the whole params object. That object includes `organizationId` from the controller's path, and the global `ValidationPipe`'s `forbidNonWhitelisted` refused it as an unknown field. Unit specs called the method directly, so none ran the real pipe.
+**Fix**: `@Param("billId", ParseBillIdPipe)`, `PayBillParams` removed; the rest of the API was checked and had no other `@Param()` DTO on a controller with another path param. `bills.controller.spec.ts` boots the controller with the real `validationPipeOptions`.
+**Rule**: take path params one by one (`@Param("name", pipe)`); a controller's request shape is tested through the real global pipe, not by calling the method.
+**Category**: backend · `api.saroh.in`
+
+## A critical npm advisory stopped every branch's gate at once (1 Dec 2026)
+
+**Symptom**: `pnpm prepush`'s `audit` step failed on every unit branch with GHSA-ghv9-86vm-4v8m (`cross-spawn` 7.0.x, command injection on Windows when spawning batch files), though none of them changed a dependency.
+**Cause**: a new advisory against a transitive dependency (`cross-spawn@7.0.6`, pulled in by many tools), published 29 Nov with the fix in 7.1.0.
+**Fix**: a pnpm override `cross-spawn@>=7.0.0 <7.1.0 → 7.1.0` (the advisory's patched version, pinned exactly rather than the newer 7.1.1/7.1.2, so the least fresh code comes in). Saroh builds and runs on macOS and Linux, so there was no live exposure.
+**Rule**: an advisory that lands mid-batch is fixed once, on the batch, with an exact override in `package.json`'s `pnpm.overrides`, never per unit.
+**Category**: tooling · repo
+
+## A checkout paid in time was refunded when Saroh processed it late (1 Dec 2026)
+
+**Symptom**: the security re-check of batch-2026-12-01-2: a FIRST or CHANGE checkout paid at 00:28 against a 00:30 `expiresAt`, its webhook late or picked up by the reconcile at 00:35, was ended at capture and refunded, and the plan change lost. Once the sweep had ended it, an on-time payment was refunded too.
+**Cause**: the fix that ends a checkout paid after it ran out (so an old order can't take the launch offer late) compared `expiresAt` with `capturedAt`, which every capture path sets to Saroh's own `now` (webhook, confirm, reconcile, Pay now), not with when the payer paid.
+**Fix**: Razorpay's payment `created_at` is carried through capture as `paidAt` (from the webhook's payment entity and the `GET /payments/:id` that `paymentFacts` already makes). A checkout ends at capture only when `paidAt` is known and after `expiresAt`; unknown → applied as before, the sweep still ends unpaid ones. A checkout the sweep ended, paid before `expiresAt`, is opened again and applied (`reopenOnTimeInTx`) unless a newer bill of its stream, another bill holding its credits, or another business of the payer taking the offer stands in the way; then it is refunded.
+**Rule**: when a decision depends on when the customer acted, compare against the provider's event time, never Saroh's processing time; processing time is late by design (retries, reconcile).
+**Category**: backend · `api.saroh.in` billing
+
+## A Needs-action row told staff to issue an invoice no tool could issue (1 Dec 2026)
+
+**Symptom**: on Global dev, two test payments (Pro, then an upgrade to Max) were captured with no Saroh invoice, each raising `saroh_export_invoice_unset` because `SAROH_INVOICE_PREFIX_GLOBAL` and `SAROH_EXPORT_LUT` weren't set. Its row said "Set them, issue it, then mark resolved", but once the settings were set nothing in the console or the API could issue it: the invoice is written only by the webhook's transaction, and the payment had already been applied.
+**Cause**: the refusal (`refuseChargeInTx`) was added with its words for staff, but without the write those words asked for. "Mark resolved" only closes a row.
+**Fix**: Issue the invoice on the row (`POST /admin/billing/actions/:id/issue-invoice`, `billing/issue-invoice.ts`, offered for `saroh_export_invoice_unset` only): it re-runs the path that refused the charge (`invoiceCheckoutChargeInTx` for a plan paid by order, `applyBillCaptureInTx` for a Saroh bill) on Razorpay's own word on the payment (`capturedOrderOf`, as the reconcile reads it), refuses with the same rule (`refusalInTx`) while the settings are still unset, writes and emails the invoice, resolves the row and writes the ledger in one transaction; once per charge key. `admin-issue-invoice.db.spec.ts`, `public-pay.db.spec.ts`.
+**Rule**: a Needs-action row's fix names a tool that exists. A new action code that asks staff to _do_ something ships with the endpoint that does it, or its words say who does it by hand (the CA, Razorpay's dashboard).
+**Category**: backend · `api.saroh.in` billing · `admin.saroh.in`
+
+## New DB spec fixtures passed locally and broke CI's RLS shard on CHECK constraints (1 Dec 2026)
+
+**Symptom**: PR #1540's `Integration (rls, shard 3/4)` failed `bill-capture.db.spec.ts` (`SarohMandate_values`: `method: "upi"`), and locally `renewal.db.spec.ts` then failed `SarohBill_paid` (a PAID bill with no invoice) and `SarohBill_sums` (a discount with totals left unchanged). All of these had passed a full serial run of 2,949 DB tests.
+**Cause**: the normal DB-spec mode builds the test database with `prisma db push` from `schema.prisma`, which knows nothing of the raw-SQL `CHECK` constraints in the migrations. Only `TEST_RLS=on` applies the real migrations, so only it enforces them. The fixtures wrote rows the real database refuses.
+**Fix**: the fixtures write valid rows: `UPI`, a minimal invoice for the paid bill, totals that add up. All 9 changed DB spec files pass in both modes.
+**Rule**: a new or changed DB spec that inserts rows directly is run with `TEST_RLS=on` as well before a push. Tell unit agents so in their briefs.
+**Category**: testing · `api.saroh.in`
+
+## One spec's env switch flipped the whole browser stack (1 Dec 2026)
+
+**Symptom**: PR #1540's Browser E2E failed on all four shards, desk and phone: the templates and waitlist specs lost their "Save … for early access" links and the waitlist form, `/coming-soon` took two hops (`/waitlist`, then sign-up), and the pricing offer spec counted the wrong cards. Unit, integration and RLS were green.
+**Cause**: to make the new pricing calculator spec run, `NEXT_PUBLIC_LAUNCH_MODE=open` was set on CI's e2e job and in `scripts/prepush.sh`'s `e2e_stack`. It is a build switch for all of saroh.in, so every waitlist-mode spec broke with it, and the change was pushed without running those specs locally. Two more failures were in the same batch: the pay-link spec still matched `/plan/i` against the owner-approved "Pay from Plan and billing…" words, and the offer spec still expected the offer that the P0 fix now hides while token billing is off.
+**Fix**: back to the waitlist build. The calculator spec skips there, as it did before, because `/pricing` is a 302 to the waitlist until launch (KTD-16). The offer spec now proves the off side: no `offer` from `GET /public/pricing`, and on an open build no offer note. The on side is covered by `public-pricing.db.spec.ts` and the unit tests. The pay-link spec now checks the page minus the ended words.
+**Rule**: an e2e env switch for one spec must not flip the whole stack. Give the spec its own way in, or let it skip. Before pushing a change to CI's or prepush's e2e env, run the browser specs it can reach locally (`PREPUSH_E2E_SPECS=… pnpm prepush --e2e`).
+**Category**: testing · CI · `e2e`

@@ -215,6 +215,7 @@ export async function applyBillEventInTx(
                 amountPaise: event.paymentAmountPaise,
                 currency: event.paymentCurrency ?? charge.currency,
                 capturedAt: now,
+                paidAt: event.paymentCreatedAt ?? null,
                 method: event.paymentMethod ?? null,
                 via: "WEBHOOK",
                 facts: paymentOf(event),
@@ -527,6 +528,15 @@ export async function applyTokenEventInTx(
             (change.status === "PAUSED" || change.status === "CANCELLED")
         ) {
             await autopayOffBillsInTx(tx, org, now);
+        }
+        // Resumed: renewal bills moved to a link while it was paused go back to autopay.
+        if (
+            moved &&
+            row.isCurrent &&
+            row.status === "PAUSED" &&
+            change.status === "ACTIVE"
+        ) {
+            await refreezeForNewTokenInTx(tx, org, now);
         }
     }
     logger.log(`saroh_token_event type=${word} token=${mandateId} org=${org}`);

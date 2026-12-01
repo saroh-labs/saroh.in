@@ -369,11 +369,18 @@ export function billRows(bill: NextBill, today?: string): BillRow[] {
 }
 
 /** How the bill will be paid, under it (board 1, 4, 5). */
-export function billFoot(bill: NextBill, s: Said): string | null {
+export function billFoot(
+    bill: NextBill,
+    s: Said,
+    /** The plan's bill on a yearly plan (its packs' bill is monthly). */
+    yearlyPlan = false,
+): string | null {
     const day = dayText(bill.renewsOn, s.today);
     // Not in rupees: the API's GLOBAL pay-link reason, always by link.
     if (bill.currency !== "INR") {
-        return "Each month we email you a bill to pay by card.";
+        return yearlyPlan
+            ? "Before each year, we email you a bill to pay by card."
+            : "Each month we email you a bill to pay by card.";
     }
     if (payable(bill)) return null;
     if (bill.standing === "COLLECTING") {
@@ -407,7 +414,7 @@ export function billBlocks(
                 ? `${opts.planName} yearly · ${day}`
                 : `Next bill · ${day}`,
             rows: billRows(next.plan, s.today),
-            foot: billFoot(next.plan, s),
+            foot: billFoot(next.plan, s, opts.yearly),
         });
     }
     if (next.addons) {

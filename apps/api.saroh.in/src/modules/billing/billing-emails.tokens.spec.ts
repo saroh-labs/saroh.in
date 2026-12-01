@@ -48,6 +48,11 @@ describe("token-path billing mail (billing map U8)", () => {
         );
         expect(e.html).toContain("Pay ₹127.45");
         expect(text(e.html)).not.toMatch(/fail|due/i);
+        // The payer may not be the owner: the link can go on to them.
+        expect(text(e.html)).toContain(
+            "You can forward this link to whoever pays.",
+        );
+        expect(text(e.html)).not.toContain("Anyone with this link");
     });
 
     it.each([
@@ -55,7 +60,18 @@ describe("token-path billing mail (billing map U8)", () => {
         ["ABOVE_TOP_STEP", "paid by link each month"],
         ["KILL_SWITCH", "Your autopay stays set up."],
     ])("BILL_TO_PAY OPENED %s adds its line", (reason, line) => {
-        expect(text(opened({ reason }).html)).toContain(line);
+        expect(text(opened({ reason, offerEnded: true }).html)).toContain(line);
+    });
+
+    it("YEARLY: the offer-price line only on the renewal after a year at an offer price", () => {
+        expect(text(opened({ reason: "YEARLY" }).html)).not.toContain(
+            "offer price",
+        );
+        expect(
+            text(opened({ reason: "YEARLY", offerEnded: true }).html),
+        ).toContain(
+            "Your offer price was for the first year, so year 2 is at the regular yearly price.",
+        );
     });
 
     it("ABOVE_TOKEN asks for a higher limit, with both buttons", () => {
@@ -85,7 +101,10 @@ describe("token-path billing mail (billing map U8)", () => {
             variant: "AUTOPAY_FAILED",
             reason: "NOTICE_FAILED",
         });
-        expect(text(notice.html)).toContain("advance notice autopay needs");
+        expect(text(notice.html)).toContain(
+            "This month's autopay couldn't run.",
+        );
+        expect(text(notice.html)).not.toContain("advance notice");
     });
 
     it("ADDONS: the packs bill, and the yearly plan paid to its end; never a failed word", () => {
@@ -128,9 +147,10 @@ describe("token-path billing mail (billing map U8)", () => {
 
     it("the bill-to-pay RENEWAL reminder never says failed", () => {
         const e = billDueSoonEmail({ ...base, payBy: "16 Jul 2030" });
-        expect(e.subject).toBe("Asha's Shop's bill is due on 16 Jul 2030");
-        expect(text(e.html)).toContain("Pay it any time before then.");
-        expect(text(e.html)).not.toMatch(/fail/i);
+        // R18: "pay by", never "due", to a payer who isn't late.
+        expect(e.subject).toBe("Pay Asha's Shop's bill by 16 Jul 2030");
+        expect(text(e.html)).toContain("Pay it by 16 Jul 2030");
+        expect(e.subject + text(e.html)).not.toMatch(/fail|due/i);
     });
 
     it("PAYMENT_DUE_REMINDER: 2 days left", () => {

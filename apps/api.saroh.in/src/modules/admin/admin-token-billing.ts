@@ -230,6 +230,7 @@ export async function tokenBillingOf(
                     status: {
                         in: ["CREATED", "ORDERED", "DEBITING", "UNKNOWN"],
                     },
+                    bill: { status: "OPEN" },
                 },
                 select: { kind: true, status: true },
             }),

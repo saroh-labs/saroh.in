@@ -43,6 +43,11 @@ export function billToPayOpenedEmail(
         limit?: string | null;
         /** ADDONS: the yearly plan's last day. */
         yearEnd?: string | null;
+        /**
+         * YEARLY: the year just paid was at an offer price and this one
+         * isn't (the first renewal after it): say why the price went up.
+         */
+        offerEnded?: boolean;
         planUrl: string;
     },
 ): RenderedEmail {
@@ -61,7 +66,7 @@ export function billToPayOpenedEmail(
     if (w.variant === "AUTOPAY_FAILED") {
         const first =
             w.reason === "NOTICE_FAILED"
-                ? "We couldn't send your bank the advance notice autopay needs, so this bill can't be paid by autopay."
+                ? "This month's autopay couldn't run."
                 : `Your autopay couldn't pay ${w.businessName}'s ${w.planName} bill of ${w.amount}.`;
         return {
             subject: `Autopay for ${w.businessName} didn't go through`,
@@ -88,7 +93,11 @@ export function billToPayOpenedEmail(
         };
     }
     const extra: Record<string, string> = {
-        YEARLY: "Your offer price was for the first year, so year 2 is at the regular yearly price.",
+        ...(w.offerEnded
+            ? {
+                  YEARLY: "Your offer price was for the first year, so year 2 is at the regular yearly price.",
+              }
+            : {}),
         ABOVE_TOP_STEP:
             "Bills above the autopay limit banks allow are paid by link each month.",
         KILL_SWITCH:
@@ -99,7 +108,7 @@ export function billToPayOpenedEmail(
         html: wrapEmail(
             "Your bill is ready",
             [
-                `${w.businessName}'s next ${w.cycle} of ${w.planName} is ${w.amount}${gst(w)}. Pay by ${w.payBy} to keep going without a break. Anyone with this link can pay it. It shows only the amount and your business name.`,
+                `${w.businessName}'s next ${w.cycle} of ${w.planName} is ${w.amount}${gst(w)}. Pay by ${w.payBy} to keep going without a break. You can forward this link to whoever pays. It shows only the amount and your business name.`,
                 ...(extra[w.reason] ? [extra[w.reason]] : []),
             ],
             [payButton(w)],
@@ -156,11 +165,11 @@ export function billDueSoonEmail(
     w: BillWords & { payBy: string },
 ): RenderedEmail {
     return {
-        subject: `${w.businessName}'s bill is due on ${w.payBy}`,
+        subject: `Pay ${w.businessName}'s bill by ${w.payBy}`,
         html: wrapEmail(
             "Your bill is ready",
             [
-                `Your ${w.amount} bill for ${w.planName} is due on ${w.payBy}. Pay it any time before then.`,
+                `Your ${w.amount} bill for ${w.planName} is ready. Pay it by ${w.payBy}, any time before then.`,
             ],
             [payButton(w)],
         ),

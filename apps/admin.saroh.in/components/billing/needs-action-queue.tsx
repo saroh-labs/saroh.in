@@ -28,7 +28,7 @@ import { istDateTime } from "@/lib/billing-words";
 import { useChangeFeedback } from "@/lib/use-change-feedback";
 
 import { businessBillingHref } from "./action-list";
-import { RecheckRefund, ResolveAction } from "./billing-controls";
+import { IssueInvoice, RecheckRefund, ResolveAction } from "./billing-controls";
 import { RefList } from "./razorpay-id";
 
 /** The all-clear, when nothing is open (R28). */
@@ -219,6 +219,9 @@ function Fix({
                 {fix.label}
             </Link>
         );
+    }
+    if (fix.kind === "issue") {
+        return canAct ? <IssueInvoice id={action.id} /> : subscription;
     }
     if (fix.kind === "resolve") {
         return <span className="text-muted-foreground">{fix.label}.</span>;

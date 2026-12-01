@@ -15,7 +15,8 @@ import { ignoreHTTPSErrors, urls } from "../playwright.config";
  * bill to pay through the API in the browser stack (U13's dev tools).
  */
 
-const EXPIRED = "This link has expired. Ask the business for a new one.";
+const EXPIRED =
+    "This link has ended. Pay from Plan and billing in Saroh, or reply to the bill's email.";
 
 /** A link-shaped token that names no bill (43 url-safe characters). */
 const unknownToken = (tail: string) =>
@@ -41,8 +42,13 @@ test("an unknown link says it has expired, and nothing else", async ({
         await expect(page.getByRole("button", { name: /^Pay / })).toHaveCount(
             0,
         );
-        // No plan, email or GSTIN in the page.
-        await expect(page.locator("body")).not.toContainText(/GSTIN|@|plan/i);
+        // No plan, email or GSTIN in the page. The ended words name "Plan
+        // and billing" and "the bill's email" on purpose, so judge the rest.
+        const rest = (await page.locator("body").innerText()).replace(
+            EXPIRED,
+            "",
+        );
+        expect(rest).not.toMatch(/GSTIN|@|plan|email/i);
         // Not sent to sign in: the page is public.
         expect(new URL(page.url()).pathname).toMatch(/^\/pay\//);
     } finally {

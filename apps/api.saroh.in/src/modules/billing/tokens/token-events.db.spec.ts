@@ -505,6 +505,29 @@ describe("token events (billing map U9)", () => {
         },
     );
 
+    it("token.paused then resumed: the bill to pay goes back to autopay", async () => {
+        const b = await monthlyOnTokens(rows.get("b:month")!);
+        await chargesFlag(b.organizationId, true);
+        const token = await liveToken(w, b, 20_000);
+        await sweepAt(T7);
+        const [bill] = await renewalBills(b.organizationId);
+        const id = token.providerTokenId!;
+        await send(w, "token.paused", tokenPayload({ id, status: "paused" }), {
+            now: T5,
+        });
+        expect(await billOf(bill!.id)).toMatchObject({
+            collectBy: "PAY_LINK",
+            payLinkReason: "AUTOPAY_OFF",
+        });
+        await send(w, "token.confirmed", tokenPayload({ id }), {
+            now: T5,
+            createdAt: new Date(T5.getTime() + 60_000),
+        });
+        expect(await mandateOf(token.id)).toMatchObject({ status: "ACTIVE" });
+        const [after] = await renewalBills(b.organizationId);
+        expect(after).toMatchObject({ collectBy: "AUTOPAY" });
+    });
+
     it("a stale token.confirmed after token.cancelled is ignored", async () => {
         const b = await monthlyOnTokens(rows.get("b:month")!);
         const token = await liveToken(w, b, 20_000);
@@ -580,6 +603,8 @@ describe("token events (billing map U9)", () => {
         });
         const bill = await storeBill(b, row, sampleBill({ kind: "FIRST" }), {
             collectBy: "SETUP",
+            // Still open when paid at T7: a checkout paid after it ran out is refunded.
+            expiresAt: new Date(T7.getTime() + 60 * 60 * 1000),
         });
         const { row: m, setupOrderId } = await pendingSetup(b, {
             linked: false,

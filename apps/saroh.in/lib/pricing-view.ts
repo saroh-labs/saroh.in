@@ -1,6 +1,5 @@
 import type { Catalog } from "@saroh/pricing-catalog";
 import {
-    autopayCharges,
     formatCount,
     formatInr,
     GST_PERCENT,
@@ -62,12 +61,14 @@ export const PRICING_SITE: PricingSite = {
             new Date(Date.parse(iso) + 330 * 60_000).toISOString().slice(0, 10),
             { month: "short", year: true },
         ),
-    paidNote: (catalog, yearly) =>
-        yearly
-            ? "One payment for the year, no autopay. Cancel or move down any time, and your records stay."
-            : claimOn("token-billing")
-              ? "Pay by autopay with UPI or card, or by a link we email you. Cancel or move down any time, and your records stay."
-              : `Approve autopay once. It covers ${autopayCharges(catalog)} monthly charges. Cancel or move down any time, and your records stay.`,
+    // Under the calculator's button, monthly only: how paying works is the
+    // FAQ's to say, and a year's card already says "paid once".
+    paidNote: (_catalog, yearly) =>
+        yearly ? "" : "Cancel or move down any time, and your records stay.",
+    // Read when asked: the claim switch is the build's (U14).
+    get tokens() {
+        return claimOn("token-billing");
+    },
 };
 
 /** The pricing page for a catalogue, in this site's money and words. */

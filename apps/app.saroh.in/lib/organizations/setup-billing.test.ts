@@ -80,6 +80,39 @@ describe("what the step refuses (DEC-167, R7)", () => {
         ).toEqual([["billEmail", "That email doesn't look right."]]);
     });
 
+    it("abroad: a phone with its country code is required, as every payment from abroad needs one; a postcode isn't a PIN", () => {
+        const base = {
+            billingChoice: NEW_PROFILE,
+            billLegalName: "Asha Bakes",
+            billEmail: "bakes@example.com",
+            billPin: "LS1 1AA",
+        };
+        expect(billingProblems(base, BILLING, true)).toEqual([
+            [
+                "billPhone",
+                "Add a phone for Saroh's billing: card payments from abroad need one.",
+            ],
+        ]);
+        expect(
+            billingProblems(
+                { ...base, billPhone: "20 7946 0000" },
+                BILLING,
+                true,
+            ),
+        ).toEqual([["billPhone", "Start with + and the country code."]]);
+        expect(
+            billingProblems(
+                { ...base, billPhone: "+44 20 7946 0000" },
+                BILLING,
+                true,
+            ),
+        ).toEqual([]);
+        // In India the phone stays optional.
+        expect(
+            billingProblems({ ...base, billPin: "560038" }, BILLING, false),
+        ).toEqual([]);
+    });
+
     it("checks a GSTIN and a PIN only when typed", () => {
         const base = {
             billingChoice: NEW_PROFILE,

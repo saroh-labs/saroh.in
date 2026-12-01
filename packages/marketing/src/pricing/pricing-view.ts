@@ -100,7 +100,6 @@ function planViews(
                 : yearOffer && save > 0
                   ? `Save ${money(save)}${after ?? ""} (${Math.floor((100 * save) / monthsAtRegular)}%) against paying monthly`
                   : undefined,
-            note: paid ? site.paidNote?.(catalog, year) : undefined,
             // A month's tax words sit beside it ("a month + GST", the boards).
             per: year
                 ? "a year, paid once"
@@ -189,7 +188,6 @@ function offerCard(
         was,
         tag: was ? "Launch offer" : undefined,
         then: then || undefined,
-        note: site.paidNote?.(catalog, yearly),
         per: yearly ? "a year, paid once" : `a month${after}`,
         sub: yearly
             ? `About ${money(monthlyEquivalentPaise(regularYear))} a month${after}`
@@ -268,9 +266,14 @@ function notice(
     if (yearly) {
         const on = paid.filter((p) => p.yearlyOfferPaise !== undefined);
         if (!on.length) return null;
+        // The card says "a year, paid once"; the launch offer is named only
+        // when there is one to keep off it.
+        const launch = offers.some(
+            (o) => o.discountPaise > 0 && paid.some((p) => p.id === o.planId),
+        );
         return {
             title: `Yearly offer · ${sentenceList(on.map((p) => p.name))}`,
-            body: "One payment for the year. The launch offer doesn't come off it.",
+            body: launch ? "The launch offer doesn't come off it." : "",
         };
     }
     const mine = offers.filter(
@@ -388,7 +391,7 @@ function footnote(
             : !yearly
               ? "Billed monthly."
               : offerOn
-                ? "Billed yearly, one payment for the year."
+                ? "Billed yearly."
                 : `Billed yearly, pay for ${catalog.yearly.paid} months and get 12.`;
     const tax = withTax ? site.tax?.footnoteIncl : site.tax?.footnoteExcl;
     const parts = [billed, tax, yearly ? NO_REFUNDS_LINE : undefined];

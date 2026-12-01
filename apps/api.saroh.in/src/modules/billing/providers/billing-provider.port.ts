@@ -486,6 +486,8 @@ export interface ParsedBillingEvent {
     paymentInternational?: boolean | null;
     paymentBaseAmount?: number | null;
     paymentBaseCurrency?: string | null;
+    /** When the payer made that payment, by the provider's clock (Razorpay's `created_at`). */
+    paymentCreatedAt?: Date | null;
     /** The provider's customer it bills, when the event names one. */
     providerCustomerId?: string | null;
     /** A `refund.*` event's refund (DEC-166). */
@@ -684,6 +686,8 @@ export interface TokenPaymentFacts {
     baseCurrency: string | null;
     /** Lower case (upi, card, ...), only when code-shaped. */
     method: string | null;
+    /** When the payer made it, by Razorpay's clock (`created_at`); null when it didn't say. */
+    createdAt: Date | null;
 }
 
 export interface BillingTokenCapability {

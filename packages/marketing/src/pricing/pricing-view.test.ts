@@ -210,9 +210,7 @@ describe("a plan's yearly offer price (DEC-239)", () => {
             sub: "About XX6475 a month",
         });
         expect(y.plans[0].was).toBeUndefined();
-        expect(y.footnote).toBe(
-            `Billed yearly, one payment for the year. ${NO_REFUNDS}`,
-        );
+        expect(y.footnote).toBe(`Billed yearly. ${NO_REFUNDS}`);
         // Monthly is untouched.
         const m = pricingPageModel(offered(), NO_TAX).views["month-excl"];
         expect(m.plans[1]).toMatchObject({ price: "XX11100", per: "a month" });
@@ -259,9 +257,12 @@ describe("the launch offer leads the card (the 22 Nov boards)", () => {
             was: "XX11100",
             tag: "Launch offer",
             then: "then XX11100 a month",
-            note: "MONTH NOTE",
         });
-        expect(m.views["month-excl"].plans[0].note).toBeUndefined();
+        // Owner, 1 Dec 2026: how paying works is the FAQ's, not the cards'.
+        expect(m.views["month-excl"].plans.map((p) => p.note)).toEqual([
+            undefined,
+            undefined,
+        ]);
         expect(m.views["month-excl"].notice).toEqual({
             title: "Launch offer · ends THE DAY",
             body: "7% off every paid plan, your first 3 months. No code.",
@@ -270,8 +271,8 @@ describe("the launch offer leads the card (the 22 Nov boards)", () => {
         expect(m.views["year-excl"].plans[1]).toMatchObject({
             price: "XX111000",
             was: undefined,
-            note: "YEAR NOTE",
         });
+        expect(m.views["year-excl"].plans[1].note).toBeUndefined();
         expect(m.views["year-excl"].notice).toBeNull();
     });
 
@@ -291,5 +292,13 @@ describe("the launch offer leads the card (the 22 Nov boards)", () => {
             then: "Save XX66600 (50%) against paying monthly",
         });
         expect(y.notice?.title).toBe("Yearly offer · Plan B");
+        // A launch offer to keep off it: said.
+        expect(y.notice?.body).toBe("The launch offer doesn't come off it.");
+        // No launch offer: nothing to keep off, so nothing said.
+        const none = pricingPageModel(c, site, [], []).views["year-excl"];
+        expect(none.notice).toEqual({
+            title: "Yearly offer · Plan B",
+            body: "",
+        });
     });
 });

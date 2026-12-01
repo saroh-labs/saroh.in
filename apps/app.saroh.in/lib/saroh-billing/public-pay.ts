@@ -26,7 +26,8 @@ export const PAY_WORDS = {
     title: "Pay your Saroh bill",
     paid: "This bill is paid.",
     // Not found says the same: a guessed link learns nothing.
-    expired: "This link has expired. Ask the business for a new one.",
+    expired:
+        "This link has ended. Pay from Plan and billing in Saroh, or reply to the bill's email.",
     collecting: "This bill is being collected by autopay.",
     failed: "The payment didn't go through. Try again or use another way to pay.",
     waiting:

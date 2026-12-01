@@ -39,6 +39,7 @@ import type { PeriodBill } from "../period-bill";
 import { periodBillSchema } from "../period-bill";
 import { composeRenewalReminder } from "../renewal-reminder";
 import { applyBillCaptureInTx } from "./bill-capture";
+import { tokenBillEmail } from "./bill-emails";
 import { rebillLostDisputeInTx } from "./bill-to-pay";
 import { nextBillOf } from "./next-bill";
 import { afterBillCaptured } from "./token-confirm";
@@ -694,6 +695,105 @@ describe("a yearly plan (billing map U8)", () => {
         ]);
     });
 
+    it("says the offer price was for the first year only on the renewal right after a year at an offer price", async () => {
+        const b = await yearly();
+        await sweepAt(ist("2031-03-02", 1));
+        const [bill] = await renewalBills(b.organizationId);
+        expect(bill).toMatchObject({ payLinkReason: "YEARLY" });
+        const words = async () => {
+            const r = await tokenBillEmail(
+                {
+                    kind: "BILL_TO_PAY",
+                    organizationId: b.organizationId,
+                    billId: bill!.id,
+                    moment: "OPENED",
+                },
+                ist("2031-03-02", 2),
+            ).compose();
+            if (typeof r === "string") throw new Error(r);
+            return r.html.replace(/&#39;/g, "'");
+        };
+        const line = "Your offer price was for the first year";
+        // No year paid before it: nothing about an offer.
+        expect(await words()).not.toContain(line);
+        // The year before, paid at an offer price (not a coupon): said.
+        const {
+            id: _id,
+            payLinkHash: _hash,
+            invoiceId: _invoice,
+            bill: frozen,
+            ...rest
+        } = await prisma.sarohBill.findUniqueOrThrow({
+            where: { id: bill!.id },
+        });
+        const year = 365 * 24 * 60 * 60 * 1000;
+        // A PAID bill carries its invoice (CHECK SarohBill_paid, enforced
+        // where migrations run: the RLS mode).
+        const yearInvoice = await prisma.sarohInvoice.create({
+            data: {
+                organizationId: rest.organizationId,
+                number: `TST/YR/${bill!.id.slice(-8)}`,
+                series: "TST/YR",
+                chargeKey: `year-before:${bill!.id}`,
+                source: "NEW",
+                provider: "RAZORPAY",
+                providerEventId: `evt_year_before_${bill!.id}`,
+                planName: "Plan B",
+                cycle: "year",
+                periodStart: new Date(bill!.cycleStart.getTime() - year),
+                periodEnd: bill!.cycleStart,
+                issuedAt: ist("2030-04-01", 1),
+                sellerName: "Saroh",
+                billToName: "A shop",
+                taxType: "INTRA",
+                subtotalPaise: 10_000,
+                discountPaise: 10_000,
+                taxablePaise: 0,
+                cgstPaise: 0,
+                sgstPaise: 0,
+                igstPaise: 0,
+                taxPaise: 0,
+                totalPaise: 0,
+            },
+        });
+        const paid = await prisma.sarohBill.create({
+            data: {
+                ...rest,
+                bill: frozen as object,
+                invoiceId: yearInvoice.id,
+                kind: "FIRST",
+                status: "PAID",
+                collectBy: "ONE_TIME",
+                payLinkReason: null,
+                payBy: null,
+                dueAt: null,
+                paidAt: ist("2030-04-01", 1),
+                // Its money adds up (CHECK SarohBill_sums): a discounted year.
+                subtotalPaise: 110_000,
+                discountPaise: 10_000,
+                creditPaise: 0,
+                taxablePaise: 100_000,
+                cgstPaise: 0,
+                sgstPaise: 0,
+                igstPaise: 0,
+                taxPaise: 0,
+                totalPaise: 100_000,
+                cycleStart: new Date(bill!.cycleStart.getTime() - year),
+                cycleEnd: bill!.cycleStart,
+            },
+        });
+        expect(await words()).toContain(line);
+        // A coupon's discount isn't the yearly offer.
+        const coupon = await prisma.pricingCoupon.findFirst();
+        if (coupon) {
+            await prisma.sarohBill.update({
+                where: { id: paid.id },
+                data: { couponId: coupon.id },
+            });
+            expect(await words()).not.toContain(line);
+        }
+    });
+
     it("its packs cycle renews on its own date; unpaid, only the packs lapse and the plan stays; an unpaid yearly bill ends the packs too", async () => {
         const b = await yearly({ addonAnchorDay: 16, addonPeriodEnd: RENEWAL });
         await addPacks(b, 1);
@@ -1188,7 +1288,7 @@ describe("prices and reads (billing map U8)", () => {
             "your autopay pays ₹127.45, GST included",
         );
         expect(await words(link)).toContain(
-            "is due on 16 Jul 2030. Pay it any time before then.",
+            "is ready. Pay it by 16 Jul 2030, any time before then.",
         );
         expect(await emailsOf(link.organizationId)).toContain("RENEWAL");
     });

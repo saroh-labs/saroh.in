@@ -287,16 +287,19 @@ export function freeUsage(
  * Coming soon and Tell me when until billing is on (`components/pricing`).
  * Never an India catalogue, which is in rupees; with no catalogue, Free's
  * general lines and paid plans with no price. A yearly offer (struck price,
- * "save up to X%") shows only once paid plans are on sale (`on`, DEC-211).
+ * "save up to X%") and the launch offer show only once paid plans are on
+ * sale (`on`, DEC-211).
  */
 export function pricingModel(
     whole: Catalog | null = null,
     on = false,
 ): PricingPageModel {
+    // Not on sale: no yearly offer and no launch offer on a Coming soon card.
     const catalog =
         whole && !on
             ? {
                   ...whole,
+                  offer: undefined,
                   plans: whole.plans.map(
                       ({ yearlyOfferPaise: _offer, ...plan }) => plan,
                   ),

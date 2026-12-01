@@ -926,6 +926,32 @@ export class SarohInvoicesService {
         );
     }
 
+    /**
+     * Why a charge's invoice would be refused now ({@link refuseChargeInTx}'s
+     * rule), raising nothing: Issue the invoice asks it first, so staff hear
+     * why. `money` is a bill's own; else the business's edition's.
+     */
+    async refusalInTx(
+        tx: Tx,
+        organizationId: string,
+        payment: PaymentFacts | undefined,
+        money?: { currency: string; exporting: boolean },
+    ): Promise<BillingActionCode | null> {
+        let m = money;
+        if (!m) {
+            const org = await tx.organization.findUnique({
+                where: { id: organizationId },
+                select: { edition: true },
+            });
+            const plan = editionProfile(org?.edition).sarohPlanMoney;
+            m = { currency: plan.currency, exporting: plan.tax === "none" };
+        }
+        return (
+            chargeRefusal(payment, m.currency, m.exporting, this.sellerNow())
+                ?.code ?? null
+        );
+    }
+
     async invoiceFromBillInTx(
         tx: Tx,
         billId: string,
@@ -1358,36 +1384,44 @@ async function refuseChargeInTx(
         providerPaymentId: charge.providerPaymentId ?? null,
         providerSubscriptionId: charge.providerSubscriptionId,
     };
-    const raise = (code: BillingActionCode, note: string) =>
-        raiseBillingActionInTx(tx, {
-            organizationId: charge.organizationId,
-            code,
-            refs,
-            note,
-            dedupeKey: `${code}:${charge.chargeKey}`,
-        });
-    const paid = charge.payment?.currency;
+    const refused = chargeRefusal(charge.payment, currency, exporting, seller);
+    if (!refused) return false;
+    await raiseBillingActionInTx(tx, {
+        organizationId: charge.organizationId,
+        code: refused.code,
+        refs,
+        note: refused.note,
+        dedupeKey: `${refused.code}:${charge.chargeKey}`,
+    });
+    return true;
+}
+
+/** The rule behind {@link refuseChargeInTx}, raising nothing: why this charge can't be invoiced, or null. */
+function chargeRefusal(
+    payment: PaymentFacts | undefined,
+    currency: string,
+    exporting: boolean,
+    seller: SarohSeller,
+): { code: BillingActionCode; note: string } | null {
+    const paid = payment?.currency;
     if (paid && paid !== currency) {
-        await raise(
-            "billing_payment_currency_mismatch",
-            `A payment in ${paid} was taken for a plan priced in ${currency}. No invoice was written: check the payment in Razorpay and refund or invoice it by hand.`,
-        );
-        return true;
+        return {
+            code: "billing_payment_currency_mismatch",
+            note: `A payment in ${paid} was taken for a plan priced in ${currency}. No invoice was written: check the payment in Razorpay and refund or invoice it by hand.`,
+        };
     }
-    if (!exporting) return false;
-    if (charge.payment?.international === false) {
-        await raise(
-            "billing_export_domestic_card",
-            "A Global plan was paid with a card issued in India, so it isn't an export of services. No invoice was written: ask the CA how to bill it.",
-        );
-        return true;
+    if (!exporting) return null;
+    if (payment?.international === false) {
+        return {
+            code: "billing_export_domestic_card",
+            note: "A Global plan was paid with a card issued in India, so it isn't an export of services. No invoice was written: ask the CA how to bill it.",
+        };
     }
     if (!seller.exportPrefix || !seller.exportNote) {
-        await raise(
-            "saroh_export_invoice_unset",
-            "An export invoice couldn't be written: set SAROH_INVOICE_PREFIX_GLOBAL and SAROH_EXPORT_LUT on the API, then issue it by hand.",
-        );
-        return true;
+        return {
+            code: "saroh_export_invoice_unset",
+            note: "An export invoice couldn't be written: set SAROH_INVOICE_PREFIX_GLOBAL and SAROH_EXPORT_LUT on the API, then issue it from Needs action.",
+        };
     }
-    return false;
+    return null;
 }

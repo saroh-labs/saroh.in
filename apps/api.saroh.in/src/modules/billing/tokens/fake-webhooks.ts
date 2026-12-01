@@ -73,6 +73,8 @@ export function paymentPayload(p: {
     notes?: Record<string, string>;
     currency?: string;
     errorReason?: string;
+    /** Razorpay's `created_at`: when the payer paid. */
+    createdAt?: Date;
 }): Record<string, unknown> {
     return {
         payment: {
@@ -87,6 +89,9 @@ export function paymentPayload(p: {
                 ...(p.tokenId ? { token_id: p.tokenId } : {}),
                 notes: p.notes ?? {},
                 email: "payer@example.com",
+                ...(p.createdAt
+                    ? { created_at: Math.floor(p.createdAt.getTime() / 1000) }
+                    : {}),
                 ...(p.errorReason
                     ? {
                           error_code: "BAD_REQUEST_ERROR",

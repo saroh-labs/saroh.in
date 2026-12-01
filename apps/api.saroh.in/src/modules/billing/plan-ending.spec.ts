@@ -40,7 +40,7 @@ describe("the words", () => {
     it("say when it ends, what follows, and that nothing is lost", () => {
         expect(planEndingNotice(words)).toEqual({
             title: "Your Grow plan ends on 16 Nov 2026",
-            body: "After that, your business moves to the Free plan. Everything you made is kept. To stay on Grow, choose a plan in Settings › Plan.",
+            body: "After that, your business moves to the Free plan. Everything you made is kept. To stay on Grow, choose a plan in Settings › Plan and billing.",
         });
         const email = planEndingEmail({ ...words, businessName: "Rye & Co." });
         expect(email.subject).toBe("Rye & Co.'s Grow plan ends on 16 Nov 2026");

@@ -10,9 +10,8 @@ import { solutionFaq } from "@/content/faq";
 import { isSolutionSlug, solutionHref, solutions } from "@/content/solutions";
 import { SOLUTION_SLUGS } from "@/content/types";
 import { LAUNCH_MODE } from "@/lib/links";
-import { faqWithPlans, freePlanLine } from "@/lib/plan-teasers";
+import { faqWithPlans, freePlanLine, plansLine } from "@/lib/plan-teasers";
 import { readLivePricingVersion } from "@/lib/pricing";
-import { placeholderPricingModel, pricingPageModel } from "@/lib/pricing-view";
 import { solutionsHub } from "@/lib/search-pages";
 import { pageMetadata, pageTitle } from "@/lib/seo";
 import { breadcrumbLd, faqPageLd } from "@/lib/structured-data";
@@ -77,17 +76,13 @@ export default async function SolutionPage({ params }: Props) {
 
             <SolutionChanges solution={s} />
 
-            {/* Plans show once the launch switch opens (Gate W). */}
+            {/* Plans in a line once the launch switch opens (Gate W); the
+                cards are /pricing's alone. */}
             {LAUNCH_MODE === "open" ? (
                 <PricingSection
                     className="pt-[130px]"
                     title={s.pricing.title}
-                    model={
-                        catalog
-                            ? pricingPageModel(catalog, read?.offers)
-                            : placeholderPricingModel()
-                    }
-                    src={`solutions-${slug}-pricing`}
+                    line={plansLine(catalog)}
                 />
             ) : null}
 

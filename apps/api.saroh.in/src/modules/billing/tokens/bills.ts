@@ -395,6 +395,102 @@ export async function expireBillInTx(
     });
     if (expired.count === 0) return false;
     await releaseAdjustmentsInTx(tx, billId);
+    // Its unpaid charges (a SETUP one too) and their setups go, so nothing stays "being collected".
+    const live = await tx.sarohCharge.findMany({
+        where: { billId, status: { in: ["CREATED", "ORDERED"] } },
+        select: { mandateId: true },
+    });
+    await tx.sarohCharge.updateMany({
+        where: { billId, status: { in: ["CREATED", "ORDERED"] } },
+        data: { status: "ABANDONED", finalAt: now },
+    });
+    const mandateIds = live.flatMap((c) => (c.mandateId ? [c.mandateId] : []));
+    await tx.sarohMandate.updateMany({
+        where: { id: { in: mandateIds }, status: "PENDING" },
+        data: {
+            status: "FAILED",
+            failedAt: now,
+            failureReason: "setup_expired",
+        },
+    });
+    return true;
+}
+
+/**
+ * A FIRST or CHANGE bill the sweep EXPIRED, paid before its `expiresAt` by
+ * Razorpay's clock (`paidAt`) and captured late → OPEN again, its credits
+ * claimed back, so the capture applies it; false (the payment is refunded)
+ * when it wasn't paid in time or the expiry can't be undone cleanly.
+ *
+ * Safe against paying an old order after expiry to take the offer late:
+ * `paidAt` is Razorpay's `created_at`, which the payer can't set, so a
+ * payment made after `expiresAt` never gets here. And nothing granted since
+ * the expiry is given twice: a newer bill of the stream, a credit claimed by
+ * another bill, or the offer taken by another business of the payer → false.
+ */
+export async function reopenOnTimeInTx(
+    tx: Tx,
+    bill: Pick<
+        SarohBill,
+        | "id"
+        | "organizationId"
+        | "subscriptionId"
+        | "stream"
+        | "kind"
+        | "status"
+        | "expiresAt"
+        | "createdAt"
+        | "holdsOfferId"
+        | "bill"
+    >,
+    paidAt: Date,
+): Promise<boolean> {
+    if (
+        bill.status !== "EXPIRED" ||
+        (bill.kind !== "FIRST" && bill.kind !== "CHANGE") ||
+        !bill.expiresAt ||
+        paidAt >= bill.expiresAt
+    ) {
+        return false;
+    }
+    const newer = await tx.sarohBill.count({
+        where: {
+            subscriptionId: bill.subscriptionId,
+            stream: bill.stream,
+            id: { not: bill.id },
+            createdAt: { gt: bill.createdAt },
+            status: { notIn: ["EXPIRED", "VOID"] },
+        },
+    });
+    if (newer > 0) return false;
+    if (
+        bill.holdsOfferId &&
+        (await launchOfferTakenInTx(tx, bill.organizationId, paidAt, {
+            othersOnly: true,
+        }))
+    ) {
+        return false;
+    }
+    const ids = periodBillSchema.parse(bill.bill).applied.adjustmentIds;
+    const free = {
+        id: { in: ids },
+        organizationId: bill.organizationId,
+        billId: null,
+        consumedAt: null,
+        cancelledAt: null,
+    };
+    if ((await tx.sarohBillAdjustment.count({ where: free })) !== ids.length) {
+        return false;
+    }
+    const reopened = await tx.sarohBill.updateMany({
+        where: { id: bill.id, status: "EXPIRED" },
+        data: { status: "OPEN" },
+    });
+    if (reopened.count === 0) return false;
+    await tx.sarohBillAdjustment.updateMany({
+        where: free,
+        data: { billId: bill.id },
+    });
     return true;
 }
 
@@ -482,10 +578,10 @@ export async function launchOfferTakenInTx(
     organizationId: string,
     now: Date = new Date(),
     /** Admin's read (U10): only the payer group's other businesses, never its own paid history. */
-    opts: { othersOnly?: boolean } = {},
+    opts: { othersOnly?: boolean; typedGstin?: string | null } = {},
 ): Promise<OfferRefusalRule | null> {
     return outsideOrgContext(async () => {
-        const group = await samePayer(prisma, organizationId);
+        const group = await samePayer(prisma, organizationId, opts.typedGstin);
         const ids = opts.othersOnly
             ? group.filter((id) => id !== organizationId)
             : group;

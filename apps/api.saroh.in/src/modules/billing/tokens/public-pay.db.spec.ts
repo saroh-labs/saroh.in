@@ -16,6 +16,7 @@ import {
 import type { TokenBusiness } from "../../../../test/fixtures/token-bills";
 import {
     installCatalogue,
+    TEST_SELLER,
     tokenBusiness,
 } from "../../../../test/fixtures/token-bills";
 import type { RenewalWorld } from "../../../../test/fixtures/token-renewals";
@@ -28,8 +29,10 @@ import {
     renewalWorld,
 } from "../../../../test/fixtures/token-renewals";
 import type { OrganizationContext } from "../../../common/types/organization-context";
+import { issueRefusedInvoice } from "../issue-invoice";
 import { fakeReturnSignature } from "../providers/fake-tokens";
 import { FakeBillingProviderFactory } from "../providers/fake.provider";
+import { SarohInvoicesService } from "../saroh-invoices.service";
 import { tokenBillEmail } from "./bill-emails";
 import { BillPayService } from "./bill-pay.service";
 import { failPendingSetupInTx } from "./tokens";
@@ -609,6 +612,83 @@ describe("a Global bill paid by link, confirm first (review 30 Nov)", () => {
         expect(
             w.fake.tokens.calls.filter((c) => c.op === "paymentFacts"),
         ).toHaveLength(1);
+    });
+
+    it("export settings unset: held open with no invoice; issued from the row once set (1 Dec 2026)", async () => {
+        const seller = {
+            ...TEST_SELLER,
+            exportPrefix: null as string | null,
+            exportNote: null as string | null,
+        };
+        const invoices = new SarohInvoicesService(seller);
+        const factory = new FakeBillingProviderFactory(w.fake);
+        pay = new BillPayService(
+            factory,
+            invoices,
+            undefined,
+            undefined,
+            open,
+            open,
+        );
+        const { b, bill, said } = await paidGlobal(true);
+        expect(said).toEqual({ status: "WAITING" });
+        const [row] = await prisma.billingAction.findMany({
+            where: {
+                organizationId: b.organizationId,
+                code: "saroh_export_invoice_unset",
+            },
+        });
+        expect(row?.refs).toMatchObject({ chargeKey: `bill:${bill.id}` });
+
+        Object.assign(seller, {
+            exportPrefix: "TSG",
+            exportNote: "Supply under LUT (test)",
+        });
+        const resolved: boolean[] = [];
+        const issued = await issueRefusedInvoice(
+            { providers: factory, invoices },
+            {
+                organizationId: b.organizationId,
+                refs: row!.refs as Record<string, string>,
+                now: ist("2030-07-13", 10),
+            },
+            (_tx, invoice) => {
+                resolved.push(invoice.already);
+                return Promise.resolve();
+            },
+        );
+        expect(issued).toMatchObject({
+            already: false,
+            number: expect.stringMatching(/^TSG\//),
+        });
+        expect(
+            await prisma.sarohBill.findUniqueOrThrow({
+                where: { id: bill.id },
+            }),
+        ).toMatchObject({ status: "PAID", invoiceId: issued.invoiceId });
+        expect(
+            await prisma.sarohInvoice.findUniqueOrThrow({
+                where: { id: issued.invoiceId },
+            }),
+        ).toMatchObject({
+            taxType: "EXPORT",
+            exportNote: "Supply under LUT (test)",
+        });
+        // Again: the same invoice, nothing written.
+        const again = await issueRefusedInvoice(
+            { providers: factory, invoices },
+            {
+                organizationId: b.organizationId,
+                refs: row!.refs as Record<string, string>,
+                now: ist("2030-07-13", 11),
+            },
+            (_tx, invoice) => {
+                resolved.push(invoice.already);
+                return Promise.resolve();
+            },
+        );
+        expect(again.invoiceId).toBe(issued.invoiceId);
+        expect(resolved).toEqual([false, true]);
     });
 
     it("a card issued abroad: paid and invoiced", async () => {

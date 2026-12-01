@@ -16,6 +16,7 @@ const AUDITED = new Set([
     "admin-billing-controls.controller.ts#addAdjustment",
     "admin-billing-controls.controller.ts#cancelAdjustment",
     "admin-billing-controls.controller.ts#endAutopay",
+    "admin-billing-controls.controller.ts#issueInvoice",
     "admin-billing-controls.controller.ts#recheckRefund",
     "admin-billing-controls.controller.ts#recordRefund",
     "admin-billing-controls.controller.ts#resolveAction",
