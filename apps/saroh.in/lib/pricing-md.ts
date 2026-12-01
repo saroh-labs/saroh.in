@@ -50,7 +50,7 @@ export function pricingMarkdown(
     const monthly = model.views["month-excl"];
     const yearly = model.yearly ? model.views["year-excl"] : null;
     out.push(
-        `${PRICING_COPY.intro} ${PRICING_COPY.introMonthly} The same plans, drawn for people: ${base}/pricing`,
+        `${PRICING_COPY.intro} ${yearly ? PRICING_COPY.introBoth : PRICING_COPY.introMonthly} The same plans, drawn for people: ${base}/pricing`,
     );
 
     monthly.plans.forEach((plan, i) => {

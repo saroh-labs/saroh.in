@@ -64,6 +64,8 @@ export interface CalcModel {
     planned: boolean;
     /** The site's words under the button, by cycle (its cards' note). */
     reassure: { month: string; year: string } | null;
+    /** The site's `tokens`: how packs are collected, when it can say. */
+    tokens?: boolean;
     /** Said with a yearly price. */
     noRefunds: string;
 }
@@ -465,7 +467,7 @@ export function quote(
                   },
               ]
             : [];
-    const ends = offer?.ends ? `Launch offer · ends ${offer.ends}` : null;
+    const ends = offer?.ends ? `Sign up by ${offer.ends}.` : null;
 
     let view: Omit<
         QuoteView,
@@ -512,9 +514,19 @@ export function quote(
                                   : "Packs, a month",
                               value: M(T(packsNow)),
                               ...(packsOff ? { was: M(T(packsReg)) } : {}),
-                              sub: packsOff
-                                  ? `${packPct}% off, then ${M(T(packsReg))} ${later}. Billed after the month`
-                                  : "Billed after the month",
+                              // Token path: paid monthly from the first pack;
+                              // the old path charges the rest of the year on
+                              // adding, so no monthly words (addons.service).
+                              sub: [
+                                  packsOff
+                                      ? `${packPct}% off, then ${M(T(packsReg))} ${later}`
+                                      : "",
+                                  model.tokens
+                                      ? "Paid monthly, from today"
+                                      : "",
+                              ]
+                                  .filter(Boolean)
+                                  .join(". "),
                           },
                       ]
                     : []),
@@ -528,7 +540,7 @@ export function quote(
                 .filter(Boolean)
                 .join(" "),
             ends: offer && packPct > 0 ? ends : null,
-            reassure: model.reassure?.year ?? null,
+            reassure: model.reassure?.year || null,
             bar: { line: `${p.name} · a year${perTax}`, total: M(T(year)) },
         };
     } else {
@@ -598,11 +610,13 @@ export function quote(
                       },
                   ]
                 : null,
+            // One note when the offer prices it (its last day folded in),
+            // the reassurance only when it doesn't.
             note: discounted
-                ? `${planPct > 0 ? `${planPct}% off the plan` : ""}${planPct > 0 && packPct > 0 ? (packPct === planPct ? " and every pack" : ` and ${packPct}% off every pack`) : packPct > 0 ? `${packPct}% off every pack` : ""} for ${firstMonths(months)}, taken off at checkout. No code.${offer?.where ?? ""}`
+                ? `${planPct > 0 ? `${planPct}% off the plan` : ""}${planPct > 0 && packPct > 0 ? (packPct === planPct ? " and every pack" : ` and ${packPct}% off every pack`) : packPct > 0 ? `${packPct}% off every pack` : ""} for ${firstMonths(months)}, taken off at checkout. No code.${ends ? ` ${ends}` : ""}${offer?.where ?? ""}`
                 : null,
-            ends: discounted ? ends : null,
-            reassure: model.reassure?.month ?? null,
+            ends: null,
+            reassure: discounted ? null : model.reassure?.month || null,
             bar: discounted
                 ? {
                       line: `${p.name} · now${pct === null ? "" : withTax ? ", with GST" : ", + GST"} · then ${M(T(chosen.regular))}`,
@@ -819,7 +833,7 @@ export function crossoverView(model: CalcModel, inp: CalcInputs) {
         n,
         pack,
         title: `When ${high.name} starts to pay`,
-        lede: `${lp === 1 ? "Most single-place businesses" : "Most businesses"} stay on ${low.name} and add a pack in a busy month. Past ${count(n - 1)} packs, ${high.name} is the cheaper plan.`,
+        lede: `Past ${count(n - 1)} packs, ${high.name} is the cheaper plan.`,
         facts,
         caption,
         lowLabel: `${low.name} + packs`,

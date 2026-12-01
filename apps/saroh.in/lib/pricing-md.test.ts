@@ -69,6 +69,9 @@ describe("pricingMarkdown", () => {
             md.slice(md.indexOf("## Plan A"), md.indexOf("## Plan B")),
         ).not.toContain("Yearly:");
         expect(md).toContain("Billed yearly, pay for 10 months and get 12.");
+        // Yearly lines are listed, so the intro doesn't say "a month" only.
+        expect(md).toContain("Monthly prices, with yearly beside them.");
+        expect(md).not.toContain("Every price below is a month");
     });
 
     it("lists no price and points at /pricing with no catalogue", () => {

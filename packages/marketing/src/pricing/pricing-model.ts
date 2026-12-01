@@ -205,6 +205,13 @@ export interface PricingSite {
     date?: (iso: string) => string;
     /** Under a paid card's button: how paying monthly or yearly works. */
     paidNote?: (catalog: Catalog, yearly: boolean) => string;
+    /**
+     * Which way Saroh collects: true on the token path (paid when added,
+     * credited for days already paid), false on the old Razorpay
+     * subscriptions (billed after the month), unset where the site can't
+     * say (its timing sentences are left out).
+     */
+    tokens?: boolean;
 }
 
 /** The page with no catalogue: the plans a site names, and its stand-in words. */

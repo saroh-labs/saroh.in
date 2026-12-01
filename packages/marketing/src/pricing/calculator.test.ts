@@ -218,8 +218,12 @@ describe("quote: the six outcomes", () => {
             value: "₹98.25",
             sub: "Plan and packs 25% off",
         });
-        expect(q.ends).toBe("Launch offer · ends day 2030-12-31");
-        expect(q.reassure).toBe("Autopay.");
+        // One note, its last day folded in; no stacked "ends" or reassurance.
+        expect(q.note).toBe(
+            "25% off the plan and every pack for your first 5 months, taken off at checkout. No code. Sign up by day 2030-12-31. Here only.",
+        );
+        expect(q.ends).toBeNull();
+        expect(q.reassure).toBeNull();
         expect(q.aside).toBe(
             "Plan C would be ₹166.50 now, ₹222 from month 6. It starts to cost less than Plan B at 12 packs a month.",
         );
@@ -309,6 +313,25 @@ describe("quote: yearly, no offer, Global", () => {
         });
         expect(q.note).toContain("We don't refund payments");
         expect(q.reassure).toBe("Once a year.");
+        // No site path: no words on when packs are paid.
+        expect(q.steps?.[1]?.sub).toBe("25% off, then ₹20 from month 6");
+    });
+
+    it("packs on a yearly plan: paid monthly from today on the token path only", () => {
+        const opts = { yearly: true, withTax: false };
+        const tokens = need(
+            calculatorModel(catalog(), { ...SITE, tokens: true }, {}),
+        );
+        expect(quote(tokens, at({ bookings: 85 }), opts).steps?.[1]?.sub).toBe(
+            "25% off, then ₹20 from month 6. Paid monthly, from today",
+        );
+        // The old path charges the rest of the year on adding: no monthly words.
+        const old = need(
+            calculatorModel(catalog(), { ...SITE, tokens: false }, {}),
+        );
+        expect(quote(old, at({ bookings: 85 }), opts).steps?.[1]?.sub).toBe(
+            "25% off, then ₹20 from month 6",
+        );
     });
 
     it("a plan sold monthly only says so on the yearly view", () => {
@@ -334,6 +357,8 @@ describe("quote: yearly, no offer, Global", () => {
         expect(q.then).toBeNull();
         expect(q.steps).toBeNull();
         expect(q.ends).toBeNull();
+        // With no offer note, the reassurance shows.
+        expect(q.reassure).toBe("Autopay.");
     });
 
     it("Global: dollars, no tax line, packs without the offer", () => {
@@ -387,9 +412,7 @@ describe("crossoverView", () => {
     it("says the crossing and the visitor's place on it", () => {
         const v = crossoverView(model(), at({ bookings: 85 }));
         expect(v?.title).toBe("When Plan C starts to pay");
-        expect(v?.lede).toBe(
-            "Most single-place businesses stay on Plan B and add a pack in a busy month. Past 11 packs, Plan C is the cheaper plan.",
-        );
+        expect(v?.lede).toBe("Past 11 packs, Plan C is the cheaper plan.");
         expect(v?.facts).toEqual([
             "Each pack is ₹10 on Plan B: 10 more bookings.",
             "Each pack is ₹11 on Plan B: one more person.",

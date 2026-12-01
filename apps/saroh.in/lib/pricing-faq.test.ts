@@ -25,7 +25,8 @@ describe("pricingQuestions", () => {
         const a = offer.find(
             (i) => i.q === "How does the launch offer work?",
         )?.a;
-        expect(a).toContain("before 1 Jan 2030");
+        // The last signup day is inclusive: "by", never "before".
+        expect(a).toContain("Start a paid plan by 1 Jan 2030");
         expect(a).toContain(
             `Plan B is ${formatInr(10_000)} + GST a month for your first 3 months, then ${formatInr(11_100)} + GST.`,
         );
@@ -76,6 +77,20 @@ describe("pricingQuestions", () => {
             );
         });
 
+        it("packs on a yearly plan: monthly by autopay or a link on, the rest of the year on adding off", () => {
+            expect(answer(true, "Can I pay yearly?")).toContain(
+                "Packs and extra team members are paid monthly, by autopay or a link.",
+            );
+            expect(answer(false, "Can I pay yearly?")).toContain(
+                "Packs and extra team members added during the year are paid when you add them, for the rest of the year.",
+            );
+            for (const t of [true, false]) {
+                expect(answer(t, "Can I pay yearly?")).not.toContain(
+                    "billed after the month",
+                );
+            }
+        });
+
         it("off: today's words, and no question about changing plans", () => {
             expect(answer(false, "How does paying work?")).toContain(
                 "covers your next",
@@ -111,6 +126,18 @@ describe("pricingQuestions", () => {
             `you pay 10% less for your first 4 months, on the plan and on any packs or extra team members: Plan B is ${formatInr(9_990)} + GST a month and Plan C ${formatInr(19_980)}.`,
         );
         expect(offer).toContain("From month 5 you pay the regular price");
+        expect(offer).toContain("Start a paid plan by ");
+        // The packs-on-yearly offer is said once, in "Can I pay yearly?".
+        expect(offer).not.toContain("A yearly plan has its own price");
+        expect(items.find((i) => i.q === "Can I pay yearly?")?.a).toContain(
+            "Packs and extra team members are 10% off",
+        );
+        // "We let you know" once in its answer.
+        expect(
+            items
+                .find((i) => i.q === "What happens if I go past my plan?")
+                ?.a.match(/let you know/g),
+        ).toHaveLength(1);
         expect(items.map((i) => i.q).slice(-2)).toEqual([
             "Plan B with packs, or Plan C?",
             "Do you have a referral programme?",

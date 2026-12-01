@@ -251,7 +251,7 @@ export const PLAN_TEASERS: PlanTeaser[] = [
 
 /** The dark CTA band every page closes with; each page brings its title. */
 export const CTA_BAND = {
-    body: "Set up your site and bookings for free, and move up when you need more.",
+    body: "Set up your site and bookings for free, and add a paid plan as you grow.",
     note: "No card needed to start.",
 } as const;
 

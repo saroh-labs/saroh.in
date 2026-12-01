@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { PRICING_COPY } from "@/content/pricing";
 
 import { usageView } from "./pricing-usage";
+import { PRICING_SITE } from "./pricing-view";
 import { fakeCatalog } from "./pricing.fixture";
 
 /** Fake caps (Plan A free, B and C paid): no real plan's terms. */
@@ -240,11 +241,13 @@ describe("usageView billing-period rows (release visibility U10)", () => {
 });
 
 describe("usageView notes", () => {
-    it("billing, where to change it, soft caps, the free plan and GST", () => {
+    it("billing (the old path: the claim switch is off in tests), where to change it, soft caps, the free plan and GST", () => {
+        expect(PRICING_SITE.tokens).toBe(false);
         expect(lines().notes).toEqual([
-            "What you add is billed with your plan after the month it covers, or after the year on a yearly plan. Added part-way through, it costs only the days left.",
+            "A pack is billed after the month it covers. Added part-way through, it costs only the days left.",
+            "On a yearly plan, a pack is paid when you add it, for the rest of your year.",
             "Add or remove it any time in Settings › Plan and billing, and your allowance changes at once.",
-            "On Plan B and Plan C, online bookings past the allowance still come in, so no customer is turned away. We let you know when you pass it.",
+            "On Plan B and Plan C, online bookings past the allowance still come in, so no customer is turned away.",
             "On Plan A, the allowance is what you get: adding more is for paid plans.",
             `Prices are before GST. ${GST_PERCENT}% GST is added to your bill.`,
         ]);
