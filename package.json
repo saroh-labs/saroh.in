@@ -13,6 +13,7 @@
         "check:openapi": "tsx packages/api-contract/scripts/openapi.ts --check",
         "check:docs-links": "node scripts/check-docs-links.mjs",
         "check:native-selects": "node scripts/check-native-selects.mjs",
+        "check:admin-money": "node scripts/check-admin-money.mjs",
         "check:overlays": "node scripts/check-overlays.mjs",
         "check:choices": "node scripts/check-choices.mjs",
         "check:db-teardown": "node scripts/check-db-teardown.mjs",

@@ -262,6 +262,10 @@ jobs:
       - name: Native selects
         run: pnpm run check:native-selects
 
+      # Admin says money in the currency it was charged in, never "₹" written in.
+      - name: Admin money
+        run: pnpm run check:admin-money
+
       # An app's overlays are @saroh/ui's, never a hand-built dialog.
       - name: Overlays
         run: pnpm run check:overlays

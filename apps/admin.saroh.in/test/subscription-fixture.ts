@@ -51,6 +51,7 @@ export function subscriptionDetail(
             customPaise: null,
             customUntil: null,
         },
+        money: { currency: "INR", tax: "gst" },
         billingProfile: {
             id: "bp_1",
             legalName: "Rye and Co Pvt",

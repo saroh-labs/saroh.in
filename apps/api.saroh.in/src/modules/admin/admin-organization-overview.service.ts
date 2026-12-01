@@ -1,5 +1,6 @@
 import { Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { liveCatalogueVersion, prisma } from "@saroh/database";
+import { editionProfile } from "@saroh/edition";
 import type { LimitPeriod } from "@saroh/pricing-catalog";
 import { MODULE_MAP, validateCatalog } from "@saroh/pricing-catalog";
 import { editionOf } from "../../common/app-url";
@@ -62,6 +63,11 @@ export interface OverviewPlan {
     /** Its plan's own price (paise), to tell a custom price from it. */
     planPricePaise: number | null;
     customPrice: { pricePaise: number; expiresAt: Date | null } | null;
+    /**
+     * The money its prices are in, and whether they are before GST: its
+     * edition's, as Saroh bills it (stage 9, KTD6).
+     */
+    money: { currency: "INR" | "USD"; tax: "gst" | "none" };
     nextCharge: {
         at: Date | null;
         how: NextChargeHow;
@@ -291,7 +297,7 @@ export class AdminOrganizationOverviewService {
         access: BusinessAccess,
         now: Date,
     ): Promise<OverviewPlan> {
-        const [subscription, rows, live] = await Promise.all([
+        const [subscription, rows, { edition, live }] = await Promise.all([
             prisma.subscription.findUnique({
                 where: { organizationId },
                 select: {
@@ -324,9 +330,10 @@ export class AdminOrganizationOverviewService {
                 },
                 orderBy: [{ createdAt: "desc" }, { id: "desc" }],
             }),
-            editionOf(organizationId).then((edition) =>
-                liveCatalogueVersion(prisma, edition, now),
-            ),
+            editionOf(organizationId).then(async (edition) => ({
+                edition,
+                live: await liveCatalogueVersion(prisma, edition, now),
+            })),
         ]);
 
         const terms = subscription
@@ -367,6 +374,7 @@ export class AdminOrganizationOverviewService {
                 price && price.value !== null
                     ? { pricePaise: price.value, expiresAt: price.expiresAt }
                     : null,
+            money: editionProfile(edition).sarohPlanMoney,
             nextCharge: {
                 at: next?.nextChargeAt ?? null,
                 how: next?.nextChargeHow ?? "NONE",

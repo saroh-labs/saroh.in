@@ -1,8 +1,8 @@
 import { StatCard } from "@saroh/ui/stat-card";
 import Link from "next/link";
 
-import { formatPaise } from "@/lib/billing-words";
 import type { PayoutStatement } from "@/lib/commission-words";
+import { formatCommission } from "@/lib/commission-words";
 import { plural } from "@/lib/format";
 import type { StaffInvite, StaffMember } from "@/lib/staff";
 
@@ -76,11 +76,13 @@ export function SummaryCards({
             {canPay && (
                 <StatCard
                     label="Commission this month"
-                    value={commission ? formatPaise(commission.duePaise) : "—"}
+                    value={
+                        commission ? formatCommission(commission.duePaise) : "—"
+                    }
                     hint={
                         commission ? (
                             <Link href="/team/payouts" className="underline">
-                                {`${formatPaise(commission.waitingPaise)} not payable yet`}
+                                {`${formatCommission(commission.waitingPaise)} not payable yet`}
                             </Link>
                         ) : (
                             "Couldn't read this month's payouts."

@@ -11,7 +11,6 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 
 import { OperatorDialog } from "@/components/operator-dialog";
-import { formatPaise } from "@/lib/billing-words";
 import {
     exportPayoutsAction,
     markPayoutPaidAction,
@@ -23,6 +22,7 @@ import type {
 } from "@/lib/commission-words";
 import {
     evidenceFacts,
+    formatCommission,
     KIND_LABEL,
     LINE_STATUS_LABEL,
     lineRateWords,
@@ -152,15 +152,15 @@ export function PayoutsTab({
             <dl className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <Total
                     label="Due this month"
-                    value={formatPaise(totals.duePaise)}
+                    value={formatCommission(totals.duePaise)}
                 />
                 <Total
                     label="Paid this month"
-                    value={formatPaise(totals.paidPaise)}
+                    value={formatCommission(totals.paidPaise)}
                 />
                 <Total
                     label="Earned, not yet payable"
-                    value={formatPaise(totals.waitingPaise)}
+                    value={formatCommission(totals.waitingPaise)}
                 />
             </dl>
             <p className="text-sm text-muted-foreground">
@@ -254,7 +254,7 @@ function PersonRow({
                     </div>
                     <div className="text-sm text-muted-foreground">
                         {row.lineCount > 0
-                            ? `${formatPaise(row.amountPaise)} for ${row.lineCount} ${row.lineCount === 1 ? "payment" : "payments"}`
+                            ? `${formatCommission(row.amountPaise)} for ${row.lineCount} ${row.lineCount === 1 ? "payment" : "payments"}`
                             : "Nothing for this month"}
                     </div>
                     {row.payout ? (
@@ -269,7 +269,7 @@ function PersonRow({
                     {waiting ? (
                         <div className="text-sm text-muted-foreground">
                             Not yet payable:{" "}
-                            {formatPaise(row.waiting.amountPaise)} from{" "}
+                            {formatCommission(row.waiting.amountPaise)} from{" "}
                             {waiting}
                         </div>
                     ) : null}
@@ -347,12 +347,14 @@ function PersonRow({
                                 </span>
                                 <span className="tabular-nums text-muted-foreground">
                                     {KIND_LABEL[line.kind]} ·{" "}
-                                    {formatPaise(line.baseAmountPaise)} at{" "}
+                                    {formatCommission(line.baseAmountPaise)} at{" "}
                                     {lineRateWords(line)} ·{" "}
                                     <span className="text-foreground">
                                         {line.amountPaise === null
                                             ? "—"
-                                            : formatPaise(line.amountPaise)}
+                                            : formatCommission(
+                                                  line.amountPaise,
+                                              )}
                                     </span>{" "}
                                     · {LINE_STATUS_LABEL[line.status]}
                                 </span>
@@ -382,7 +384,7 @@ function MarkPaid({
             title={`Mark ${row.name}'s ${monthLabel(month)} commission paid?`}
             effect={
                 <>
-                    {formatPaise(row.amountPaise)} for {row.lineCount}{" "}
+                    {formatCommission(row.amountPaise)} for {row.lineCount}{" "}
                     {row.lineCount === 1 ? "payment" : "payments"} is recorded
                     as paid, and {monthLabel(month)} is closed for them: a
                     payment that becomes payable later goes into next

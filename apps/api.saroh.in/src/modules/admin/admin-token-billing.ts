@@ -34,6 +34,8 @@ export interface AdminTokenToken {
     method: string;
     displayHint: string | null;
     maxAmountPaise: number;
+    /** The mandate's own: what its limit is in. */
+    currency: string;
     expiresAt: string | null;
     providerTokenId: string | null;
     cancelRequestedAt: string | null;
@@ -142,6 +144,7 @@ function tokenOf(m: {
     method: string;
     displayHint: string | null;
     maxAmountPaise: number;
+    currency: string;
     expiresAt: Date | null;
     providerTokenId: string | null;
     cancelRequestedAt: Date | null;
@@ -153,6 +156,7 @@ function tokenOf(m: {
         method: m.method,
         displayHint: m.displayHint,
         maxAmountPaise: m.maxAmountPaise,
+        currency: m.currency,
         expiresAt: iso(m.expiresAt),
         providerTokenId: shortTokenId(m.providerTokenId),
         cancelRequestedAt: iso(m.cancelRequestedAt),

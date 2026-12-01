@@ -5,7 +5,7 @@ import type {
 
 import type { Edition } from "@saroh/edition";
 
-import type { NextChargeHow } from "./billing-words";
+import type { BillingMoney, NextChargeHow } from "./billing-words";
 import { formatPaise, istDate } from "./billing-words";
 import { asWords, camelToWords, formatDate } from "./format";
 import type { EffectivePlan, UsageNote } from "./plan-words";
@@ -41,6 +41,8 @@ export interface OverviewPlan {
     pricePaise: number | null;
     planPricePaise: number | null;
     customPrice: { pricePaise: number; expiresAt: string | null } | null;
+    /** The money its prices are in, and GST on them or none (its edition's). */
+    money: BillingMoney;
     nextCharge: {
         at: string | null;
         how: NextChargeHow;
@@ -224,11 +226,11 @@ export function overviewPlanWords(p: OverviewPlan): string {
         : `${p.name} ${until}`;
 }
 
-/** "₹123.45 a month", and that it is a custom price until when. */
+/** "₹123.45 a month" (in the business's money), and that it is a custom price until when. */
 export function priceLine(plan: OverviewPlan): string | null {
     if (plan.pricePaise === null) return null;
     if (plan.pricePaise === 0 && !plan.customPrice) return "Free";
-    const price = `${formatPaise(plan.pricePaise)} a month`;
+    const price = `${formatPaise(plan.pricePaise, plan.money.currency)} a month`;
     if (!plan.customPrice) return price;
     return plan.customPrice.expiresAt
         ? `${price} · custom price until ${formatDate(plan.customPrice.expiresAt)}`
@@ -255,6 +257,8 @@ export function billedToLine(billedTo: { name: string | null }): string {
 /** One running offer in words, with its end date. */
 export function offerLine(
     offer: OverviewOffer,
+    /** The business's currency: a custom price is in it. */
+    currency: string,
     planName: (id: string) => string = (id) => id,
 ): string {
     const until = offer.expiresAt
@@ -266,8 +270,8 @@ export function offerLine(
             return `On ${planName(offer.planKey ?? "")} ${until}`;
         case "price":
             return offer.startsAt && Date.parse(offer.startsAt) > Date.now()
-                ? `Custom price ${formatPaise(offer.value ?? 0)} a month from ${formatDate(offer.startsAt)} ${until}`
-                : `Custom price ${formatPaise(offer.value ?? 0)} a month ${until}`;
+                ? `Custom price ${formatPaise(offer.value ?? 0, currency)} a month from ${formatDate(offer.startsAt)} ${until}`
+                : `Custom price ${formatPaise(offer.value ?? 0, currency)} a month ${until}`;
         case "grant":
             return `${camelToWords(row)} given ${until}`;
         case "remove":

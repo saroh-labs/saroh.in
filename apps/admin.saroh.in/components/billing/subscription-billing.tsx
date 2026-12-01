@@ -10,6 +10,7 @@ import type {
     SarohSubscriptionDetail,
 } from "@/lib/billing-words";
 import {
+    beforeTax,
     checkoutKindLabel,
     checkoutStatusLabel,
     cycleLabel,
@@ -40,6 +41,8 @@ export function SubscriptionInvoices({
     /** A write went through: the sheet says so and lights the row. */
     onDone?: (message: string) => void;
 }) {
+    // Checkouts, double charges and refunds carry no currency of their own.
+    const { money } = detail;
     return (
         <div className="grid gap-6">
             <Section title="Invoices">
@@ -84,9 +87,10 @@ export function SubscriptionInvoices({
                                         : ""}
                                 </p>
                                 <p className="text-muted-foreground">
-                                    {formatPaise(c.pricePaise)} before GST
+                                    {formatPaise(c.pricePaise, money.currency)}
+                                    {beforeTax(money.tax)}
                                     {c.chargeNowPaise > 0
-                                        ? ` · ${formatPaise(c.chargeNowPaise)} charged at once`
+                                        ? ` · ${formatPaise(c.chargeNowPaise, money.currency)} charged at once`
                                         : ""}
                                     {c.startAt
                                         ? ` · charges from ${istDate(c.startAt)}`
@@ -118,7 +122,11 @@ export function SubscriptionInvoices({
                 ) : (
                     <ul className="grid gap-1.5">
                         {detail.refunds.map((r) => (
-                            <RefundLine key={r.id} refund={r} />
+                            <RefundLine
+                                key={r.id}
+                                refund={r}
+                                currency={money.currency}
+                            />
                         ))}
                     </ul>
                 )}
@@ -138,7 +146,7 @@ export function SubscriptionInvoices({
                                 />
                                 <p className="text-muted-foreground">
                                     {d.amountPaise !== null
-                                        ? `${formatPaise(d.amountPaise)} · `
+                                        ? `${formatPaise(d.amountPaise, money.currency)} · `
                                         : ""}
                                     {d.reason ?? "Charged twice"} · found{" "}
                                     {istDate(d.claimedAt)}
@@ -226,7 +234,11 @@ function InvoiceItem({
             {invoice.refunds.length > 0 ? (
                 <ul className="grid gap-1">
                     {invoice.refunds.map((r) => (
-                        <RefundLine key={r.id} refund={r} />
+                        <RefundLine
+                            key={r.id}
+                            refund={r}
+                            currency={invoice.currency}
+                        />
                     ))}
                 </ul>
             ) : null}
@@ -236,6 +248,7 @@ function InvoiceItem({
                     invoiceNumber={invoice.number}
                     providerPaymentId={invoice.providerPaymentId}
                     totalPaise={invoice.totalPaise}
+                    currency={invoice.currency}
                     onDone={() =>
                         onDone?.(`Refund recorded on ${invoice.number}.`)
                     }
@@ -245,13 +258,20 @@ function InvoiceItem({
     );
 }
 
-function RefundLine({ refund }: { refund: SarohRefundRow }) {
+function RefundLine({
+    refund,
+    currency,
+}: {
+    refund: SarohRefundRow;
+    /** Its invoice's, or the business's: a refund keeps no currency. */
+    currency: string;
+}) {
     return (
         <li className="grid gap-0.5 border-b pb-1.5 text-sm last:border-b-0">
             <p>
                 {refundStatusLabel(refund.status)}
                 {refund.amountPaise !== null
-                    ? ` · ${formatPaise(refund.amountPaise)}`
+                    ? ` · ${formatPaise(refund.amountPaise, currency)}`
                     : ""}{" "}
                 · {refundSourceLabel(refund.source)} ·{" "}
                 {istDate(refund.createdAt)}

@@ -5,8 +5,12 @@ import { cn } from "@saroh/ui/lib/utils";
 import { Pencil } from "lucide-react";
 import { useId, useRef, useState } from "react";
 
-import { planCurrencySign } from "@/lib/plan-money";
-import { PRICE_HINT, parseRupees, rupeesText } from "../plans/catalog-edits";
+import {
+    planBeforeTax,
+    planCurrencySign,
+    planCurrencyWord,
+} from "@/lib/plan-money";
+import { parseRupees, priceHint, rupeesText } from "../plans/catalog-edits";
 import type { GridKeys, GridPos } from "./use-grid-keys";
 
 /**
@@ -114,7 +118,7 @@ export function PlanHead({
                         autoComplete="off"
                         tabIndex={-1}
                         readOnly={!canEdit}
-                        aria-label={`${name}'s price a month, before GST, in rupees`}
+                        aria-label={`${name}'s price a month${planBeforeTax()}, in ${planCurrencyWord()}`}
                         aria-invalid={refused}
                         aria-describedby={refused ? `${id}-hint` : undefined}
                         value={text}
@@ -147,7 +151,7 @@ export function PlanHead({
                         id={`${id}-hint`}
                         className="col-span-2 mt-1 text-[11.5px] leading-snug text-destructive"
                     >
-                        {PRICE_HINT}
+                        {priceHint()}
                     </p>
                 )}
                 {was && !refused && (

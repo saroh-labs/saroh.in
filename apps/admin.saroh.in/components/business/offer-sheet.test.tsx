@@ -99,6 +99,7 @@ const kinds = (
 
 const options = (over: Partial<OfferOptions> = {}): OfferOptions => ({
     organizationId: "org_1",
+    money: { currency: "INR", tax: "gst" },
     planName: "Plan A",
     kinds: kinds(),
     plans: [
@@ -714,6 +715,7 @@ describe("BillingTab", () => {
         pricePaise: 22_200,
         planPricePaise: 22_200,
         customPrice: null,
+        money: { currency: "INR", tax: "gst" },
         nextCharge: {
             at: "2030-01-05T00:00:00.000Z",
             how: "AUTOPAY",

@@ -47,6 +47,13 @@ business's Owners are emailed (`OwnerChangeRequest`).
   edition gets 403 `edition_not_granted`, and `requireStaff` shows "Your
   access doesn't include this console" instead of "Not authorized". Saroh's
   own money stays India-only until Global's billing exists.
+- **Money is said in the currency it was charged in, from the data**
+  (1 Dec 2026): the row's own `currency`, else the business's `money` the
+  API sends with it, else the catalogue's (`lib/plan-money.ts`, Plans
+  screens only). Never this console's edition for a business's money, never
+  a default: `formatPaise` takes a currency. "before GST", "+ GST" and
+  GSTIN words only where that money carries GST (`beforeTax`).
+  `pnpm run check:admin-money` refuses a "₹" written into a screen.
 - **Every screen opens with `requireStaff(permission)`** (`lib/console.ts`)
   and hides what the operator cannot do with `can(...)`. That is a courtesy:
   the API refuses regardless. Staff refused a screen see "Not authorized"

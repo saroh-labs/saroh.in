@@ -56,6 +56,16 @@ export interface SarohRefundRow {
     createdAt: string;
 }
 
+/**
+ * The money a business is billed in (its edition's, stage 9 KTD6) and
+ * whether it carries GST, as the API sends it for amounts with no currency
+ * of their own.
+ */
+export interface BillingMoney {
+    currency: string;
+    tax: "gst" | "none";
+}
+
 export interface SarohInvoicePage {
     items: SarohInvoiceRow[];
     page: number;
@@ -65,6 +75,10 @@ export interface SarohInvoicePage {
         taxablePaise: number;
         taxPaise: number;
         totalPaise: number;
+        /** The one currency every invoice counted is in; null: none, or several. */
+        currency: string | null;
+        /** Some invoice counted carries GST. */
+        taxed: boolean;
     };
     /** Each status's count under the other filters (R29). */
     statusCounts?: Record<InvoiceStatus, number>;
@@ -150,6 +164,7 @@ export interface SarohSubscriptionRow {
         number: string;
         issuedAt: string;
         totalPaise: number;
+        currency: string;
     } | null;
 }
 
@@ -167,6 +182,8 @@ export interface SarohSubscriptionPage {
         /** ACTIVE on a plan with a list price: Free is not counted. */
         paying: number;
         currency: string;
+        /** Whether that money carries GST: the MRR is "before GST" or not. */
+        tax: "gst" | "none";
         /** Saroh's own bills (billing map U14); absent from an older API. */
         tokens?: TokenGlance;
     };
@@ -196,6 +213,11 @@ export interface SarohSubscriptionDetail {
         customPaise: number | null;
         customUntil: string | null;
     };
+    /**
+     * The money the business is billed in: what its checkouts, double
+     * charges and refunds (no currency of their own) are in.
+     */
+    money: BillingMoney;
     /**
      * Who Saroh bills the business to (DEC-167): its billing profile, the
      * profile's customer at the provider and its last sync, and the other
@@ -354,10 +376,31 @@ export function billingHref(
 
 // ── Money and dates ──────────────────────────────────────────────────────
 
+/**
+ * What an operator types an amount in, by the currency it is charged in:
+ * "rupees" or "US dollars" (the code for any other). Both have two
+ * decimals, so the conversion to minor units is the same.
+ */
+export function currencyWord(currency: string): string {
+    if (currency === "INR") return "rupees";
+    if (currency === "USD") return "US dollars";
+    return currency;
+}
+
+/** " before GST" after an amount whose money carries GST; nothing else. */
+export function beforeTax(tax: BillingMoney["tax"]): string {
+    return tax === "gst" ? " before GST" : "";
+}
+
 const IST_OFFSET_MS = (5 * 60 + 30) * 60 * 1000;
 
-/** "₹1,234.50" from paise: integer arithmetic, then the rupee format. */
-export function formatPaise(paise: number, currency = "INR"): string {
+/**
+ * "₹1,234.50" or "USD 70.00" from minor units: integer arithmetic, then the
+ * currency's format. The currency is always the one the money was charged
+ * in, from the data (the row's own, else the business's `money`), never
+ * this console's edition.
+ */
+export function formatPaise(paise: number, currency: string): string {
     const sign = paise < 0 ? "-" : "";
     const abs = Math.abs(Math.trunc(paise));
     const rupees = Math.floor(abs / 100);

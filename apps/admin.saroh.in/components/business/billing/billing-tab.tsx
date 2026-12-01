@@ -146,7 +146,11 @@ export function BillingTab({
                         <ul className="grid gap-1">
                             {plan.offers.map((offer) => (
                                 <li key={offer.id}>
-                                    {offerLine(offer, planName)}
+                                    {offerLine(
+                                        offer,
+                                        plan.money.currency,
+                                        planName,
+                                    )}
                                 </li>
                             ))}
                         </ul>
@@ -366,7 +370,7 @@ function lastInvoice(detail: SarohSubscriptionDetail): ReactNode {
     }
     return (
         <span>
-            {last.number} · {formatPaise(last.totalPaise)} ·{" "}
+            {last.number} · {formatPaise(last.totalPaise, last.currency)} ·{" "}
             {istDate(last.issuedAt)}
         </span>
     );

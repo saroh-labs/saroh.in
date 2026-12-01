@@ -13,7 +13,7 @@ import {
     resolveBillingActionAction,
     syncCustomerAction,
 } from "@/lib/billing-actions";
-import { formatPaise, istDate } from "@/lib/billing-words";
+import { currencyWord, formatPaise, istDate } from "@/lib/billing-words";
 import { CANCEL_AUTOPAY_EFFECT } from "@/lib/token-billing-words";
 
 import { OperatorDialog } from "../operator-dialog";
@@ -219,12 +219,15 @@ export function RecordRefund({
     invoiceNumber,
     providerPaymentId,
     totalPaise,
+    currency,
     onDone,
 }: {
     invoiceId: string;
     invoiceNumber: string;
     providerPaymentId: string | null;
     totalPaise: number;
+    /** The invoice's: the refund is in the money it was charged in. */
+    currency: string;
     onDone?: OnDone;
 }) {
     const id = useId();
@@ -233,7 +236,7 @@ export function RecordRefund({
             trigger="Record a refund"
             triggerVariant="ghost"
             title={`Record a refund on ${invoiceNumber}`}
-            effect={`For a refund already made in Razorpay. Saroh refunds nothing here: it keeps the refund against the invoice (total ${formatPaise(totalPaise)}) and adds "credit note may be needed" to Needs action, to ask the CA.`}
+            effect={`For a refund already made in Razorpay. Saroh refunds nothing here: it keeps the refund against the invoice (total ${formatPaise(totalPaise, currency)}) and adds "credit note may be needed" to Needs action, to ask the CA.`}
             submitLabel="Record refund"
             fields={
                 <div className="grid gap-3">
@@ -260,7 +263,7 @@ export function RecordRefund({
                     </div>
                     <div className="grid gap-1.5">
                         <Label htmlFor={`${id}-amount`}>
-                            Amount refunded, in rupees
+                            Amount refunded, in {currencyWord(currency)}
                         </Label>
                         <Input
                             id={`${id}-amount`}
@@ -277,7 +280,7 @@ export function RecordRefund({
                 if (amountPaise === null) {
                     return Promise.resolve({
                         ok: false,
-                        error: "Give the amount in rupees, like 1180 or 1180.50.",
+                        error: `Give the amount in ${currencyWord(currency)}, like 1180 or 1180.50.`,
                     });
                 }
                 return then(

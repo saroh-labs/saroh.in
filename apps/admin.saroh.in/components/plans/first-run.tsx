@@ -4,6 +4,7 @@ import { Button } from "@saroh/ui/button";
 import { EmptyState } from "@saroh/ui/data-state";
 import { Tags } from "lucide-react";
 
+import { planMoney } from "@/lib/plan-money";
 import { blankCatalog, starterCatalog } from "@/lib/pricing-starter";
 
 import { useDraft } from "./draft-store";
@@ -23,7 +24,7 @@ export function FirstRun() {
             title="No pricing yet"
             description={
                 canEdit
-                    ? "Start from the starter catalogue (Free, Grow and Pro with their rows, every price ₹0 and no limits) or from one blank plan. Either way it's a draft: businesses see nothing until you publish."
+                    ? `Start from the starter catalogue (Free, Grow and Pro with their rows, every price ${planMoney(0)} and no limits) or from one blank plan. Either way it's a draft: businesses see nothing until you publish.`
                     : "Nothing has been published yet, and there's no draft to look at."
             }
             note={

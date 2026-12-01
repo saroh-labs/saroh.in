@@ -1,8 +1,8 @@
 import { Badge } from "@saroh/ui/badge";
 
-import { formatPaise } from "@/lib/billing-words";
 import type { EarningsSummary } from "@/lib/commission-words";
 import {
+    formatCommission,
     KIND_LABEL,
     LINE_STATUS_LABEL,
     lineRateWords,
@@ -77,7 +77,7 @@ export function EarningsCard({ earnings }: EarningsCardProps) {
                             >
                                 <span>{monthLabel(m.month)}</span>
                                 <span className="flex items-center gap-2 tabular-nums">
-                                    {formatPaise(m.amountPaise)}
+                                    {formatCommission(m.amountPaise)}
                                     {m.paid ? (
                                         <Badge variant="success" size="sm">
                                             Paid
@@ -128,7 +128,7 @@ export function EarningsCard({ earnings }: EarningsCardProps) {
                                 <span className="text-right tabular-nums">
                                     {line.amountPaise === null
                                         ? "—"
-                                        : formatPaise(line.amountPaise)}
+                                        : formatCommission(line.amountPaise)}
                                     <span className="block text-[13px] text-muted-foreground">
                                         {lineRateWords(line)} ·{" "}
                                         {LINE_STATUS_LABEL[line.status]}
@@ -148,7 +148,7 @@ function Figure({ label, paise }: { label: string; paise: number }) {
         <div className="rounded-md border bg-card p-3">
             <dt className="text-[13px] text-muted-foreground">{label}</dt>
             <dd className="text-lg font-semibold tabular-nums">
-                {formatPaise(paise)}
+                {formatCommission(paise)}
             </dd>
         </div>
     );

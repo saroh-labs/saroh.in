@@ -120,7 +120,11 @@ export function PlanCard({
                                 <ul className="grid gap-1 text-sm">
                                     {p.offers.map((offer) => (
                                         <li key={offer.id}>
-                                            {offerLine(offer, planName)}
+                                            {offerLine(
+                                                offer,
+                                                p.money.currency,
+                                                planName,
+                                            )}
                                         </li>
                                     ))}
                                 </ul>

@@ -7,6 +7,7 @@ import {
 import type { Prisma } from "@saroh/database";
 import { prisma } from "@saroh/database";
 import type { Edition } from "@saroh/edition";
+import { editionProfile } from "@saroh/edition";
 import { addDays, istDayOf, istStartOf } from "../billing/bill-dates";
 
 import type { PlatformAdminInfo } from "../../common/decorators/platform-admin-context.decorator";
@@ -130,6 +131,23 @@ export interface InvoiceTotals {
     taxablePaise: number;
     taxPaise: number;
     totalPaise: number;
+    /**
+     * The one currency every invoice counted is in; null with none, or with
+     * more than one (a console serving no edition), when no sum means much.
+     */
+    currency: string | null;
+    /** Some invoice counted carries GST (not every one an export). */
+    taxed: boolean;
+}
+
+/**
+ * The money a business is billed in, and whether it carries GST (stage 9,
+ * KTD6): its edition's, as the invoice writer decides it. For amounts with
+ * no currency of their own (checkouts, double charges, refunds).
+ */
+export interface BillingMoney {
+    currency: string;
+    tax: "gst" | "none";
 }
 
 export interface AdminInvoicePage {
@@ -199,6 +217,7 @@ export interface AdminSubscriptionRow {
         number: string;
         issuedAt: string;
         totalPaise: number;
+        currency: string;
     } | null;
 }
 
@@ -212,6 +231,8 @@ export interface SubscriptionSummary {
     /** ACTIVE on a plan with a list price above nothing: Free is not counted. */
     paying: number;
     currency: string;
+    /** Whether that money carries GST (the edition's): "before GST" or not. */
+    tax: "gst" | "none";
     /** Saroh's own bills (billing map U14): the operator's daily glance. */
     tokens: TokenGlance;
 }
@@ -256,6 +277,12 @@ export interface AdminSubscriptionDetail {
         customPaise: number | null;
         customUntil: string | null;
     };
+    /**
+     * The money the business is billed in, from its edition: what every
+     * amount below without its own currency (checkouts, double charges,
+     * refunds) is in, and whether "before GST" means anything for it.
+     */
+    money: BillingMoney;
     /**
      * Who Saroh bills the business to (DEC-167): its billing profile, the
      * profile's customer at the provider and its sync, and the other
@@ -366,27 +393,41 @@ export class AdminBillingService {
             edition,
         );
         const page = Math.max(1, query.page ?? 1);
-        const [rows, sums, ...byStatus] = await Promise.all([
-            prisma.sarohInvoice.findMany({
-                where,
-                orderBy: [{ issuedAt: "desc" }, { number: "desc" }],
-                skip: (page - 1) * BILLING_PAGE_SIZE,
-                take: BILLING_PAGE_SIZE,
-                include: { organization: ORG_BRIEF },
-            }),
-            prisma.sarohInvoice.aggregate({
-                where,
-                _count: { _all: true },
-                _sum: { taxablePaise: true, taxPaise: true, totalPaise: true },
-            }),
-            ...INVOICE_STATUSES.map((status) =>
-                prisma.sarohInvoice.count({
-                    where: {
-                        AND: [others, invoiceStatusWhere(status, refunded)],
+        const [rows, sums, currencies, taxedCount, ...byStatus] =
+            await Promise.all([
+                prisma.sarohInvoice.findMany({
+                    where,
+                    orderBy: [{ issuedAt: "desc" }, { number: "desc" }],
+                    skip: (page - 1) * BILLING_PAGE_SIZE,
+                    take: BILLING_PAGE_SIZE,
+                    include: { organization: ORG_BRIEF },
+                }),
+                prisma.sarohInvoice.aggregate({
+                    where,
+                    _count: { _all: true },
+                    _sum: {
+                        taxablePaise: true,
+                        taxPaise: true,
+                        totalPaise: true,
                     },
                 }),
-            ),
-        ]);
+                prisma.sarohInvoice.findMany({
+                    where,
+                    distinct: ["currency"],
+                    select: { currency: true },
+                    take: 2,
+                }),
+                prisma.sarohInvoice.count({
+                    where: { AND: [where, { taxType: { not: "EXPORT" } }] },
+                }),
+                ...INVOICE_STATUSES.map((status) =>
+                    prisma.sarohInvoice.count({
+                        where: {
+                            AND: [others, invoiceStatusWhere(status, refunded)],
+                        },
+                    }),
+                ),
+            ]);
         const refunds = await refundsByInvoice(rows.map((r) => r.id));
         return {
             items: rows.map((r) => ({
@@ -420,6 +461,9 @@ export class AdminBillingService {
                 taxablePaise: sums._sum.taxablePaise ?? 0,
                 taxPaise: sums._sum.taxPaise ?? 0,
                 totalPaise: sums._sum.totalPaise ?? 0,
+                currency:
+                    currencies.length === 1 ? currencies[0].currency : null,
+                taxed: taxedCount > 0,
             },
             statusCounts: Object.fromEntries(
                 INVOICE_STATUSES.map((status, i) => [status, byStatus[i]]),
@@ -706,6 +750,7 @@ export class AdminBillingService {
                 customUntil:
                     extra.customPrice?.expiresAt?.toISOString() ?? null,
             },
+            money: extra.money,
             ...extra.shown,
             checkouts: checkouts.map((c) => ({
                 id: c.id,
@@ -885,6 +930,7 @@ export class AdminBillingService {
                 prisma.organization.findUnique({
                     where: { id: organizationId },
                     select: {
+                        edition: true,
                         billingProfile: {
                             include: {
                                 organizations: {
@@ -979,7 +1025,9 @@ export class AdminBillingService {
                 createdAt: a.createdAt.toISOString(),
             })),
         };
-        return { shown, customPrice };
+        // As the invoice writer decides it (saroh-invoices `recordInTx`).
+        const money: BillingMoney = editionProfile(org?.edition).sarohPlanMoney;
+        return { shown, customPrice, money };
     }
 
     /** Counts by status and plan, and the list-price monthly figure. */
@@ -1047,7 +1095,10 @@ export class AdminBillingService {
             mrrPaise: mrrPaise(priced),
             endingSoon,
             paying,
-            currency: plans[0]?.currency ?? "INR",
+            currency:
+                plans[0]?.currency ??
+                editionProfile(edition).sarohPlanMoney.currency,
+            tax: editionProfile(edition).sarohPlanMoney.tax,
             tokens,
         };
     }
@@ -1070,6 +1121,7 @@ export class AdminBillingService {
                     number: true,
                     issuedAt: true,
                     totalPaise: true,
+                    currency: true,
                 },
             }),
         ]);
@@ -1119,6 +1171,7 @@ export class AdminBillingService {
                           number: last.number,
                           issuedAt: last.issuedAt.toISOString(),
                           totalPaise: last.totalPaise,
+                          currency: last.currency,
                       }
                     : null,
             };
