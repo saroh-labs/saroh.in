@@ -79,6 +79,35 @@ export class DoubleChargeRefundHandler {
         const check = p.customerReason === "AUTOPAY_CHECK";
         const checkWords = `the ${rupees(RAZORPAY_AUTHORISATION_MINIMUM_CENTS.UPI ?? 0)} autopay check`;
 
+        // The payment a bill was paid with is never a double charge, whatever queued it.
+        const paid =
+            (await prisma.sarohInvoice.findFirst({
+                where: { providerPaymentId },
+                select: { id: true },
+            })) ??
+            (await prisma.sarohCharge.findFirst({
+                where: {
+                    providerPaymentId,
+                    status: "CAPTURED",
+                    bill: { status: "PAID" },
+                },
+                select: { id: true },
+            }));
+        if (paid) {
+            this.logger.error(
+                `billing_double_charge_refund_refused_paid org=${organizationId} payment=${providerPaymentId}`,
+            );
+            await prisma.$transaction((tx) =>
+                raiseBillingOpsNoticeInTx(tx, this.logger, {
+                    code: "billing_double_charge_refund_given_up",
+                    organizationId,
+                    refs,
+                    note: `Payment ${providerPaymentId}${owed} in ${where} was queued for a refund but it paid a Saroh bill, so it wasn't refunded. Check it in ${where}; refund it by hand only if it really was charged twice.`,
+                }),
+            );
+            return;
+        }
+
         const refunds = this.providers.get(provider).refunds;
         let refund: { providerRefundId: string; amountPaise: number | null };
         try {

@@ -395,6 +395,24 @@ export async function expireBillInTx(
     });
     if (expired.count === 0) return false;
     await releaseAdjustmentsInTx(tx, billId);
+    // Its unpaid charges (a SETUP one too) and their setups go, so nothing stays "being collected".
+    const live = await tx.sarohCharge.findMany({
+        where: { billId, status: { in: ["CREATED", "ORDERED"] } },
+        select: { mandateId: true },
+    });
+    await tx.sarohCharge.updateMany({
+        where: { billId, status: { in: ["CREATED", "ORDERED"] } },
+        data: { status: "ABANDONED", finalAt: now },
+    });
+    const mandateIds = live.flatMap((c) => (c.mandateId ? [c.mandateId] : []));
+    await tx.sarohMandate.updateMany({
+        where: { id: { in: mandateIds }, status: "PENDING" },
+        data: {
+            status: "FAILED",
+            failedAt: now,
+            failureReason: "setup_expired",
+        },
+    });
     return true;
 }
 

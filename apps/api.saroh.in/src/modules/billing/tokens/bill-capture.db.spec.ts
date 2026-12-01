@@ -18,15 +18,18 @@ import {
     TEST_SELLER,
     tokenBusiness,
 } from "../../../../test/fixtures/token-bills";
+import { renewalWorld } from "../../../../test/fixtures/token-renewals";
+import { chargeInFlightInTx } from "../../admin/admin-bill-adjustments";
 import { istStartOf } from "../bill-dates";
 import { BILLING_REFUND_TYPE } from "../double-charge";
+import { DoubleChargeRefundHandler } from "../double-charge-refund.job";
 import { SarohInvoicesService } from "../saroh-invoices.service";
 import type { CapturedPayment } from "./bill-capture";
 import { applyBillCaptureInTx, applyFreeBillInTx } from "./bill-capture";
 import type { BillInputsRequest } from "./bill-inputs";
 import { lapseDueBillInTx } from "./bill-to-pay";
 import type { ChooseCollection, FreezeResult } from "./bills";
-import { freezeBillInTx } from "./bills";
+import { expireBillInTx, freezeBillInTx } from "./bills";
 
 const NOW = new Date("2030-06-16T06:00:00Z");
 const OFFER = { offerId: "sample-launch", endsOn: "2030-08-01" };
@@ -653,5 +656,157 @@ describe("applyBillCaptureInTx (billing map U4)", () => {
         expect(await total(frozen.bill.id)).toBe(
             frozen.periodBill.totals.totalPaise,
         );
+    });
+});
+
+describe("a capture after the bill was paid or its checkout ran out (review 1 Dec)", () => {
+    const firstBill = async () => {
+        const b = await tokenBusiness({ planRowId: rows.get("a:month")! });
+        const frozen = await freeze({
+            organizationId: b.organizationId,
+            kind: "FIRST",
+            stream: "PLAN",
+            target: { planId: "b", cycle: "month", addons: [] },
+        });
+        return { b, frozen, order: await ordered(frozen) };
+    };
+    const refundsFor = (organizationId: string) =>
+        prisma.job.findMany({
+            where: { type: BILLING_REFUND_TYPE, organizationId },
+        });
+
+    it("a second payment on a paid bill: only it is refunded, however often the first comes again", async () => {
+        const { b, frozen, order } = await firstBill();
+        const amountPaise = frozen.bill.totalPaise;
+        const p1 = { providerPaymentId: `p1_${order}`, amountPaise };
+        const p2 = { providerPaymentId: `p2_${order}`, amountPaise };
+        expect((await pay(order, p1)).outcome).toBe("APPLIED");
+        expect((await pay(order, { ...p2, via: "WEBHOOK" })).outcome).toBe(
+            "REFUND_CLAIMED",
+        );
+        // order.paid / payment.captured for P1, redelivered.
+        expect((await pay(order, { ...p1, via: "WEBHOOK" })).outcome).toBe(
+            "ALREADY_APPLIED",
+        );
+        const jobs = await refundsFor(b.organizationId);
+        expect(
+            jobs.map(
+                (j) =>
+                    (j.payload as { providerPaymentId: string })
+                        .providerPaymentId,
+            ),
+        ).toEqual([p2.providerPaymentId]);
+        expect(
+            await prisma.sarohCharge.findUniqueOrThrow({
+                where: { id: frozen.charge!.id },
+            }),
+        ).toMatchObject({
+            status: "CAPTURED",
+            providerPaymentId: p1.providerPaymentId,
+        });
+
+        // The refund job, handed the paying payment anyway, never refunds it.
+        const refundPayment = jest.fn();
+        const handler = new DoubleChargeRefundHandler({
+            get: () => ({ refunds: { refundPayment } }),
+        } as never);
+        await handler.handle({
+            ...jobs[0]!,
+            payload: { ...(jobs[0]!.payload as object), ...p1 },
+        });
+        expect(refundPayment).not.toHaveBeenCalled();
+        expect(
+            await prisma.billingAction.count({
+                where: {
+                    organizationId: b.organizationId,
+                    code: "billing_double_charge_refund_given_up",
+                },
+            }),
+        ).toBe(1);
+    });
+
+    it("a checkout on no collection yet, paid after it ran out: ended and refunded, no offer stamped; the sweep ends one never paid", async () => {
+        const late = await firstBill();
+        expect(late.frozen.bill.holdsOfferId).toBe("sample-launch");
+        const sub = await prisma.subscription.findUniqueOrThrow({
+            where: { id: late.b.subscriptionId },
+        });
+        expect(sub.collection).toBeNull();
+        const after = new Date(late.frozen.bill.expiresAt!.getTime() + 1);
+        expect(
+            await pay(late.order, {
+                amountPaise: late.frozen.bill.totalPaise,
+                capturedAt: after,
+            }),
+        ).toEqual({ outcome: "REFUND_CLAIMED", billId: late.frozen.bill.id });
+        expect(
+            await prisma.sarohBill.findUniqueOrThrow({
+                where: { id: late.frozen.bill.id },
+            }),
+        ).toMatchObject({ status: "EXPIRED", invoiceId: null });
+        expect(
+            await prisma.subscription.findUniqueOrThrow({
+                where: { id: late.b.subscriptionId },
+            }),
+        ).toMatchObject({ offerId: null, collection: null });
+        expect(await refundsFor(late.b.organizationId)).toHaveLength(1);
+
+        const left = await firstBill();
+        const w = renewalWorld();
+        await w.sweep.expireCheckouts(
+            new Date(left.frozen.bill.expiresAt!.getTime() + 1),
+            { organizationId: left.b.organizationId },
+        );
+        expect(
+            await prisma.sarohBill.findUniqueOrThrow({
+                where: { id: left.frozen.bill.id },
+            }),
+        ).toMatchObject({ status: "EXPIRED" });
+    });
+
+    it("an expired checkout lets its SETUP charge and setup go, so nothing is held 'being collected'", async () => {
+        const { b, frozen } = await firstBill();
+        const mandate = await prisma.sarohMandate.create({
+            data: {
+                organizationId: b.organizationId,
+                provider: "RAZORPAY",
+                method: "upi",
+                maxAmountPaise: 100_000,
+                currency: "INR",
+                frequency: "MONTHLY",
+                startAt: NOW,
+                setupExpiresAt: NOW,
+            },
+        });
+        await prisma.sarohCharge.update({
+            where: { id: frozen.charge!.id },
+            data: { kind: "SETUP", mandateId: mandate.id },
+        });
+        expect(
+            await prisma.$transaction((tx) =>
+                chargeInFlightInTx(tx, b.organizationId),
+            ),
+        ).toBe(true);
+        const after = new Date(frozen.bill.expiresAt!.getTime() + 1);
+        expect(
+            await prisma.$transaction((tx) =>
+                expireBillInTx(tx, frozen.bill.id, after),
+            ),
+        ).toBe(true);
+        expect(
+            await prisma.sarohCharge.findUniqueOrThrow({
+                where: { id: frozen.charge!.id },
+            }),
+        ).toMatchObject({ status: "ABANDONED" });
+        expect(
+            await prisma.sarohMandate.findUniqueOrThrow({
+                where: { id: mandate.id },
+            }),
+        ).toMatchObject({ status: "FAILED", failureReason: "setup_expired" });
+        expect(
+            await prisma.$transaction((tx) =>
+                chargeInFlightInTx(tx, b.organizationId),
+            ),
+        ).toBe(false);
     });
 });

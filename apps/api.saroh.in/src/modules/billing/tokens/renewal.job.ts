@@ -226,11 +226,12 @@ export class RenewalSweepHandler {
         where: Prisma.SarohBillWhereInput,
         scope: Scope,
         notIn: string[],
+        subscription: Prisma.SubscriptionWhereInput = this.subWhere(scope),
     ) {
         return prisma.sarohBill.findMany({
             where: {
                 ...where,
-                subscription: this.subWhere(scope),
+                subscription,
                 ...(notIn.length ? { id: { notIn } } : {}),
             },
             select: { id: true },
@@ -253,6 +254,10 @@ export class RenewalSweepHandler {
                     },
                     scope,
                     notIn,
+                    // A first checkout's business isn't on tokens until it pays: any collection.
+                    scope.organizationId
+                        ? { organizationId: scope.organizationId }
+                        : {},
                 ),
             (billId) =>
                 prisma.$transaction(async (tx) => {

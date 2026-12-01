@@ -7524,6 +7524,7 @@ object doesn't prove the read carries the field.
 **Fix**: `ProfileEdit`, `PROFILE_LIMITS` and the edit's field list carry `country`, `taxId` and `phone`; `postcodeOf` strips spaces only from an all-digit PIN, for both create and edit. `billing-profile-fields.test.ts` mocks the HTTP layer and checks the body the create and edit actions send.
 **Rule**: a server action that whitelists fields is tested by the request it makes, not only by its form. A field added to a form (or an edition) is added to every whitelist on its way to the API.
 **Category**: frontend · `app.saroh.in`
+
 ## A Home test failed in the hour after midnight IST (1 Dec 2026)
 
 **Symptom**: CI's API unit run on PR #1538, at 00:52 IST, failed `home.sources.spec.ts` with "Late · 3 days" where it expected "Late · 2 days". The PR touched nothing in Home.
@@ -7531,3 +7532,19 @@ object doesn't prove the read carries the field.
 **Fix**: the fixture is 48 hours and a second back, the same time of day two days ago, so it is two calendar days late at any hour.
 **Rule**: a test on the real clock that checks calendar days uses whole days (plus seconds), never whole days plus hours; or it fixes the clock. `docs/patterns/00-universal.md` (tests).
 **Category**: testing · `api.saroh.in`
+
+## A second payment on a paid Saroh bill got the real payment refunded too (1 Dec 2026)
+
+**Symptom**: review (pentest): a FIRST bill paid by P1, then a second payment P2 on the same order. P2 was refunded as a double charge, and the next delivery of P1 (order.paid, a redelivered payment.captured, reconcile) refunded P1 as well. The bill stayed PAID with an invoice naming P1.
+**Cause**: `applyBillCaptureInTx`'s non-OPEN branch wrote P2 over the charge's `providerPaymentId` before claiming its refund, and "already paid by this payment" only looked at the charges. P1 then looked like a stranger to its own bill. The refund job never asked whether a payment had paid a bill.
+**Fix**: a charge already holding a captured payment keeps it; "paid by" also matches the invoice's `providerPaymentId`. `DoubleChargeRefundHandler` refuses a payment that an invoice or a PAID bill's captured charge names, and raises `billing_double_charge_refund_given_up` for a person to check. `bill-capture.db.spec.ts` pays P1, captures P2, redelivers P1 and expects one refund, for P2.
+**Rule**: a refund path never trusts its caller's word that a payment is extra: it checks the payment didn't pay anything. A row that records the payment that paid something is never overwritten by a later one.
+**Category**: billing · `api.saroh.in`
+
+## A checkout on a business not yet on tokens never expired, so a late payment took the launch offer (1 Dec 2026)
+
+**Symptom**: review (adversarial + pentest): an OPEN FIRST bill on a business whose `collection` was null stayed OPEN after `expiresAt`. Paid later, it was applied and stamped the launch offer, after the offer's hold had lapsed and a second business on the same GSTIN had taken it, or after the last signup day. An expired checkout's SETUP charge also stayed ORDERED, so admin Cancel autopay and Send pay link said "a renewal is being collected" for good.
+**Cause**: the sweep's `expireCheckouts` read bills through `subWhere`, which requires `collection = 'TOKENS'`, a value only a paid bill writes. Capture never looked at `expiresAt`. `expireBillInTx` changed only the bill, and the in-flight checks read charges whatever their bill's status.
+**Fix**: `expireCheckouts` reads FIRST/CHANGE bills on any collection (scoped to the business when asked). At capture, an OPEN checkout past `expiresAt` is expired and the payment refunded as a double charge (`BILL_ENDED`). `expireBillInTx` abandons the bill's CREATED/ORDERED charges (SETUP too) and fails their PENDING setups (`setup_expired`); `chargeInFlightInTx` and the admin page's charge read count OPEN bills only. Specs in `bill-capture.db.spec.ts` (collection null).
+**Rule**: a deadline is enforced where the money lands, not only by a sweep; and a sweep's filter must not depend on a state that only the thing it guards can create.
+**Category**: billing · `api.saroh.in`

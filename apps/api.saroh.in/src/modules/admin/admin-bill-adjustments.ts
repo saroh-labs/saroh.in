@@ -95,6 +95,7 @@ export async function chargeInFlightInTx(
         where: {
             organizationId,
             status: { in: ["CREATED", "ORDERED", "DEBITING", "UNKNOWN"] },
+            bill: { status: "OPEN" },
         },
         select: { kind: true, status: true },
     });

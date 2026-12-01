@@ -30,7 +30,7 @@ import type {
 import { assertSubscriptionTransition } from "../subscription-state";
 import { holdXactLock } from "../xact-lock";
 import { typedCouponEndsOn } from "./bill-inputs";
-import { billingCycleLock } from "./bills";
+import { billingCycleLock, expireBillInTx } from "./bills";
 
 type Tx = Prisma.TransactionClient;
 
@@ -147,11 +147,14 @@ export async function applyBillCaptureInTx(
 
     // 3. Already paid by this payment: fill what is missing, nothing else.
     if (bill.status === "PAID") {
-        const paidBy = bill.charges.find(
-            (c) =>
-                c.status === "CAPTURED" &&
-                c.providerPaymentId === payment.providerPaymentId,
-        );
+        const paidBy =
+            bill.sarohInvoice?.providerPaymentId ===
+                payment.providerPaymentId ||
+            bill.charges.some(
+                (c) =>
+                    c.status === "CAPTURED" &&
+                    c.providerPaymentId === payment.providerPaymentId,
+            );
         if (paidBy) {
             if (!charge.providerPaymentId) {
                 await tx.sarohCharge.update({
@@ -180,11 +183,21 @@ export async function applyBillCaptureInTx(
             };
         }
     }
+    // A checkout paid after it ran out is ended now, so it can't take the offer late.
+    if (
+        bill.status === "OPEN" &&
+        (await expireBillInTx(tx, bill.id, payment.capturedAt))
+    ) {
+        bill.status = "EXPIRED";
+    }
     if (bill.status !== "OPEN") {
-        await tx.sarohCharge.update({
-            where: { id: charge.id },
-            data: captured,
-        });
+        // A charge already holding a captured payment keeps it: that one may be what paid the bill.
+        if (charge.status !== "CAPTURED") {
+            await tx.sarohCharge.update({
+                where: { id: charge.id },
+                data: captured,
+            });
+        }
         await recordDoubleChargeInTx(tx, logger, {
             organizationId: bill.organizationId,
             provider: "RAZORPAY",
