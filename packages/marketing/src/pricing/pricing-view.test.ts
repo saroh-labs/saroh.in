@@ -259,9 +259,12 @@ describe("the launch offer leads the card (the 22 Nov boards)", () => {
             was: "XX11100",
             tag: "Launch offer",
             then: "then XX11100 a month",
-            note: "MONTH NOTE",
         });
-        expect(m.views["month-excl"].plans[0].note).toBeUndefined();
+        // Owner, 1 Dec 2026: how paying works is the FAQ's, not the cards'.
+        expect(m.views["month-excl"].plans.map((p) => p.note)).toEqual([
+            undefined,
+            undefined,
+        ]);
         expect(m.views["month-excl"].notice).toEqual({
             title: "Launch offer · ends THE DAY",
             body: "7% off every paid plan, your first 3 months. No code.",
@@ -270,8 +273,8 @@ describe("the launch offer leads the card (the 22 Nov boards)", () => {
         expect(m.views["year-excl"].plans[1]).toMatchObject({
             price: "XX111000",
             was: undefined,
-            note: "YEAR NOTE",
         });
+        expect(m.views["year-excl"].plans[1].note).toBeUndefined();
         expect(m.views["year-excl"].notice).toBeNull();
     });
 
