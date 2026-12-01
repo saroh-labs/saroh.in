@@ -7524,6 +7524,7 @@ object doesn't prove the read carries the field.
 **Fix**: `ProfileEdit`, `PROFILE_LIMITS` and the edit's field list carry `country`, `taxId` and `phone`; `postcodeOf` strips spaces only from an all-digit PIN, for both create and edit. `billing-profile-fields.test.ts` mocks the HTTP layer and checks the body the create and edit actions send.
 **Rule**: a server action that whitelists fields is tested by the request it makes, not only by its form. A field added to a form (or an edition) is added to every whitelist on its way to the API.
 **Category**: frontend · `app.saroh.in`
+
 ## A Home test failed in the hour after midnight IST (1 Dec 2026)
 
 **Symptom**: CI's API unit run on PR #1538, at 00:52 IST, failed `home.sources.spec.ts` with "Late · 3 days" where it expected "Late · 2 days". The PR touched nothing in Home.
@@ -7531,3 +7532,10 @@ object doesn't prove the read carries the field.
 **Fix**: the fixture is 48 hours and a second back, the same time of day two days ago, so it is two calendar days late at any hour.
 **Rule**: a test on the real clock that checks calendar days uses whole days (plus seconds), never whole days plus hours; or it fixes the clock. `docs/patterns/00-universal.md` (tests).
 **Category**: testing · `api.saroh.in`
+
+## A coupon on a CHANGE bill took its full months again; staff could move money on their own business (1 Dec 2026)
+
+- **Symptom:** a monthly-to-yearly or in-year yearly CHANGE inside a coupon's window took the coupon's full months off again; a staff member in a business could change its plan, raise limits, start a trial, mark showcase and sync its customer.
+- **Cause:** `period-bill` capped the coupon only at the line and never prorated it, unlike the launch offer; the older lifecycle writes never got `assertNotOwnBusiness` when the newer billing writes did.
+- **Fix:** the coupon takes only the months left to `endsOn`, prorated on a yearly in-year change; the guard is on every one of those writes.
+- **Rule:** any money or plan write in admin calls `assertNotOwnBusiness`; a discount on a CHANGE bill is bounded by what is left of its window. `backend-auth-and-access.md`, `backend-billing-and-classes.md`.
