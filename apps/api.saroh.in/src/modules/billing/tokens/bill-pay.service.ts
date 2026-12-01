@@ -442,6 +442,7 @@ export class BillPayService {
                     amountPaise,
                     currency: found.currency ?? bill.currency,
                     capturedAt: now,
+                    paidAt: read.paidAt,
                     method: read.method,
                     via: "CONFIRM",
                     facts: read.facts,

@@ -7600,3 +7600,11 @@ object doesn't prove the read carries the field.
 **Fix**: a pnpm override `cross-spawn@>=7.0.0 <7.1.0 → 7.1.0` (the advisory's patched version, pinned exactly rather than the newer 7.1.1/7.1.2, so the least fresh code comes in). Saroh builds and runs on macOS and Linux, so there was no live exposure.
 **Rule**: an advisory that lands mid-batch is fixed once, on the batch, with an exact override in `package.json`'s `pnpm.overrides`, never per unit.
 **Category**: tooling · repo
+
+## A checkout paid in time was refunded when Saroh processed it late (1 Dec 2026)
+
+**Symptom**: the security re-check of batch-2026-12-01-2: a FIRST or CHANGE checkout paid at 00:28 against a 00:30 `expiresAt`, its webhook late or picked up by the reconcile at 00:35, was ended at capture and refunded, and the plan change lost. Once the sweep had ended it, an on-time payment was refunded too.
+**Cause**: the fix that ends a checkout paid after it ran out (so an old order can't take the launch offer late) compared `expiresAt` with `capturedAt`, which every capture path sets to Saroh's own `now` (webhook, confirm, reconcile, Pay now), not with when the payer paid.
+**Fix**: Razorpay's payment `created_at` is carried through capture as `paidAt` (from the webhook's payment entity and the `GET /payments/:id` that `paymentFacts` already makes). A checkout ends at capture only when `paidAt` is known and after `expiresAt`; unknown → applied as before, the sweep still ends unpaid ones. A checkout the sweep ended, paid before `expiresAt`, is opened again and applied (`reopenOnTimeInTx`) unless a newer bill of its stream, another bill holding its credits, or another business of the payer taking the offer stands in the way; then it is refunded.
+**Rule**: when a decision depends on when the customer acted, compare against the provider's event time, never Saroh's processing time; processing time is late by design (retries, reconcile).
+**Category**: backend · `api.saroh.in` billing

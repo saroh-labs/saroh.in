@@ -215,6 +215,7 @@ export async function applyBillEventInTx(
                 amountPaise: event.paymentAmountPaise,
                 currency: event.paymentCurrency ?? charge.currency,
                 capturedAt: now,
+                paidAt: event.paymentCreatedAt ?? null,
                 method: event.paymentMethod ?? null,
                 via: "WEBHOOK",
                 facts: paymentOf(event),

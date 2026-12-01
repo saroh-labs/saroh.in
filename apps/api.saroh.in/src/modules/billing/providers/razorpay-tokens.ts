@@ -121,6 +121,11 @@ export class SarohRazorpayTokens implements BillingTokenCapability {
                         : null,
                 baseCurrency: text(p.base_currency),
                 method: method && /^[a-z_]{1,30}$/.test(method) ? method : null,
+                createdAt:
+                    typeof p.created_at === "number" &&
+                    Number.isFinite(p.created_at)
+                        ? new Date(p.created_at * 1000)
+                        : null,
             };
         });
     }

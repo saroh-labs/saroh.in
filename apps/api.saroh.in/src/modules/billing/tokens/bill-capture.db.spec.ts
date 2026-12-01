@@ -737,6 +737,7 @@ describe("a capture after the bill was paid or its checkout ran out (review 1 De
             await pay(late.order, {
                 amountPaise: late.frozen.bill.totalPaise,
                 capturedAt: after,
+                paidAt: after,
             }),
         ).toEqual({ outcome: "REFUND_CLAIMED", billId: late.frozen.bill.id });
         expect(
@@ -762,6 +763,144 @@ describe("a capture after the bill was paid or its checkout ran out (review 1 De
                 where: { id: left.frozen.bill.id },
             }),
         ).toMatchObject({ status: "EXPIRED" });
+    });
+
+    // F1 (review 1 Dec): judged by when the payer paid (Razorpay's created_at), never by when Saroh got to it.
+    const expectApplied = async (
+        late: Awaited<ReturnType<typeof firstBill>>,
+    ) => {
+        expect(
+            await prisma.sarohBill.findUniqueOrThrow({
+                where: { id: late.frozen.bill.id },
+            }),
+        ).toMatchObject({ status: "PAID" });
+        expect(
+            await prisma.subscription.findUniqueOrThrow({
+                where: { id: late.b.subscriptionId },
+            }),
+        ).toMatchObject({
+            offerId: "sample-launch",
+            planId: late.frozen.bill.planId,
+        });
+        expect(await refundsFor(late.b.organizationId)).toHaveLength(0);
+    };
+    const minute = (d: Date, m: number) => new Date(d.getTime() + m * 60_000);
+
+    it("paid two minutes before it ran out, processed five after: applied with the offer, no refund", async () => {
+        const late = await firstBill();
+        const ends = late.frozen.bill.expiresAt!;
+        expect(
+            await pay(late.order, {
+                amountPaise: late.frozen.bill.totalPaise,
+                paidAt: minute(ends, -2),
+                capturedAt: minute(ends, 5),
+                via: "RECONCILE",
+            }),
+        ).toMatchObject({ outcome: "APPLIED" });
+        await expectApplied(late);
+    });
+
+    it("no provider time for the payment: never ended at capture, applied as before", async () => {
+        const late = await firstBill();
+        expect(
+            await pay(late.order, {
+                amountPaise: late.frozen.bill.totalPaise,
+                capturedAt: minute(late.frozen.bill.expiresAt!, 5),
+                paidAt: null,
+            }),
+        ).toMatchObject({ outcome: "APPLIED" });
+        await expectApplied(late);
+    });
+
+    it("the sweep ended it, then an on-time payment arrives: opened again and applied, its credit claimed back", async () => {
+        const b = await tokenBusiness({ planRowId: rows.get("a:month")! });
+        const credit = await prisma.sarohBillAdjustment.create({
+            data: {
+                organizationId: b.organizationId,
+                direction: "CREDIT",
+                amountPaise: 100,
+                currency: "INR",
+                reason: "test",
+                createdByUserId: b.ownerUserId,
+                auditEventId: "audit-f1-credit",
+            },
+        });
+        const frozen = await freeze({
+            organizationId: b.organizationId,
+            kind: "FIRST",
+            stream: "PLAN",
+            target: { planId: "b", cycle: "month", addons: [] },
+        });
+        const late = { b, frozen, order: await ordered(frozen) };
+        expect(
+            (
+                await prisma.sarohBillAdjustment.findUniqueOrThrow({
+                    where: { id: credit.id },
+                })
+            ).billId,
+        ).toBe(frozen.bill.id);
+        const ends = late.frozen.bill.expiresAt!;
+        await renewalWorld().sweep.expireCheckouts(minute(ends, 1), {
+            organizationId: late.b.organizationId,
+        });
+        expect(
+            await prisma.sarohBill.findUniqueOrThrow({
+                where: { id: late.frozen.bill.id },
+            }),
+        ).toMatchObject({ status: "EXPIRED" });
+        expect(
+            await pay(late.order, {
+                amountPaise: late.frozen.bill.totalPaise,
+                paidAt: minute(ends, -1),
+                capturedAt: minute(ends, 30),
+                via: "WEBHOOK",
+            }),
+        ).toMatchObject({ outcome: "APPLIED" });
+        await expectApplied(late);
+        expect(
+            await prisma.sarohBillAdjustment.findUniqueOrThrow({
+                where: { id: credit.id },
+            }),
+        ).toMatchObject({
+            billId: frozen.bill.id,
+            consumedAt: expect.any(Date),
+        });
+    });
+
+    it("the sweep ended it and a newer checkout was opened since: an on-time payment is refunded, the newer one stands", async () => {
+        const late = await firstBill();
+        const ends = late.frozen.bill.expiresAt!;
+        await renewalWorld().sweep.expireCheckouts(minute(ends, 1), {
+            organizationId: late.b.organizationId,
+        });
+        const again = await freeze(
+            {
+                organizationId: late.b.organizationId,
+                kind: "FIRST",
+                stream: "PLAN",
+                target: { planId: "b", cycle: "month", addons: [] },
+            },
+            oneTime,
+            minute(ends, 2),
+        );
+        expect(
+            await pay(late.order, {
+                amountPaise: late.frozen.bill.totalPaise,
+                paidAt: minute(ends, -1),
+                capturedAt: minute(ends, 30),
+            }),
+        ).toMatchObject({ outcome: "REFUND_CLAIMED" });
+        expect(
+            await prisma.sarohBill.findUniqueOrThrow({
+                where: { id: late.frozen.bill.id },
+            }),
+        ).toMatchObject({ status: "EXPIRED" });
+        expect(
+            await prisma.sarohBill.findUniqueOrThrow({
+                where: { id: again.bill.id },
+            }),
+        ).toMatchObject({ status: "OPEN" });
+        expect(await refundsFor(late.b.organizationId)).toHaveLength(1);
     });
 
     it("an expired checkout lets its SETUP charge and setup go, so nothing is held 'being collected'", async () => {

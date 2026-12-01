@@ -30,7 +30,7 @@ import type {
 import { assertSubscriptionTransition } from "../subscription-state";
 import { holdXactLock } from "../xact-lock";
 import { typedCouponEndsOn } from "./bill-inputs";
-import { billingCycleLock, expireBillInTx } from "./bills";
+import { billingCycleLock, expireBillInTx, reopenOnTimeInTx } from "./bills";
 
 type Tx = Prisma.TransactionClient;
 
@@ -42,6 +42,8 @@ export interface CapturedPayment {
     amountPaise: number;
     currency: string;
     capturedAt: Date;
+    /** When the payer paid, by Razorpay's clock (`created_at`); null when it didn't say. Never `capturedAt`. */
+    paidAt?: Date | null;
     method: string | null;
     via: "CONFIRM" | "WEBHOOK" | "RECONCILE";
     /** The payment's money facts, for an export invoice (stage 9). */
@@ -99,12 +101,16 @@ export async function capturedFactsOf(
     tokens: Pick<BillingTokenCapability, "paymentFacts">,
     organizationId: string,
     providerPaymentId: string,
-): Promise<{ facts: PaymentFacts; method: string | null }> {
-    const { method, ...facts } = await tokens.paymentFacts({
+): Promise<{
+    facts: PaymentFacts;
+    method: string | null;
+    paidAt: Date | null;
+}> {
+    const { method, createdAt, ...facts } = await tokens.paymentFacts({
         organizationId,
         providerPaymentId,
     });
-    return { facts, method };
+    return { facts, method, paidAt: createdAt };
 }
 
 /** Apply one captured payment to the bill its order was made for. */
@@ -183,12 +189,21 @@ export async function applyBillCaptureInTx(
             };
         }
     }
-    // A checkout paid after it ran out is ended now, so it can't take the offer late.
-    if (
-        bill.status === "OPEN" &&
-        (await expireBillInTx(tx, bill.id, payment.capturedAt))
-    ) {
-        bill.status = "EXPIRED";
+    // A checkout is judged by when the payer paid (Razorpay's clock), never by when Saroh
+    // got to it: paid after it ran out → ended (it can't take the offer late); paid in time
+    // → applied, even once the sweep ended it (`reopenOnTimeInTx`). Unknown → applied as before.
+    if (payment.paidAt) {
+        if (
+            bill.status === "EXPIRED" &&
+            (await reopenOnTimeInTx(tx, bill, payment.paidAt))
+        ) {
+            bill.status = "OPEN";
+        } else if (
+            bill.status === "OPEN" &&
+            (await expireBillInTx(tx, bill.id, payment.paidAt))
+        ) {
+            bill.status = "EXPIRED";
+        }
     }
     if (bill.status !== "OPEN") {
         // A charge already holding a captured payment keeps it: that one may be what paid the bill.

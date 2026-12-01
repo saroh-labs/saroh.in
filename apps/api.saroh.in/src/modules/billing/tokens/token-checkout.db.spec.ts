@@ -30,7 +30,7 @@ import { istStartOf } from "../bill-dates";
 import { BillingWebhookService } from "../billing-webhook.service";
 import { stopRenewalsInTx } from "../business-closing";
 import { CheckoutConfirmService } from "../checkout-confirm.service";
-import { CheckoutService } from "../checkout.service";
+import { CheckoutService, COUPON_TRIES_PER_ORG } from "../checkout.service";
 import { ChangePlanDto, SetAddonDto } from "../dto";
 import { PlansService } from "../plans.service";
 import { profileMoveInTx } from "../profile-switch";
@@ -1196,6 +1196,26 @@ describe("token checkout: safety and once per payer (billing map U7)", () => {
         expect(result.quote.bill?.totals.totalPaise).toBe(bill.totalPaise);
         expect(result.handoff!.amountPaise).toBe(bill.totalPaise);
         expect(asked.bill?.totals.totalPaise).toBe(bill.totalPaise);
+    });
+
+    it("a GSTIN typed on the quote must check out and counts as a try, so it can't probe who took the offer (review 1 Dec)", async () => {
+        const b = await freeBusiness();
+        const ask = (gstin: string) =>
+            checkout.routeQuote(
+                ctxOf(b),
+                { plan: "b", cycle: "month", gstin },
+                NOW,
+            );
+        // Shaped like a GSTIN, but its check character is wrong.
+        await expect(ask("29AAAAA0000A1ZZ")).rejects.toBeInstanceOf(
+            BadRequestException,
+        );
+        for (let i = 0; i < COUPON_TRIES_PER_ORG; i++) {
+            await ask("29AAAAA0000A1ZY");
+        }
+        await expect(ask("29AAAAA0000A1ZY")).rejects.toMatchObject({
+            status: 429,
+        });
     });
 
     it("two checkouts of one owner side by side: one holds the offer", async () => {

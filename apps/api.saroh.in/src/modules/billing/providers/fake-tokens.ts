@@ -131,6 +131,7 @@ export class FakeBillingTokens implements BillingTokenCapability {
                 baseAmount: null,
                 baseCurrency: null,
                 method: null,
+                createdAt: null,
                 ...this.facts.get(input.providerPaymentId),
             });
         });
