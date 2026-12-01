@@ -234,6 +234,7 @@ export async function quoteChangeAction(
     const q = new URLSearchParams({ plan: c.plan, cycle: c.cycle });
     if (c.coupon) q.set("coupon", c.coupon);
     if (c.autopay) q.set("autopay", c.autopay);
+    if (c.gstin) q.set("gstin", c.gstin);
     return send<ChangeQuote>(
         `/billing/change-plan?${q.toString()}`,
         QUOTE_FAILED,

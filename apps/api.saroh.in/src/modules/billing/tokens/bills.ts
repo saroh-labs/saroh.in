@@ -500,10 +500,10 @@ export async function launchOfferTakenInTx(
     organizationId: string,
     now: Date = new Date(),
     /** Admin's read (U10): only the payer group's other businesses, never its own paid history. */
-    opts: { othersOnly?: boolean } = {},
+    opts: { othersOnly?: boolean; typedGstin?: string | null } = {},
 ): Promise<OfferRefusalRule | null> {
     return outsideOrgContext(async () => {
-        const group = await samePayer(prisma, organizationId);
+        const group = await samePayer(prisma, organizationId, opts.typedGstin);
         const ids = opts.othersOnly
             ? group.filter((id) => id !== organizationId)
             : group;

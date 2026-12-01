@@ -381,6 +381,8 @@ export class CheckoutService {
             cycle: BillingCycle;
             coupon?: string | null;
             autopay?: AutopayChoice | null;
+            /** Typed at checkout: the token quote asks the offer with it (review #6). */
+            gstin?: string | null;
         },
         now: Date = new Date(),
     ): Promise<ChangePlanQuoteView | TokenQuoteView> {

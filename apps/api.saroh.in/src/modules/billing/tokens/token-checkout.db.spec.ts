@@ -1172,6 +1172,32 @@ describe("token checkout: safety and once per payer (billing map U7)", () => {
         }
     });
 
+    it("a GSTIN typed at checkout that already took the offer: the quote and the frozen bill agree on full price (review #6)", async () => {
+        const first = await freeBusiness();
+        await prisma.billingProfile.update({
+            where: { id: first.billingProfileId },
+            data: { gstin: "29AAAAA0000A1ZY" },
+        });
+        await payAndConfirm(first, await change(first, "b"));
+
+        const other = await freeBusiness();
+        const asked = (await checkout.routeQuote(
+            ctxOf(other),
+            { plan: "b", cycle: "month", gstin: "29AAAAA0000A1ZY" },
+            NOW,
+        )) as TokenQuoteView;
+        expect(asked.offer).toMatchObject({ applied: false });
+        expect(asked.offer.refusal).toMatch(/already been used/);
+
+        const result = await change(other, "b", { gstin: "29AAAAA0000A1ZY" });
+        const bill = await billOf(result.billId!);
+        expect(bill.holdsOfferId).toBeNull();
+        expect(result.quote.offer).toMatchObject({ applied: false });
+        expect(result.quote.bill?.totals.totalPaise).toBe(bill.totalPaise);
+        expect(result.handoff!.amountPaise).toBe(bill.totalPaise);
+        expect(asked.bill?.totals.totalPaise).toBe(bill.totalPaise);
+    });
+
     it("two checkouts of one owner side by side: one holds the offer", async () => {
         const one = await freeBusiness();
         const two = await tokenBusiness({

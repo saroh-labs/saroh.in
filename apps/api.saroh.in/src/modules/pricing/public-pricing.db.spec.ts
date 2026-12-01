@@ -15,6 +15,8 @@ import { planRows } from "@saroh/pricing-catalog";
 import type { Response } from "express";
 
 import { fakeCatalog } from "../../../test/fixtures/pricing-catalog";
+import type { FeatureFlagService } from "../feature-flags/feature-flags.service";
+import { FlagKey } from "../feature-flags/flags";
 import { CatalogueService, SHARED_DRAFT_ID } from "./catalogue.service";
 import { ImpactService } from "./impact.service";
 import { installFirstCatalogue } from "./install-catalogue";
@@ -69,6 +71,25 @@ function fakeRes() {
         status: () => status,
     };
 }
+
+/** A service whose SAROH_BILLING_TOKENS reads `on` for everyone. */
+const withTokens = (on: boolean) =>
+    new CatalogueService(new ImpactService(), {
+        isEnabled: (k: FlagKey) =>
+            Promise.resolve(on && k === FlagKey.SAROH_BILLING_TOKENS),
+    } as unknown as FeatureFlagService);
+
+/** A made-up launch offer on plans b and c. */
+const sampleOffer = (lastSignupDay = "2030-12-31") => ({
+    id: "sample-launch",
+    plans: {
+        b: { monthlyPaise: 16_650 },
+        c: { monthlyPaise: 24_975 },
+    },
+    addonPercentOff: 25,
+    months: 5,
+    lastSignupDay,
+});
 
 describe("public pricing (DB, U3)", () => {
     const service = new CatalogueService(new ImpactService());
@@ -146,20 +167,11 @@ describe("public pricing (DB, U3)", () => {
                     qty: 1,
                     plans: ["c"],
                 });
-                c.offer = {
-                    id: "sample-launch",
-                    plans: {
-                        b: { monthlyPaise: 16_650 },
-                        c: { monthlyPaise: 24_975 },
-                    },
-                    addonPercentOff: 25,
-                    months: 5,
-                    lastSignupDay: "2030-12-31",
-                };
+                c.offer = sampleOffer();
             }),
         );
 
-        const body = await service.publicPricing("INDIA", new Date());
+        const body = await withTokens(true).publicPricing("INDIA", new Date());
         expect(body.catalog.plans.map((p) => p.id)).toEqual(["free", "b"]);
         expect(body.catalog.addons.map((a) => a.id)).not.toContain(
             "people-on-c",
@@ -169,6 +181,77 @@ describe("public pricing (DB, U3)", () => {
             plans: { b: { monthlyPaise: 16_650 } },
         });
         expect(Object.keys(body.catalog.offer!.plans)).toEqual(["b"]);
+    });
+
+    describe("the launch offer is served only while checkout charges it (review #1, #7)", () => {
+        beforeEach(async () => {
+            await publish(
+                1,
+                new Date(Date.now() - DAY),
+                fakeCatalog((c) => {
+                    c.offer = sampleOffer("2030-06-15");
+                }),
+            );
+        });
+
+        it("goes out with SAROH_BILLING_TOKENS on for everyone", async () => {
+            const body = await withTokens(true).publicPricing(
+                "INDIA",
+                new Date("2030-06-01T00:00:00Z"),
+            );
+            expect(body.catalog.offer?.id).toBe("sample-launch");
+        });
+
+        it("is left out while the switch is off: the old path charges list price", async () => {
+            const body = await withTokens(false).publicPricing(
+                "INDIA",
+                new Date("2030-06-01T00:00:00Z"),
+            );
+            expect(body.catalog.offer).toBeUndefined();
+            expect("offer" in body.catalog).toBe(false);
+        });
+
+        it("goes out through the last sign-up day (IST) and is left out the day after", async () => {
+            const svc = withTokens(true);
+            // 23:59 IST on the last day.
+            const lastDay = await svc.publicPricing(
+                "INDIA",
+                new Date("2030-06-15T18:29:00Z"),
+            );
+            expect(lastDay.catalog.offer?.id).toBe("sample-launch");
+            // 00:00 IST the next day, still the 15th in UTC.
+            const after = await svc.publicPricing(
+                "INDIA",
+                new Date("2030-06-15T18:30:00Z"),
+            );
+            expect(after.catalog.offer).toBeUndefined();
+        });
+
+        it("a draft preview follows the same rule", async () => {
+            await saveDraft(
+                fakeCatalog((c) => {
+                    c.offer = sampleOffer();
+                }),
+                2,
+            );
+            const { token } = await service.mintPreviewToken(
+                "INDIA",
+                2,
+                new Date(),
+            );
+            const off = await withTokens(false).previewPricing(
+                "INDIA",
+                token,
+                new Date(),
+            );
+            expect(off.catalog.offer).toBeUndefined();
+            const on = await withTokens(true).previewPricing(
+                "INDIA",
+                token,
+                new Date(),
+            );
+            expect(on.catalog.offer?.id).toBe("sample-launch");
+        });
     });
 
     it("keeps serving the previous version until a scheduled one goes live", async () => {
