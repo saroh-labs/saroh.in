@@ -7524,6 +7524,7 @@ object doesn't prove the read carries the field.
 **Fix**: `ProfileEdit`, `PROFILE_LIMITS` and the edit's field list carry `country`, `taxId` and `phone`; `postcodeOf` strips spaces only from an all-digit PIN, for both create and edit. `billing-profile-fields.test.ts` mocks the HTTP layer and checks the body the create and edit actions send.
 **Rule**: a server action that whitelists fields is tested by the request it makes, not only by its form. A field added to a form (or an edition) is added to every whitelist on its way to the API.
 **Category**: frontend · `app.saroh.in`
+
 ## A Home test failed in the hour after midnight IST (1 Dec 2026)
 
 **Symptom**: CI's API unit run on PR #1538, at 00:52 IST, failed `home.sources.spec.ts` with "Late · 3 days" where it expected "Late · 2 days". The PR touched nothing in Home.
@@ -7531,3 +7532,11 @@ object doesn't prove the read carries the field.
 **Fix**: the fixture is 48 hours and a second back, the same time of day two days ago, so it is two calendar days late at any hour.
 **Rule**: a test on the real clock that checks calendar days uses whole days (plus seconds), never whole days plus hours; or it fixes the clock. `docs/patterns/00-universal.md` (tests).
 **Category**: testing · `api.saroh.in`
+
+## A payer abroad was told Phone was optional, then refused for having none (1 Dec 2026)
+
+**Symptom**: on Global, Choose who Saroh bills › New billing profile marked Phone "(optional)"; saving through a plan change refused "Add a phone for Saroh's billing: card payments from abroad need one." The change-plan dialog also marked it optional, held a UK postcode to India's six-digit PIN, and drew GST's state and GSTIN.
+**Cause**: the API's `missingBillingDetails` requires a phone for every profile abroad before any payment, but the app's `billingProblems` and `detailsAsked` were written for India and never read the edition; `addressProblems` and the step's PIN check had one rule for every country.
+**Fix**: `billingProblems(values, billing, abroad)` requires the phone with a leading + in the API's words, and skips the PIN rule abroad; the field loses "(optional)". `detailsAsked` reads `missing: ["phone"]` as required; `addressProblems` takes `india`; `InvoiceDetailsFields` draws state and GSTIN in India only. Tests pass the edition explicitly.
+**Rule**: a field marked optional is one no save or payment refuses without; when the API's rule differs by edition, the app's check takes the edition as an argument and its test runs both.
+**Category**: frontend · `app.saroh.in`
