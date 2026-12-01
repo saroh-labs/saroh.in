@@ -323,6 +323,7 @@ export async function applyBillCaptureInTx(
             providerPaymentId: payment.providerPaymentId,
             providerAmountPaise: payment.amountPaise,
             facts: payment.facts,
+            paidAt: payment.paidAt,
         },
     );
     return {
@@ -364,6 +365,8 @@ async function applyPaidInTx(
         providerPaymentId: string | null;
         providerAmountPaise?: number;
         facts?: PaymentFacts;
+        /** When the payer paid; the invoice is dated by it, not by when Saroh saw it. */
+        paidAt?: Date | null;
     },
 ): Promise<string | null> {
     const frozen = periodBillSchema.parse(bill.bill);
@@ -510,7 +513,8 @@ async function applyPaidInTx(
     return invoices.invoiceFromBillInTx(tx, bill.id, {
         providerPaymentId: payment.providerPaymentId,
         providerAmountPaise: payment.providerAmountPaise ?? null,
-        paidAt: now,
+        // A reconcile or "Issue the invoice" sees a payment late: a March payment stays in March.
+        paidAt: payment.paidAt ?? now,
         facts: payment.facts,
     });
 }

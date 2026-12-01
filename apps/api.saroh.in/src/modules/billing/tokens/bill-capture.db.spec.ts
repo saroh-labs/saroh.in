@@ -798,6 +798,11 @@ describe("a capture after the bill was paid or its checkout ran out (review 1 De
             }),
         ).toMatchObject({ outcome: "APPLIED" });
         await expectApplied(late);
+        // Dated when the payer paid, not when the reconcile saw it.
+        const invoice = await prisma.sarohInvoice.findFirstOrThrow({
+            where: { organizationId: late.b.organizationId },
+        });
+        expect(invoice.issuedAt).toEqual(minute(ends, -2));
     });
 
     it("no provider time for the payment: never ended at capture, applied as before", async () => {
@@ -810,6 +815,12 @@ describe("a capture after the bill was paid or its checkout ran out (review 1 De
             }),
         ).toMatchObject({ outcome: "APPLIED" });
         await expectApplied(late);
+        const invoice = await prisma.sarohInvoice.findFirstOrThrow({
+            where: { organizationId: late.b.organizationId },
+        });
+        expect(invoice.issuedAt).toEqual(
+            minute(late.frozen.bill.expiresAt!, 5),
+        );
     });
 
     it("the sweep ended it, then an on-time payment arrives: opened again and applied, its credit claimed back", async () => {
