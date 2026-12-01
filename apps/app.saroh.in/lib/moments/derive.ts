@@ -229,8 +229,12 @@ export const NEW_FEATURE_MOMENTS = [
     },
 ] as const satisfies readonly (MomentView & { key: NewFeatureKey })[];
 
-/** When the grouped menu (DEC-262) reached merchants; a business made later never knew the old one. */
-export const MENU_MOVED_AT = new Date("2026-11-26T00:00:00Z");
+/**
+ * When the grouped menu (DEC-262) reached merchants in production: release
+ * #1530 on 29 Nov 2026, so a business made after that day (IST) never knew
+ * the old one. It merged into development on 26 Nov; prod is what counts.
+ */
+export const MENU_MOVED_AT = new Date("2026-11-30T00:00:00+05:30");
 
 /**
  * Whether "The menu has moved" is for this business: one made before the
