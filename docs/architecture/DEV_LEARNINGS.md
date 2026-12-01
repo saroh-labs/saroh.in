@@ -7566,4 +7566,10 @@ object doesn't prove the read carries the field.
 **Cause**: `helpArticleUrl` built every link as the edition's site plus `/help/<slug>`, but the slug list was India's (`apps/saroh.in/content/help`); saroh.tech publishes its own, smaller set. The `new-menu` moment was open to every business.
 **Fix**: `EDITION_HELP_SLUGS` in `lib/help/links.ts` lists each edition's slugs; `helpArticleUrl` returns null for one the edition lacks and callers fall back to the Help home or leave the row out. `new-menu` is for India's businesses made before 26 Nov 2026 (the API's membership list now carries `createdAt`). `links.test.ts` reads both sites' content and fails on a slug one doesn't publish.
 **Rule**: a help link is built per edition and checked against that edition's site. A new in-app help link goes through `helpArticleUrl`, never a typed `/help/...` URL.
+## A payer abroad was told Phone was optional, then refused for having none (1 Dec 2026)
+
+**Symptom**: on Global, Choose who Saroh bills › New billing profile marked Phone "(optional)"; saving through a plan change refused "Add a phone for Saroh's billing: card payments from abroad need one." The change-plan dialog also marked it optional, held a UK postcode to India's six-digit PIN, and drew GST's state and GSTIN.
+**Cause**: the API's `missingBillingDetails` requires a phone for every profile abroad before any payment, but the app's `billingProblems` and `detailsAsked` were written for India and never read the edition; `addressProblems` and the step's PIN check had one rule for every country.
+**Fix**: `billingProblems(values, billing, abroad)` requires the phone with a leading + in the API's words, and skips the PIN rule abroad; the field loses "(optional)". `detailsAsked` reads `missing: ["phone"]` as required; `addressProblems` takes `india`; `InvoiceDetailsFields` draws state and GSTIN in India only. Tests pass the edition explicitly.
+**Rule**: a field marked optional is one no save or payment refuses without; when the API's rule differs by edition, the app's check takes the edition as an argument and its test runs both.
 **Category**: frontend · `app.saroh.in`

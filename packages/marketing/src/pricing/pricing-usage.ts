@@ -236,16 +236,49 @@ export function usageNotes(
     site: PricingSite,
 ): string[] {
     const notes = [
-        // `addon-charges.ts`: charged after the period, prorated part-way.
-        "What you add is billed with your plan after the month it covers, or after the year on a yearly plan. Added part-way through, it costs only the days left.",
-        // `PUT …/billing/addons/:id`: limits move at once.
-        "Add or remove it any time in Settings › Plan and billing, and your allowance changes at once.",
+        ...packTimingNotes(catalog, site),
+        // `PUT …/billing/addons/:id`: limits move at once; on the token
+        // path a removal waits for the cycle's end.
+        site.tokens
+            ? "Add one any time in Settings › Plan and billing, and your allowance grows at once. Removing one takes effect at the end of your cycle."
+            : site.tokens === false
+              ? "Add or remove it any time in Settings › Plan and billing, and your allowance changes at once."
+              : "Add one any time in Settings › Plan and billing, and your allowance grows at once.",
     ];
     notes.push(...pastAllowanceNotes(catalog, modules));
     if (site.tax) {
         notes.push(withTax ? site.tax.noteIncl : site.tax.noteExcl);
     }
     return notes;
+}
+
+/**
+ * When a pack is paid, by the way the site's plans are collected
+ * (`PricingSite.tokens`): the token path charges on adding, with a credit
+ * for days already paid, and a yearly plan's packs monthly from the first;
+ * the old path bills after the month (`addon-charges.ts`), and a year paid
+ * once charges what is left of the year on adding (`addons.service.ts`).
+ * Nothing where the site can't say.
+ */
+export function packTimingNotes(
+    catalog: Catalog,
+    site: Pick<PricingSite, "tokens">,
+): string[] {
+    if (site.tokens === undefined) return [];
+    const yearly = catalog.yearly.on;
+    return site.tokens
+        ? [
+              "A pack is paid when you add it, and you're credited for the days you'd already paid.",
+              yearly
+                  ? "On a yearly plan, packs and extra team members are paid monthly, from the day you add the first."
+                  : "",
+          ].filter(Boolean)
+        : [
+              "A pack is billed after the month it covers. Added part-way through, it costs only the days left.",
+              yearly
+                  ? "On a yearly plan, a pack is paid when you add it, for the rest of your year."
+                  : "",
+          ].filter(Boolean);
 }
 
 /**
@@ -285,7 +318,7 @@ export function pastAllowanceNotes(
             }),
         );
         notes.push(
-            `On ${sentenceList(on.map((p) => p.name))}, ${sentenceList(soft.map(counted))} past the allowance still come in, so no customer is turned away. We let you know when you pass it.`,
+            `On ${sentenceList(on.map((p) => p.name))}, ${sentenceList(soft.map(counted))} past the allowance still come in, so no customer is turned away.`,
         );
     }
     const free = plans.filter((p) => p.pricePaise === 0);
@@ -416,24 +449,17 @@ export function packsView(
             `Launch offer: packs are ${percent}% off for ${months} too, then the struck price.`,
         );
     }
-    notes.push(
-        "A pack is billed after the month it covers. Added part-way through, it costs only the days left.",
-    );
-    if (percent > 0 && catalog.yearly.on) {
-        notes.push(
-            `On a yearly plan too: packs and extra team members are ${percent}% off in ${months}, then the regular price. Billed monthly, after the month they cover.`,
-        );
-    }
+    // The yearly packs' offer is said once, in "Can I pay yearly?".
+    notes.push(...packTimingNotes(catalog, site));
     const free = offeredPlans(catalog).filter((p) => p.pricePaise === 0);
     const [soft] = pastAllowanceNotes(catalog).filter((n) =>
         n.includes("still come in"),
     );
     const lead = [
         soft
-            ? `${soft
+            ? soft
                   .replace(/^On [^,]+, /, "")
                   .replace(/ past the allowance/, " past your plan")
-                  .replace(/ We let you know when you pass it\.$/, "")}`
             : "",
         `Add a pack when you need more${free.length ? `; ${sentenceList(free.map((p) => p.name))} has none` : ""}.`,
     ]

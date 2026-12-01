@@ -9,8 +9,10 @@ export const PRICING_COPY = {
     eyebrow: "Pricing",
     title: "Start free. Move up when you need more.",
     /** The hero's lead: this, how prices are billed (the switch's), then `introEnd` (board PRP). */
-    intro: "Put your site up for nothing, and move to a paid plan when you need more.",
+    intro: "Put your site up for nothing, and pay only once your business outgrows it.",
     introMonthly: "Every price below is a month, billed monthly.",
+    /** The same, where yearly prices are listed beside the monthly ones (pricing.md). */
+    introBoth: "Monthly prices, with yearly beside them.",
     introEnd: "Each plan says what it includes.",
     closer: "Start your site for free.",
     /** Below the plan cards, after Vercel's usage table (owner, 14 Oct 2026; retitled by the 22 Nov boards). */
@@ -33,7 +35,10 @@ export const PRICING_DESCRIPTION =
  */
 export const CALCULATOR_COPY = {
     title: "What would Saroh cost you?",
-    lede: "Start free and move up when you need more. Pick a business like yours or set your own numbers; the plan and the monthly bill update as you go, offer and GST shown.",
+    lede: "Pick a business like yours or set your own numbers; the plan and the monthly bill update as you go, with GST shown.",
+    /** The lede while a launch offer prices the answer. */
+    ledeOffer:
+        "Pick a business like yours or set your own numbers; the plan and the monthly bill update as you go, with the offer and GST shown.",
     /** After the offer's note: who it is for. */
     where: " For new subscriptions in India.",
     fields: {

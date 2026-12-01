@@ -8,7 +8,12 @@ import { describe, expect, it } from "vitest";
 
 import { PRICE_PLACEHOLDER } from "@/content/types";
 
-import { placeholderPricingModel, pricingPageModel } from "./pricing-view";
+import {
+    placeholderPricingModel,
+    PRICING_SITE,
+    pricingCalculatorModel,
+    pricingPageModel,
+} from "./pricing-view";
 import { fakeCatalog } from "./pricing.fixture";
 
 /** A currency sign (written as an escape: no sign in the repo) or a digit. */
@@ -167,5 +172,16 @@ describe("placeholderPricingModel", () => {
         expect(plans.every((p) => p.price === PRICE_PLACEHOLDER)).toBe(true);
         expect(model.views["month-excl"].usage).toBeNull();
         expect(JSON.stringify(model)).not.toMatch(NO_PRICE);
+    });
+});
+
+describe("the calculator's reassurance (owner, 1 Dec 2026)", () => {
+    it("monthly: cancel any time only, no autopay mechanics; yearly: nothing", () => {
+        const model = pricingCalculatorModel(fakeCatalog());
+        expect(model?.reassure).toEqual({
+            month: "Cancel or move down any time, and your records stay.",
+            year: "",
+        });
+        expect(model?.tokens).toBe(PRICING_SITE.tokens);
     });
 });

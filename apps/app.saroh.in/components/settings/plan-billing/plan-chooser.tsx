@@ -84,6 +84,9 @@ export function PlanChooser({
     const [checking, startCheck] = useTransition();
 
     const shown = rows?.[cycle] ?? [];
+    // A struck price is the token path's launch offer for this business
+    // (`offerStrike`); a code never stacks on it, the better one applies (R12).
+    const launch = shown.some((r) => r.was !== null);
 
     // An "Upgrade" from elsewhere in the app (`?plan=&cycle=`): open that
     // plan's change once per arrival — adjusted while rendering, as React
@@ -221,6 +224,14 @@ export function PlanChooser({
                     >
                         Coupon
                     </span>
+                    {launch ? (
+                        <p
+                            data-ph-unmask=""
+                            className="text-[12.5px] text-muted-foreground"
+                        >
+                            Your code or the launch offer, whichever saves more.
+                        </p>
+                    ) : null}
                     {coupon ? (
                         <div className="flex flex-wrap items-center gap-2.5">
                             <span className="text-[13px]">

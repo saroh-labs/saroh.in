@@ -210,9 +210,7 @@ describe("a plan's yearly offer price (DEC-239)", () => {
             sub: "About XX6475 a month",
         });
         expect(y.plans[0].was).toBeUndefined();
-        expect(y.footnote).toBe(
-            `Billed yearly, one payment for the year. ${NO_REFUNDS}`,
-        );
+        expect(y.footnote).toBe(`Billed yearly. ${NO_REFUNDS}`);
         // Monthly is untouched.
         const m = pricingPageModel(offered(), NO_TAX).views["month-excl"];
         expect(m.plans[1]).toMatchObject({ price: "XX11100", per: "a month" });
@@ -294,5 +292,13 @@ describe("the launch offer leads the card (the 22 Nov boards)", () => {
             then: "Save XX66600 (50%) against paying monthly",
         });
         expect(y.notice?.title).toBe("Yearly offer · Plan B");
+        // A launch offer to keep off it: said.
+        expect(y.notice?.body).toBe("The launch offer doesn't come off it.");
+        // No launch offer: nothing to keep off, so nothing said.
+        const none = pricingPageModel(c, site, [], []).views["year-excl"];
+        expect(none.notice).toEqual({
+            title: "Yearly offer · Plan B",
+            body: "",
+        });
     });
 });

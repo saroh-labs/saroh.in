@@ -263,7 +263,7 @@ export function autopayEndedEmail(input: {
         html: wrap("Your autopay has been stopped", [
             `We've stopped the autopay for ${input.businessName}'s ${input.planName} plan. Nothing more will be charged.`,
             `${input.businessName} keeps ${input.planName} until ${input.endsOn}, which is already paid for, and then moves to the Free plan. Everything you made is kept.`,
-            "If you didn't ask for this, reply to this email. You can choose a plan again in Settings › Plan whenever you're ready.",
+            "If you didn't ask for this, reply to this email. You can choose a plan again in Settings › Plan and billing whenever you're ready.",
         ]),
     };
 }
@@ -283,7 +283,7 @@ export function trialEndingEmail(input: {
         subject: `${input.businessName}'s ${input.planName} trial ends on ${input.endsOn}`,
         html: wrap("Your trial is ending", [
             `${input.businessName}'s ${input.planName} trial ends on ${input.endsOn}. We'll charge ${input.total} then, and you'll get an invoice.`,
-            "To stay on Free instead, change your plan in Settings › Plan before then.",
+            "To stay on Free instead, change your plan in Settings › Plan and billing before then.",
         ]),
     };
 }
@@ -302,7 +302,7 @@ export function firstMonthEndingEmail(input: {
         subject: `${input.businessName}'s first month on ${input.planName} ends on ${input.endsOn}`,
         html: wrap("Your first month is ending", [
             `${input.businessName}'s first month on the ${input.planName} plan ends on ${input.endsOn}. From then, your autopay pays ${input.total} a month, GST included, and you'll get an invoice for each payment.`,
-            "To move to Free instead, change your plan in Settings › Plan before then. Nothing more is charged.",
+            "To move to Free instead, change your plan in Settings › Plan and billing before then. Nothing more is charged.",
         ]),
     };
 }
@@ -354,7 +354,7 @@ export function planEndingEmail(input: {
             `${input.businessName} is on the ${input.planName} plan until ${input.endsOn}. After that it moves to the ${input.nextPlanName} plan.`,
             ...pausesParagraphs(input.pauses),
             ...domainParagraphs(input.domain),
-            `Everything you made is kept. To stay on ${input.planName}, choose a plan in Settings › Plan before then.`,
+            `Everything you made is kept. To stay on ${input.planName}, choose a plan in Settings › Plan and billing before then.`,
         ]),
     };
 }
@@ -369,7 +369,7 @@ export function planEndingNotice(input: {
 }): { title: string; body: string } {
     return {
         title: `Your ${input.planName} plan ends on ${input.endsOn}`,
-        body: `After that, your business moves to the ${input.nextPlanName} plan.${pausesSentence(input.pauses)}${domainSentence(input.domain)} Everything you made is kept. To stay on ${input.planName}, choose a plan in Settings › Plan.`,
+        body: `After that, your business moves to the ${input.nextPlanName} plan.${pausesSentence(input.pauses)}${domainSentence(input.domain)} Everything you made is kept. To stay on ${input.planName}, choose a plan in Settings › Plan and billing.`,
     };
 }
 

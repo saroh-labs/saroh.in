@@ -122,5 +122,6 @@ export function calculatorModel(
               }
             : null,
         noRefunds: NO_REFUNDS_LINE,
+        tokens: site.tokens,
     };
 }

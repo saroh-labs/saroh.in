@@ -173,6 +173,8 @@ async function billToPay(
         payBy: day(bill.payBy),
         dueAt: day(bill.dueAt),
         limit: token ? billAmount(token.maxAmountPaise, "INR") : null,
+        offerEnded:
+            bill.payLinkReason === "YEARLY" && (await offerYearEnded(bill)),
         yearEnd: bill.subscription.currentPeriodEnd
             ? day(
                   istStartOf(
@@ -182,6 +184,35 @@ async function billToPay(
             : null,
         planUrl: await planUrlOf(p.organizationId),
     });
+}
+
+/**
+ * A yearly renewal at full price right after a year paid at an offer price
+ * (a discount that wasn't a typed coupon): the first renewal after the
+ * offer year, the only one whose price went up because of it.
+ */
+async function offerYearEnded(bill: {
+    id: string;
+    organizationId: string;
+    subscriptionId: string;
+    cycleStart: Date;
+    discountPaise: number;
+}): Promise<boolean> {
+    if (bill.discountPaise > 0) return false;
+    const before = await prisma.sarohBill.findFirst({
+        where: {
+            organizationId: bill.organizationId,
+            subscriptionId: bill.subscriptionId,
+            id: { not: bill.id },
+            stream: "PLAN",
+            cycle: "year",
+            status: "PAID",
+            cycleEnd: bill.cycleStart,
+        },
+        orderBy: { paidAt: "desc" },
+        select: { discountPaise: true, couponId: true },
+    });
+    return !!before && before.discountPaise > 0 && before.couponId === null;
 }
 
 async function dueReminder(

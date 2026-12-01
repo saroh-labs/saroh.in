@@ -14,7 +14,9 @@ export function PricingCalculator({ model }: { model: CalcModel }) {
         <Calculator
             model={model}
             title={CALCULATOR_COPY.title}
-            lede={CALCULATOR_COPY.lede}
+            lede={
+                model.offer ? CALCULATOR_COPY.ledeOffer : CALCULATOR_COPY.lede
+            }
             presets={CALCULATOR_COPY.presets}
             fields={CALCULATOR_COPY.fields}
             email={SAROH_CONTACT_EMAIL}

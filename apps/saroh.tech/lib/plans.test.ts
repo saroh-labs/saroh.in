@@ -554,3 +554,10 @@ describe("paidPlansOn: the API's offered, and off with no answer", () => {
         expect(await paidPlansOn(null)).toBe(false);
     });
 });
+
+describe("the usage notes under the plans", () => {
+    it("say a monthly limit restarts on the 1st on Free only (a paid plan's month follows its cycle)", () => {
+        const reset = PRICING.usageNotes.find((n) => n.includes("the 1st"));
+        expect(reset).toMatch(/^On Free, /);
+    });
+});

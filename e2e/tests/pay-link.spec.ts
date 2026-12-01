@@ -15,7 +15,8 @@ import { ignoreHTTPSErrors, urls } from "../playwright.config";
  * bill to pay through the API in the browser stack (U13's dev tools).
  */
 
-const EXPIRED = "This link has expired. Ask the business for a new one.";
+const EXPIRED =
+    "This link has ended. Pay from Plan and billing in Saroh, or reply to the bill's email.";
 
 /** A link-shaped token that names no bill (43 url-safe characters). */
 const unknownToken = (tail: string) =>

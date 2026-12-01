@@ -73,8 +73,25 @@ export function startFreeFaq(
     if (!summary) return fallback;
     return {
         q: fallback.q,
-        a: `The ${free.name} plan is ${formatInr(free.pricePaise)} a month: ${lowerFirst(summary)} Move to ${next.name} (${formatInr(next.pricePaise)} a month) when you need more.`,
+        a: `The ${free.name} plan is ${formatInr(free.pricePaise)} a month: ${lowerFirst(summary)} Move to ${next.name} (${formatInr(next.pricePaise)} + GST a month) when you need more.`,
     };
+}
+
+/**
+ * The plans in one sentence, beside "Compare plans" where a page would
+ * otherwise draw the plan cards (owner, 16 Nov 2026: the grid is /pricing's
+ * alone): "Free to start. Grow or Pro when you need more." Names only, from
+ * the catalogue; without one, the placeholder line.
+ */
+export function plansLine(catalog: Catalog | null): string {
+    const plans = catalog ? offeredPlans(catalog) : [];
+    const free = plans.find((p) => p.pricePaise === 0);
+    const paid = plans.filter((p) => p.pricePaise > 0);
+    if (!free || !paid.length) return FREE_PLAN_LINE.fallback;
+    return `${free.name} to start. ${sentenceList(
+        paid.map((p) => p.name),
+        "or",
+    )} when you need more.`;
 }
 
 /** A page's questions, its "start-free" answer through `startFreeFaq`: home and every solution page. */

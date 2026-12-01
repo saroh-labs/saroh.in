@@ -87,6 +87,13 @@ export function isTokenQuote(q: unknown): q is TokenQuote {
 export const OFFER_REFUSED =
     "The launch offer has already been used on an account linked to you or your GSTIN, so this plan is at the regular price.";
 
+/** The same, by the plan's money: a GSTIN is India's alone. */
+export function offerRefused(currency: string): string {
+    return currency === "INR"
+        ? OFFER_REFUSED
+        : "The launch offer has already been used on an account linked to you, so this plan is at the regular price.";
+}
+
 /** "16 Jul"; the year only when it isn't today's (`today`, India's day). */
 const day = (key: string, today?: string) =>
     formatDay(key, today ? { today } : {});
@@ -207,7 +214,7 @@ export function offerNote(
     currency: string,
     today?: string,
 ): string | null {
-    if (q.offer.refusal) return OFFER_REFUSED;
+    if (q.offer.refusal) return offerRefused(currency);
     if (!q.offer.applied || !q.offer.endsOn) return null;
     const plan = q.bill?.lines.find((l) => l.ref === "plan");
     const last = day(plusDays(q.offer.endsOn, -1), today);

@@ -276,6 +276,14 @@ describe("PlanChooser", () => {
         ).toContain("Yearly · 2 months free");
     });
 
+    it("says a code and the launch offer don't stack, only while the offer prices a plan (R12)", () => {
+        const line = "Your code or the launch offer, whichever saves more.";
+        expect(chooser(rows)).not.toContain(line);
+        expect(chooser([...rows, row({ planId: "c", was: "₹222" })])).toContain(
+            line,
+        );
+    });
+
     it("says the plans couldn't be read, never an empty picker", () => {
         const html = renderToStaticMarkup(
             <PlanChooser

@@ -340,6 +340,10 @@ describe("billRows: the bill as frozen, line by line", () => {
         expect(block.foot).toBe(
             "Each month we email you a bill to pay by card.",
         );
+        // A yearly plan's bill comes once a year, not each month.
+        expect(billBlocks(next, { ...opts, yearly: true })[0].foot).toBe(
+            "Before each year, we email you a bill to pay by card.",
+        );
         expect(autopayRow(next, { ...opts, topStepPaise: null })).toBeNull();
     });
 
