@@ -12,7 +12,6 @@ import type {
     PendingCheckout,
     PlanNote,
 } from "@/lib/saroh-billing/plan-view";
-import { ChangePaymentMethod } from "./change-payment-method";
 
 import { CancelPlan } from "./cancel-plan";
 import { CheckoutPending } from "./checkout-pending";
@@ -134,8 +133,8 @@ export function YourPlan(props: YourPlanProps) {
                 </p>
                 {props.method ? (
                     <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-foreground/80">
+                        {/* No "Change" until there is a flow behind it (owner, 1 Dec 2026). */}
                         {props.method}
-                        {canChange ? <ChangePaymentMethod /> : null}
                     </p>
                 ) : null}
                 {props.includes ? (

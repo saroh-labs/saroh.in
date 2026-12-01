@@ -178,7 +178,8 @@ export interface ChangeQuote {
  * What Saroh needs before it charges for a plan (17 Oct 2026); "profile":
  * the business has no billing profile yet (DEC-167).
  */
-export type BillingDetail = "profile" | "name" | "email" | "address" | "state";
+export type BillingDetail =
+    "profile" | "name" | "email" | "address" | "state" | "phone";
 
 /** An add-on that ends with a plan change, and how many are held. */
 export interface EndingAddon {
@@ -353,7 +354,7 @@ export interface YourPlanView {
     /** On a plan given for a while (a launch offer): free until this. */
     freeUntil: string | null;
     includes: string;
-    /** "You're on the pricing from version 2.", or "" on the live one. */
+    /** "You keep the price you signed up at.", or "" on the live pricing. */
     versionNote: string;
     next: NextCharge;
     /** After "You're on ‹plan›" on the status line: what happens next. */
@@ -487,7 +488,7 @@ export function yourPlan(input: {
         access.version !== null &&
         input.liveVersion !== null &&
         access.version !== input.liveVersion
-            ? `You're on the pricing from version ${access.version}.`
+            ? "You keep the price you signed up at."
             : "";
     const includes =
         (row?.tagline ?? "") + (versionNote ? ` · ${versionNote}` : "");

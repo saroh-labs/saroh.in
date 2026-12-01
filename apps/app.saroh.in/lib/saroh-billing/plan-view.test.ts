@@ -153,7 +153,8 @@ describe("yourPlan", () => {
         });
         expect(v.price).toBe("₹1,110 a year + GST");
         expect(v.includes).toBe(
-            "For B. · You're on the pricing from version 2.",
+            // No internal version number, only what it means.
+            "For B. · You keep the price you signed up at.",
         );
         expect(v.next).toMatchObject({ amount: "₹1,110 + GST + add-ons" });
     });

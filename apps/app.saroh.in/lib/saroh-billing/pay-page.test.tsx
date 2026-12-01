@@ -57,7 +57,11 @@ describe("the single-bill pay page (U11, R35, board 6 frame 3)", () => {
         expect(await draw()).toContain(PAY_WORDS.collecting);
         read.mockResolvedValue(bill({ status: "CLOSED" }));
         const ended = await draw();
-        expect(ended.replace(/&#x27;/g, "'")).toContain(PAY_WORDS.expired);
+        expect(ended.replace(/&#x27;/g, "'")).toContain(
+            "This link has ended. Pay from Plan and billing in Saroh, or reply to the bill's email.",
+        );
+        // The payer is the business: never sent to "ask the business".
+        expect(ended).not.toContain("Ask the business");
         expect(ended).not.toContain("₹98.24");
     });
 

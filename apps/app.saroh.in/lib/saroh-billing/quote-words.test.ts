@@ -744,6 +744,10 @@ describe("a change's quote on Saroh's own bills (U11, boards 2, 15)", () => {
         expect(offerNote(refused, "INR")).toBe(OFFER_REFUSED);
         const summary = tokenQuoteSummary(refused, { currency: "INR" });
         expect(summary.notes[0]).toBe(OFFER_REFUSED);
+        // Outside India no GSTIN is named.
+        expect(offerNote(refused, "USD")).toBe(
+            "The launch offer has already been used on an account linked to you, so this plan is at the regular price.",
+        );
     });
 
     it("a credit covering the whole bill: nothing to pay, Confirm", () => {
