@@ -32,6 +32,7 @@ export function Calculator({ model, on }: { model: CalcModel; on: boolean }) {
                         plan.paid && on
                             ? signupHref("pricing-calculator", {
                                   plan: plan.id,
+                                  cycle: plan.cycle,
                               })
                             : signupHref("pricing-calculator")
                     }

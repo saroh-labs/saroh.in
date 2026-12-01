@@ -36,3 +36,14 @@ import { PROFILE } from "@/lib/edition";
 export function plansShown(): boolean {
     return PROFILE.sarohBilling && env.NEXT_PUBLIC_PLANS === "on";
 }
+
+/**
+ * Whether a plan picked on saroh.in may be taken on to Plan and billing
+ * from onboarding, before there is a business to ask about. India: the same
+ * as `plansShown`. Global (DEC-211): the switch alone, as `plansOpen` reads
+ * it; whether Saroh sells this business its plans is the API's answer
+ * there, and the plan is checked against the live catalogue first.
+ */
+export function plansMaySell(): boolean {
+    return env.NEXT_PUBLIC_PLANS === "on";
+}

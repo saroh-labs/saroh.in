@@ -49,6 +49,8 @@ export default defineConfig({
             "components/**/*.test.tsx",
             // A route handler's own decisions (`app/open/[organizationId]`).
             "app/**/route.test.ts",
+            // Where a page sends someone before drawing (`app/onboarding`).
+            "app/**/page.test.tsx",
         ],
     },
 });
