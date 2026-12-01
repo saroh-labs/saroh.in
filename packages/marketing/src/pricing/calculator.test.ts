@@ -317,6 +317,17 @@ describe("quote: yearly, no offer, Global", () => {
         expect(q.steps?.[1]?.sub).toBe("25% off, then ₹20 from month 6");
     });
 
+    it("names extra team members as such, never as packs", () => {
+        const opts = { yearly: true, withTax: false };
+        expect(quote(model(), at({ people: 4 }), opts).steps?.[1]?.label).toBe(
+            "Extra team members, months 1 to 5",
+        );
+        expect(
+            quote(model(), at({ people: 4, bookings: 85 }), opts).steps?.[1]
+                ?.label,
+        ).toBe("Packs and extra team members, months 1 to 5");
+    });
+
     it("packs on a yearly plan: paid monthly from today on the token path only", () => {
         const opts = { yearly: true, withTax: false };
         const tokens = need(

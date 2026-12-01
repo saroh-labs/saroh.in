@@ -51,8 +51,6 @@ export default async function PricingPage() {
                 lead={words.pricingIntro}
                 className="pb-8 min-[760px]:pb-10"
             />
-            {/* The cost calculator (board PROPricingGlobal), then the cards. */}
-            {calculator ? <Calculator model={calculator} on={on} /> : null}
             {/* The cards, then every plan's details, as saroh.in (owner, 16 Nov 2026). */}
             <PricingTables
                 model={pricingModel(catalog, on)}
@@ -71,6 +69,8 @@ export default async function PricingPage() {
                 items={questions}
                 email={SUPPORT_EMAIL}
             />
+            {/* The cost calculator (board PROPricingGlobal) at the bottom, as saroh.in (owner, 1 Dec 2026). */}
+            {calculator ? <Calculator model={calculator} on={on} /> : null}
             <Closing
                 id="pricing-start"
                 title={PRICING.closer}
