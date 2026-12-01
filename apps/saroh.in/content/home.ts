@@ -19,7 +19,7 @@ import type { PlanTeaser } from "./types";
  * pages (`lib/site-pages.ts`). Change it with the words:
  * `pnpm check:content-dates` fails a batch that doesn't.
  */
-export const UPDATED = "2026-11-15";
+export const UPDATED = "2026-12-01";
 
 export const home = {
     /**

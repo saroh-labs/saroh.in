@@ -540,7 +540,8 @@ export function quote(
                 .filter(Boolean)
                 .join(" "),
             ends: offer && packPct > 0 ? ends : null,
-            reassure: model.reassure?.year || null,
+            // An empty year note says nothing.
+            reassure: model.reassure?.year.trim() ? model.reassure.year : null,
             bar: { line: `${p.name} · a year${perTax}`, total: M(T(year)) },
         };
     } else {
@@ -616,7 +617,10 @@ export function quote(
                 ? `${planPct > 0 ? `${planPct}% off the plan` : ""}${planPct > 0 && packPct > 0 ? (packPct === planPct ? " and every pack" : ` and ${packPct}% off every pack`) : packPct > 0 ? `${packPct}% off every pack` : ""} for ${firstMonths(months)}, taken off at checkout. No code.${ends ? ` ${ends}` : ""}${offer?.where ?? ""}`
                 : null,
             ends: null,
-            reassure: discounted ? null : model.reassure?.month || null,
+            reassure:
+                discounted || !model.reassure?.month
+                    ? null
+                    : model.reassure.month,
             bar: discounted
                 ? {
                       line: `${p.name} · now${pct === null ? "" : withTax ? ", with GST" : ", + GST"} · then ${M(T(chosen.regular))}`,
