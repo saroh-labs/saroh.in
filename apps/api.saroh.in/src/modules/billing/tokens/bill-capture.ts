@@ -30,7 +30,12 @@ import type {
 import { assertSubscriptionTransition } from "../subscription-state";
 import { holdXactLock } from "../xact-lock";
 import { typedCouponEndsOn } from "./bill-inputs";
-import { billingCycleLock, expireBillInTx, reopenOnTimeInTx } from "./bills";
+import {
+    billingCycleLock,
+    expireBillInTx,
+    launchOfferTakenInTx,
+    reopenOnTimeInTx,
+} from "./bills";
 
 type Tx = Prisma.TransactionClient;
 
@@ -248,6 +253,26 @@ export async function applyBillCaptureInTx(
         ) {
             bill.status = "EXPIRED";
         }
+    }
+    // A FIRST bill stops holding the offer once its window passes (`openBillHolds`), unswept or
+    // not: taken since by another business of the payer → ended and refunded, never a second offer.
+    if (
+        bill.status === "OPEN" &&
+        bill.kind === "FIRST" &&
+        bill.expiresAt &&
+        bill.expiresAt <= payment.capturedAt &&
+        periodBillSchema.parse(bill.bill).applied.offer &&
+        (await launchOfferTakenInTx(
+            tx,
+            bill.organizationId,
+            payment.capturedAt,
+            {
+                othersOnly: true,
+            },
+        )) &&
+        (await expireBillInTx(tx, bill.id, payment.capturedAt))
+    ) {
+        bill.status = "EXPIRED";
     }
     if (bill.status !== "OPEN") {
         // A charge already holding a captured payment keeps it: that one may be what paid the bill.

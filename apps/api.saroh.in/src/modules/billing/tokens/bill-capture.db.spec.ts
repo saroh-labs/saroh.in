@@ -903,6 +903,82 @@ describe("a capture after the bill was paid or its checkout ran out (review 1 De
         expect(await refundsFor(late.b.organizationId)).toHaveLength(1);
     });
 
+    // Pentest P2 (1 Dec): Z6's checkout runs out, Z7 (same GSTIN, another owner) takes the offer,
+    // then Z6's on-time payment arrives. One offer per payer: Z6's is ended and refunded.
+    it.each([
+        ["left open (the sweep hasn't run)", false],
+        ["ended by the sweep", true],
+    ])(
+        "the offer taken by a same-GSTIN business after a checkout ran out, %s: the on-time payment is refunded, one offer stamped",
+        async (_, swept) => {
+            const gstin = `29AAAAA${String(Date.now()).slice(-4)}A1ZY`;
+            const z6 = await tokenBusiness({
+                planRowId: rows.get("a:month")!,
+                gstin,
+            });
+            const z7 = await tokenBusiness({
+                planRowId: rows.get("a:month")!,
+                gstin,
+            });
+            const target = { planId: "b", cycle: "month" as const, addons: [] };
+            const z6Bill = await freeze({
+                organizationId: z6.organizationId,
+                kind: "FIRST",
+                stream: "PLAN",
+                target,
+            });
+            expect(z6Bill.bill.holdsOfferId).toBe("sample-launch");
+            const z6Order = await ordered(z6Bill);
+            const ends = z6Bill.bill.expiresAt!;
+            if (swept) {
+                await renewalWorld().sweep.expireCheckouts(minute(ends, 1), {
+                    organizationId: z6.organizationId,
+                });
+            }
+            const z7Bill = await freeze(
+                {
+                    organizationId: z7.organizationId,
+                    kind: "FIRST",
+                    stream: "PLAN",
+                    target,
+                },
+                oneTime,
+                minute(ends, 2),
+            );
+            expect(z7Bill.bill.holdsOfferId).toBe("sample-launch");
+            expect(
+                await pay(await ordered(z7Bill), {
+                    amountPaise: z7Bill.bill.totalPaise,
+                    paidAt: minute(ends, 3),
+                    capturedAt: minute(ends, 3),
+                }),
+            ).toMatchObject({ outcome: "APPLIED" });
+
+            expect(
+                await pay(z6Order, {
+                    amountPaise: z6Bill.bill.totalPaise,
+                    paidAt: minute(ends, -1),
+                    capturedAt: minute(ends, 10),
+                    via: "WEBHOOK",
+                }),
+            ).toMatchObject({ outcome: "REFUND_CLAIMED" });
+            expect(
+                await prisma.sarohBill.findUniqueOrThrow({
+                    where: { id: z6Bill.bill.id },
+                }),
+            ).toMatchObject({ status: "EXPIRED", invoiceId: null });
+            const stamped = await prisma.subscription.findMany({
+                where: {
+                    id: { in: [z6.subscriptionId, z7.subscriptionId] },
+                    offerId: { not: null },
+                },
+                select: { id: true },
+            });
+            expect(stamped).toEqual([{ id: z7.subscriptionId }]);
+            expect(await refundsFor(z6.organizationId)).toHaveLength(1);
+        },
+    );
+
     it("an expired checkout lets its SETUP charge and setup go, so nothing is held 'being collected'", async () => {
         const { b, frozen } = await firstBill();
         const mandate = await prisma.sarohMandate.create({

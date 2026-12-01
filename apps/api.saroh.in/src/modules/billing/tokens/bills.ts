@@ -465,7 +465,9 @@ export async function reopenOnTimeInTx(
     });
     if (newer > 0) return false;
     if (
-        bill.holdsOfferId &&
+        (bill.holdsOfferId ||
+            (bill.kind === "FIRST" &&
+                periodBillSchema.parse(bill.bill).applied.offer)) &&
         (await launchOfferTakenInTx(tx, bill.organizationId, paidAt, {
             othersOnly: true,
         }))
@@ -592,7 +594,8 @@ export async function refreezeOpenBillsInTx(
  * Whether a business of this one's payer group (`same-payer.ts`, itself
  * included) has had the launch offer or paid Saroh: a stamp or a FIRST
  * bill holding it (token path), an old-path launch-offer redemption, a
- * trial, or a paid plan (DEC-227). Read outside the business's row-level
+ * trial, or a paid plan (DEC-227), counting only businesses of its own
+ * edition (amended 1 Dec 2026). Read outside the business's row-level
  * security, while the caller holds the payer's locks. Returns the rule the
  * match came by, or null.
  */
@@ -605,9 +608,18 @@ export async function launchOfferTakenInTx(
 ): Promise<OfferRefusalRule | null> {
     return outsideOrgContext(async () => {
         const group = await samePayer(prisma, organizationId, opts.typedGstin);
-        const ids = opts.othersOnly
-            ? group.filter((id) => id !== organizationId)
-            : group;
+        // Once per person per edition (DEC-227, amended 1 Dec 2026): India and Global are counted apart.
+        const self = await prisma.organization.findUnique({
+            where: { id: organizationId },
+            select: { edition: true },
+        });
+        const sameEdition = await prisma.organization.findMany({
+            where: { id: { in: group }, edition: self?.edition },
+            select: { id: true },
+        });
+        const ids = sameEdition
+            .map((o) => o.id)
+            .filter((id) => !opts.othersOnly || id !== organizationId);
         if (ids.length === 0) return null;
         const [tokens, redeemed, trials, paid, invoiced] = await Promise.all([
             // Its own earlier checkout is voided by this freeze; a stamp of its own leaves no candidate.

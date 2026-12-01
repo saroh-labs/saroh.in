@@ -40,6 +40,7 @@ import type {
     TokenChangeResult,
     TokenQuoteView,
 } from "./tokens/token-checkout-rules";
+import { OFFER_REFUSED_GLOBAL } from "./tokens/token-checkout-rules";
 import { TokenCheckoutService } from "./tokens/token-checkout.service";
 
 const SECRET = "whsec_fake_platform_secret";
@@ -907,5 +908,39 @@ describe("a Global business on tokens (billing map U16)", () => {
                 where: { organizationId: ctx.organizationId },
             }),
         ).toMatchObject({ planId: rows.get("a:month"), collection: null });
+    });
+
+    // DEC-227 amended 1 Dec 2026: the launch offer is once per person per edition.
+    it("the launch offer is once per person per edition: an India plan leaves the Global offer; a Global twin's doesn't", async () => {
+        const ctx = await business();
+        const quoteC = async () =>
+            (await onTokens.routeQuote(
+                ctx,
+                { plan: "c", cycle: "month" },
+                NOW,
+            )) as TokenQuoteView;
+        // The same owner pays for a plan on an India business.
+        await tokenBusiness({
+            planRowId: rows.get("c:month")!,
+            ownerUserId: ctx.userId,
+            edition: "INDIA",
+        });
+        const india = await quoteC();
+        expect(india.offer).toMatchObject({ applied: true, refusal: null });
+        expect(india.bill!.totals.totalPaise).toBe(1_650);
+
+        // ...and on another Global business: refused, in words without GSTIN.
+        await tokenBusiness({
+            planRowId: rows.get("c:month")!,
+            ownerUserId: ctx.userId,
+            edition: "GLOBAL",
+        });
+        const twin = await quoteC();
+        expect(twin.offer).toMatchObject({
+            applied: false,
+            refusal: OFFER_REFUSED_GLOBAL,
+        });
+        expect(twin.offer.refusal).not.toMatch(/GSTIN/);
+        expect(twin.bill!.totals.totalPaise).toBe(2_200);
     });
 });
