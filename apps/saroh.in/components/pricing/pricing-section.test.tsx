@@ -2,44 +2,32 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { placeholderPricingModel, pricingPageModel } from "@/lib/pricing-view";
+import { plansLine } from "@/lib/plan-teasers";
 import { fakeCatalog } from "@/lib/pricing.fixture";
 
 import { PricingSection } from "./pricing-section";
 
 afterEach(cleanup);
 
-/** Home's and a solution page's Pricing: the Pricing page's own cards (`PricingCards`). */
+/** A solution page's Pricing: the plans in a line, never a grid (owner, 1 Dec 2026). */
 describe("PricingSection", () => {
-    it("draws every plan the Pricing page draws, then Compare every plan", () => {
-        const model = pricingPageModel(fakeCatalog());
+    it("draws the plans in one line and Compare plans, no plan cards", () => {
         const { container } = render(
             <PricingSection
                 title="Pricing for gyms and studios"
-                model={model}
-                src="solutions-gyms-pricing"
+                line={plansLine(fakeCatalog())}
             />,
         );
-        const cards = Array.from(
-            container.querySelectorAll<HTMLElement>("[data-plan]"),
-        );
-        expect(cards.map((c) => c.getAttribute("data-plan"))).toEqual(
-            Object.values(model.views)[0]?.plans.map((p) => p.id),
-        );
-        expect(cards.length).toBe(3);
+        expect(container.querySelectorAll("[data-plan]").length).toBe(0);
         expect(
-            screen.getByRole("link", { name: /Compare every plan/ }),
+            screen.getByRole("heading", {
+                name: "Pricing for gyms and studios",
+            }),
         ).toBeTruthy();
-    });
-
-    it("with no catalogue, the placeholder cards", () => {
-        const { container } = render(
-            <PricingSection
-                title="Pricing for gyms and studios"
-                model={placeholderPricingModel()}
-                src="solutions-gyms-pricing"
-            />,
-        );
-        expect(container.querySelectorAll("[data-plan]").length).toBe(3);
+        expect(
+            screen
+                .getByRole("link", { name: /Compare plans/ })
+                .getAttribute("href"),
+        ).toBe("/pricing");
     });
 });
