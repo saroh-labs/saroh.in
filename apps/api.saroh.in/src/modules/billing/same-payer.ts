@@ -23,6 +23,8 @@ function cleanGstin(v: string | null | undefined): string | null {
 export async function samePayer(
     db: Db,
     organizationId: string,
+    /** A GSTIN typed at checkout, not saved yet: matched as the bill will match it once saved (review #6). */
+    typedGstin?: string | null,
 ): Promise<string[]> {
     const org = await db.organization.findUnique({
         where: { id: organizationId },
@@ -45,7 +47,7 @@ export async function samePayer(
     ];
     const gstins = [
         ...new Set(
-            [org.billingProfile?.gstin, org.businessProfile?.taxId]
+            [org.billingProfile?.gstin, org.businessProfile?.taxId, typedGstin]
                 .map(cleanGstin)
                 .filter((g): g is string => g !== null),
         ),

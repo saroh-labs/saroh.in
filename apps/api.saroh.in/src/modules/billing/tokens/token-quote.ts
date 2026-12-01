@@ -228,6 +228,7 @@ export function preview(
     r: Resolved,
     couponCode: string | undefined,
     now: Date,
+    typedGstin?: string | null,
 ): Promise<Preview> {
     const shape = billOf(r);
     return prisma.$transaction(async (tx) => {
@@ -247,7 +248,9 @@ export function preview(
         const { input, context } = await billInputsInTx(tx, request);
         const taken =
             request.kind === "FIRST" && context.offerCandidate
-                ? await launchOfferTakenInTx(tx, organizationId, now)
+                ? await launchOfferTakenInTx(tx, organizationId, now, {
+                      typedGstin,
+                  })
                 : null;
         const offer = input.offer ?? (taken ? null : context.offerCandidate);
         // Y3's packs are quoted before the move: on the plan they move to.
@@ -282,7 +285,12 @@ export const SETTING_UP_WORDS =
 export async function quoteOf(
     ctx: OrganizationContext,
     r: Resolved,
-    input: { coupon?: string | null; autopay?: AutopayChoice | null },
+    input: {
+        coupon?: string | null;
+        autopay?: AutopayChoice | null;
+        /** Typed at checkout, not saved yet: the offer is asked with it as the bill will be. */
+        gstin?: string | null;
+    },
     now: Date,
 ): Promise<TokenQuoteView> {
     const party = await readBillingParty(prisma, ctx.organizationId);
@@ -371,7 +379,13 @@ export async function quoteOf(
     const typed = input.coupon?.trim() ? input.coupon.trim() : undefined;
     const coupon = await typedCoupon(ctx.organizationId, typed, shape.kind);
     const couponFirstOnly = coupon.refused;
-    const p = await preview(ctx.organizationId, r, coupon.code, now);
+    const p = await preview(
+        ctx.organizationId,
+        r,
+        coupon.code,
+        now,
+        input.gstin,
+    );
     const { pb } = p;
     view.bill = billView(pb);
     const from = postOfferFrom(pb, p.offerEndsOn);

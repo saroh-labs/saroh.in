@@ -145,6 +145,7 @@ export class TokenCheckoutService {
             cycle: "month" | "year";
             coupon?: string | null;
             autopay?: AutopayChoice | null;
+            gstin?: string | null;
         },
         now: Date = new Date(),
     ): Promise<TokenQuoteView> {
@@ -301,7 +302,14 @@ export class TokenCheckoutService {
             });
         }
         const profileId = await this.readyToCharge(ctx, input, billTo, now);
-        return this.start(ctx, r, quote, {
+        // Quoted again once the details are saved: the freeze reads the same payer (review #6).
+        const saved = await quoteOf(
+            ctx,
+            r,
+            { coupon: input.coupon, autopay: input.autopay },
+            now,
+        );
+        return this.start(ctx, r, saved, {
             couponCode: coupon.code,
             autopay: input.autopay ?? "UPI",
             billingProfileId: profileId,
