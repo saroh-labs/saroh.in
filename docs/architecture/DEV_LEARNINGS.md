@@ -7547,6 +7547,7 @@ object doesn't prove the read carries the field.
 **Cause**: the sweep's `expireCheckouts` read bills through `subWhere`, which requires `collection = 'TOKENS'`, a value only a paid bill writes. Capture never looked at `expiresAt`. `expireBillInTx` changed only the bill, and the in-flight checks read charges whatever their bill's status.
 **Fix**: `expireCheckouts` reads FIRST/CHANGE bills on any collection (scoped to the business when asked). At capture, an OPEN checkout past `expiresAt` is expired and the payment refunded as a double charge (`BILL_ENDED`). `expireBillInTx` abandons the bill's CREATED/ORDERED charges (SETUP too) and fails their PENDING setups (`setup_expired`); `chargeInFlightInTx` and the admin page's charge read count OPEN bills only. Specs in `bill-capture.db.spec.ts` (collection null).
 **Rule**: a deadline is enforced where the money lands, not only by a sweep; and a sweep's filter must not depend on a state that only the thing it guards can create.
+
 ## The pricing page promised a launch offer checkout didn't charge (1 Dec 2026)
 
 **Symptom**: review of the token billing batch: with a launch offer in the live catalogue and `SAROH_BILLING_TOKENS` off, saroh.in, saroh.tech and the app's plan pages showed the offer price while checkout (the old Subscriptions path) charged list price. After the offer's last sign-up day the marketing pages kept showing it until a redeploy. Separately, the change-plan quote could show the offer while the frozen bill charged full price, for a payer whose GSTIN, typed at checkout, already took the offer.
@@ -7554,24 +7555,28 @@ object doesn't prove the read carries the field.
 **Fix**: `CatalogueService.visitorCatalog` drops the offer unless `SAROH_BILLING_TOKENS` is on for everyone and today (IST) is on or before `lastSignupDay`, for the live read and the draft preview. Admin's offer editor says it isn't in use while token billing is off. `samePayer` takes a typed GSTIN, the quote passes it, and `changePlan` quotes again once the details are saved, so its quote and its bill read the same payer. `FEATURE_RELEASE.md` says to redeploy `web` and `tech` the day after the last sign-up day.
 **Rule**: a public read serves a price only while a checkout charges it, gated by the same switch the checkout reads. A quote reads the payer the bill will read. Tests: `public-pricing.db.spec.ts` (switch, last day, preview), `token-checkout.db.spec.ts` (quote and bill agree).
 **Category**: billing · `api.saroh.in`
+
 ## A coupon on a CHANGE bill took its full months again; staff could move money on their own business (1 Dec 2026)
 
 - **Symptom:** a monthly-to-yearly or in-year yearly CHANGE inside a coupon's window took the coupon's full months off again; a staff member in a business could change its plan, raise limits, start a trial, mark showcase and sync its customer.
 - **Cause:** `period-bill` capped the coupon only at the line and never prorated it, unlike the launch offer; the older lifecycle writes never got `assertNotOwnBusiness` when the newer billing writes did.
 - **Fix:** the coupon takes only the months left to `endsOn`, prorated on a yearly in-year change; the guard is on every one of those writes.
 - **Rule:** any money or plan write in admin calls `assertNotOwnBusiness`; a discount on a CHANGE bill is bounded by what is left of its window. `backend-auth-and-access.md`, `backend-billing-and-classes.md`.
+
 ## Global's Home card linked to a help page that 404s (1 Dec 2026)
 
 **Symptom**: on Global, Home's "The menu has moved" card linked to saroh.tech/help/where-things-are-in-the-menu, a 404. The card is also for people who knew the old menu, which Global never had.
 **Cause**: `helpArticleUrl` built every link as the edition's site plus `/help/<slug>`, but the slug list was India's (`apps/saroh.in/content/help`); saroh.tech publishes its own, smaller set. The `new-menu` moment was open to every business.
 **Fix**: `EDITION_HELP_SLUGS` in `lib/help/links.ts` lists each edition's slugs; `helpArticleUrl` returns null for one the edition lacks and callers fall back to the Help home or leave the row out. `new-menu` is for India's businesses made before 26 Nov 2026 (the API's membership list now carries `createdAt`). `links.test.ts` reads both sites' content and fails on a slug one doesn't publish.
 **Rule**: a help link is built per edition and checked against that edition's site. A new in-app help link goes through `helpArticleUrl`, never a typed `/help/...` URL.
+
 ## A payer abroad was told Phone was optional, then refused for having none (1 Dec 2026)
 
 **Symptom**: on Global, Choose who Saroh bills › New billing profile marked Phone "(optional)"; saving through a plan change refused "Add a phone for Saroh's billing: card payments from abroad need one." The change-plan dialog also marked it optional, held a UK postcode to India's six-digit PIN, and drew GST's state and GSTIN.
 **Cause**: the API's `missingBillingDetails` requires a phone for every profile abroad before any payment, but the app's `billingProblems` and `detailsAsked` were written for India and never read the edition; `addressProblems` and the step's PIN check had one rule for every country.
 **Fix**: `billingProblems(values, billing, abroad)` requires the phone with a leading + in the API's words, and skips the PIN rule abroad; the field loses "(optional)". `detailsAsked` reads `missing: ["phone"]` as required; `addressProblems` takes `india`; `InvoiceDetailsFields` draws state and GSTIN in India only. Tests pass the edition explicitly.
 **Rule**: a field marked optional is one no save or payment refuses without; when the API's rule differs by edition, the app's check takes the edition as an argument and its test runs both.
+
 ## A Global billing profile couldn't be added: its country never left the app (1 Dec 2026)
 
 **Symptom**: on Global dev, Change plan › Choose who Saroh bills › New billing profile, with United Kingdom chosen in Country, was refused with "Choose the country of the billing address."
@@ -7579,3 +7584,19 @@ object doesn't prove the read carries the field.
 **Fix**: `ProfileEdit`, `PROFILE_LIMITS` and the edit's field list carry `country`, `taxId` and `phone`; `postcodeOf` strips spaces only from an all-digit PIN, for both create and edit. `billing-profile-fields.test.ts` mocks the HTTP layer and checks the body the create and edit actions send.
 **Rule**: a server action that whitelists fields is tested by the request it makes, not only by its form. A field added to a form (or an edition) is added to every whitelist on its way to the API.
 **Category**: frontend · `app.saroh.in`
+
+## Pay now refused every bill with 400 (1 Dec 2026)
+
+**Symptom**: the 1 Dec pentest on the local stack: `POST organizations/:organizationId/billing/bills/:billId/pay` answered 400 for every bill, so no bill could be paid in the app.
+**Cause**: the handler took `@Param() params: PayBillParams`, the whole params object. That object includes `organizationId` from the controller's path, and the global `ValidationPipe`'s `forbidNonWhitelisted` refused it as an unknown field. Unit specs called the method directly, so none ran the real pipe.
+**Fix**: `@Param("billId", ParseBillIdPipe)`, `PayBillParams` removed; the rest of the API was checked and had no other `@Param()` DTO on a controller with another path param. `bills.controller.spec.ts` boots the controller with the real `validationPipeOptions`.
+**Rule**: take path params one by one (`@Param("name", pipe)`); a controller's request shape is tested through the real global pipe, not by calling the method.
+**Category**: backend · `api.saroh.in`
+
+## A critical npm advisory stopped every branch's gate at once (1 Dec 2026)
+
+**Symptom**: `pnpm prepush`'s `audit` step failed on every unit branch with GHSA-ghv9-86vm-4v8m (`cross-spawn` 7.0.x, command injection on Windows when spawning batch files), though none of them changed a dependency.
+**Cause**: a new advisory against a transitive dependency (`cross-spawn@7.0.6`, pulled in by many tools), published 29 Nov with the fix in 7.1.0.
+**Fix**: a pnpm override `cross-spawn@>=7.0.0 <7.1.0 → 7.1.0` (the advisory's patched version, pinned exactly rather than the newer 7.1.1/7.1.2, so the least fresh code comes in). Saroh builds and runs on macOS and Linux, so there was no live exposure.
+**Rule**: an advisory that lands mid-batch is fixed once, on the batch, with an exact override in `package.json`'s `pnpm.overrides`, never per unit.
+**Category**: tooling · repo
