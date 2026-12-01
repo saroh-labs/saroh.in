@@ -25,8 +25,8 @@ describe("pricingQuestions", () => {
         const a = offer.find(
             (i) => i.q === "How does the launch offer work?",
         )?.a;
-        // The last signup day is inclusive: "by", never "before".
-        expect(a).toContain("Start a paid plan by 1 Jan 2030");
+        // A plan's own offer ends at an instant: "before" it.
+        expect(a).toContain("before 1 Jan 2030");
         expect(a).toContain(
             `Plan B is ${formatInr(10_000)} + GST a month for your first 3 months, then ${formatInr(11_100)} + GST.`,
         );

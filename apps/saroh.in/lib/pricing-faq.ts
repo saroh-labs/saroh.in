@@ -106,7 +106,10 @@ export function pricingQuestions(
             .filter((e): e is string => !!e)
             .sort()[0];
         const before =
-            ends && PRICING_SITE.date ? ` by ${PRICING_SITE.date(ends)}` : "";
+            // `endsAt` is the instant the offer ends, not a last day.
+            ends && PRICING_SITE.date
+                ? ` before ${PRICING_SITE.date(ends)}`
+                : "";
         items.push({
             q: "How does the launch offer work?",
             a: [
