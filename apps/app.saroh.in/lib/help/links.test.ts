@@ -4,6 +4,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
+    EDITION_HELP_SLUGS,
     HELP_ARTICLES,
     HELP_MOVES_AT,
     HELP_MOVES_ON,
@@ -112,5 +113,54 @@ describe("where a help link goes", () => {
         for (const article of Object.values(TOPIC_ARTICLE)) {
             if (article) expect(slugs.has(article)).toBe(true);
         }
+    });
+});
+
+describe("help is per edition", () => {
+    const published = (edition: "INDIA" | "GLOBAL") => {
+        if (edition === "INDIA") {
+            return readdirSync(path.join(APPS, "saroh.in/content/help"))
+                .filter((f) => f.endsWith(".mdx"))
+                .map((f) => f.replace(/\.mdx$/, ""));
+        }
+        return Array.from(
+            read("saroh.tech", "content/help.ts").matchAll(
+                /^\s{8}slug: "([^"]+)",/gm,
+            ),
+            (m) => String(m[1]),
+        );
+    };
+
+    it.each(["INDIA", "GLOBAL"] as const)(
+        "%s links only to slugs its site publishes",
+        (edition) => {
+            const site = published(edition);
+            expect(site.length).toBeGreaterThan(5);
+            for (const slug of Array.from(EDITION_HELP_SLUGS[edition])) {
+                expect(site, slug).toContain(slug);
+            }
+            for (const a of HELP_ARTICLES) {
+                const url = helpArticleUrl(a.slug, edition);
+                if (url) expect(site, a.slug).toContain(url.split("/").pop());
+                else expect(site, a.slug).not.toContain(a.slug);
+            }
+            for (const topic of Object.values(HELP_TOPICS)) {
+                const url = helpUrl(topic, AFTER, edition);
+                const slug = url.split("/help/")[1];
+                if (slug) expect(site, topic).toContain(slug);
+            }
+        },
+    );
+
+    it("gives Global no link to an article only India has", () => {
+        expect(helpArticleUrl("where-things-are-in-the-menu", "GLOBAL")).toBe(
+            null,
+        );
+        expect(helpUrl("finding-your-way-around", AFTER, "GLOBAL")).toBe(
+            helpHomeUrl(AFTER, "GLOBAL"),
+        );
+        expect(helpArticleUrl("create-your-business", "GLOBAL")).toMatch(
+            /\/help\/create-your-business$/,
+        );
     });
 });

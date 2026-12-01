@@ -7524,6 +7524,7 @@ object doesn't prove the read carries the field.
 **Fix**: `ProfileEdit`, `PROFILE_LIMITS` and the edit's field list carry `country`, `taxId` and `phone`; `postcodeOf` strips spaces only from an all-digit PIN, for both create and edit. `billing-profile-fields.test.ts` mocks the HTTP layer and checks the body the create and edit actions send.
 **Rule**: a server action that whitelists fields is tested by the request it makes, not only by its form. A field added to a form (or an edition) is added to every whitelist on its way to the API.
 **Category**: frontend · `app.saroh.in`
+
 ## A Home test failed in the hour after midnight IST (1 Dec 2026)
 
 **Symptom**: CI's API unit run on PR #1538, at 00:52 IST, failed `home.sources.spec.ts` with "Late · 3 days" where it expected "Late · 2 days". The PR touched nothing in Home.
@@ -7531,3 +7532,11 @@ object doesn't prove the read carries the field.
 **Fix**: the fixture is 48 hours and a second back, the same time of day two days ago, so it is two calendar days late at any hour.
 **Rule**: a test on the real clock that checks calendar days uses whole days (plus seconds), never whole days plus hours; or it fixes the clock. `docs/patterns/00-universal.md` (tests).
 **Category**: testing · `api.saroh.in`
+
+## Global's Home card linked to a help page that 404s (1 Dec 2026)
+
+**Symptom**: on Global, Home's "The menu has moved" card linked to saroh.tech/help/where-things-are-in-the-menu, a 404. The card is also for people who knew the old menu, which Global never had.
+**Cause**: `helpArticleUrl` built every link as the edition's site plus `/help/<slug>`, but the slug list was India's (`apps/saroh.in/content/help`); saroh.tech publishes its own, smaller set. The `new-menu` moment was open to every business.
+**Fix**: `EDITION_HELP_SLUGS` in `lib/help/links.ts` lists each edition's slugs; `helpArticleUrl` returns null for one the edition lacks and callers fall back to the Help home or leave the row out. `new-menu` is for India's businesses made before 26 Nov 2026 (the API's membership list now carries `createdAt`). `links.test.ts` reads both sites' content and fails on a slug one doesn't publish.
+**Rule**: a help link is built per edition and checked against that edition's site. A new in-app help link goes through `helpArticleUrl`, never a typed `/help/...` URL.
+**Category**: frontend · `app.saroh.in`

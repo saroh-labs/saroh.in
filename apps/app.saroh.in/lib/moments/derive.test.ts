@@ -8,6 +8,7 @@ import {
     firstBookingMoment,
     homeMayHaveFirstBooking,
     homeMayHaveFirstOrder,
+    knewOldMenu,
     MOMENT_FRESH_MS,
     newFeatureMoment,
     orderFact,
@@ -404,5 +405,16 @@ describe("Home's New card", () => {
                 href: "/settings/developers/ai",
             },
         });
+    });
+});
+
+describe("who is told the menu has moved", () => {
+    it("is a business made before the move", () => {
+        expect(knewOldMenu("2026-10-01T00:00:00Z")).toBe(true);
+    });
+
+    it("is not one made after, nor an unknown date", () => {
+        expect(knewOldMenu("2026-12-01T00:00:00Z")).toBe(false);
+        expect(knewOldMenu(undefined)).toBe(false);
     });
 });

@@ -1,6 +1,6 @@
 import { formatDateTime } from "@/lib/format/datetime";
 import { formatMoneyMajor } from "@/lib/format/money";
-import { helpArticleUrl } from "@/lib/help/links";
+import { helpArticleUrl, helpHomeUrl } from "@/lib/help/links";
 import type { HomeModel } from "@/lib/home/service";
 import type { OrderListPage, OrderRow } from "@/lib/orders/business-service";
 import { orderHref } from "@/lib/orders/links";
@@ -198,7 +198,8 @@ export const NEW_FEATURE_MOMENTS = [
         fact: "Pages are grouped by what you came to do now, and every link still works.",
         action: {
             label: "See where things went",
-            href: helpArticleUrl("where-things-are-in-the-menu"),
+            href:
+                helpArticleUrl("where-things-are-in-the-menu") ?? helpHomeUrl(),
         },
         news: true,
     },
@@ -227,6 +228,20 @@ export const NEW_FEATURE_MOMENTS = [
         news: true,
     },
 ] as const satisfies readonly (MomentView & { key: NewFeatureKey })[];
+
+/** When the grouped menu (DEC-262) reached merchants; a business made later never knew the old one. */
+export const MENU_MOVED_AT = new Date("2026-11-26T00:00:00Z");
+
+/**
+ * Whether "The menu has moved" is for this business: one made before the
+ * move. A business whose creation date isn't known is told nothing. (Global
+ * is kept out by its Help having no article to link, see `homeNewFeature`.)
+ */
+export function knewOldMenu(createdAt: string | undefined): boolean {
+    return (
+        !!createdAt && new Date(createdAt).getTime() < MENU_MOVED_AT.getTime()
+    );
+}
 
 export type NewFeatureKey =
     "new-menu" | "new-ai-apps" | "new-share" | "new-ask-ai";
