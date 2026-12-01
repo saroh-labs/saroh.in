@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { ChangeQuote } from "@/lib/saroh-billing/plan-view";
 
@@ -24,7 +24,7 @@ const draw = (india: boolean) =>
             }}
             value={EMPTY_DETAILS}
             errors={{}}
-            onChange={() => {}}
+            onChange={vi.fn()}
             india={india}
         />,
     );
@@ -62,7 +62,7 @@ describe("a payer abroad in the change-plan dialog", () => {
                 asked={asked}
                 value={EMPTY_DETAILS}
                 errors={{}}
-                onChange={() => {}}
+                onChange={vi.fn()}
                 india={false}
             />,
         );
