@@ -1,3 +1,4 @@
+import { withBuildRetries } from "@saroh/marketing/build-retry";
 import type { CalcModel } from "@saroh/marketing/calculator";
 import { calculatorModel } from "@saroh/marketing/calculator-model";
 import type {
@@ -107,8 +108,10 @@ export function withoutIndiaWords(catalog: Catalog): Catalog {
 /**
  * The published catalogue, when the page is built, for Free's limits alone.
  * Anything short of a valid answer is null: no `API_URL`, no version published
- * (404), the API down, or a snapshot that doesn't validate. The page then keeps
- * its general lines, so a failed read never stops a deploy or shows a wrong limit.
+ * (404), the API down, or a snapshot that doesn't validate. Locally the page then
+ * keeps its general lines. A deploy's build (`CF_DEPLOY=1`) tries again for about
+ * a minute (the API often redeploys at the same time) and then fails, so a site
+ * without its pricing never goes live (owner, 1 Dec 2026).
  */
 export async function readCatalog(
     api = process.env.API_URL?.trim(),
@@ -126,14 +129,22 @@ export async function readPricing(
     api = process.env.API_URL?.trim(),
     fetcher: typeof fetch = fetch,
 ): Promise<{ catalog: Catalog; offered: boolean; cardOnline: boolean } | null> {
-    if (!api) return null;
-    try {
+    const deploying =
+        process.env.CF_DEPLOY === "1" &&
+        process.env.NEXT_PHASE === "phase-production-build";
+    if (!api) {
+        if (deploying)
+            throw new Error("[pricing] API_URL is unset in a deploy");
+        return null;
+    }
+    const once = async () => {
         const res = await fetcher(`${api}/public/pricing`, {
             headers: { accept: "application/json" },
             cache: "force-cache",
             signal: AbortSignal.timeout(5000),
         });
-        if (res.status === 404) return null;
+        // A deploy needs a published catalogue: no 404 fallback there.
+        if (res.status === 404 && !deploying) return null;
         if (!res.ok) throw new Error(`GET /public/pricing: ${res.status}`);
         const body = (await res.json()) as {
             catalog?: unknown;
@@ -145,6 +156,10 @@ export async function readPricing(
             offered: body.offered === true,
             cardOnline: body.cardOnline === true,
         };
+    };
+    if (deploying) return withBuildRetries(once);
+    try {
+        return await once();
     } catch (err) {
         console.warn(
             "[pricing] the catalogue could not be read; Free keeps its general lines",
