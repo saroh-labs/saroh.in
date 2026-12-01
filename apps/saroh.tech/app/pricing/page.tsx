@@ -64,13 +64,13 @@ export default async function PricingPage() {
                     ))}
                 </ul>
             </Container>
+            {/* The plans, then the cost calculator (board PROPricingGlobal), then the questions, as saroh.in (owner, 1 Dec 2026). */}
+            {calculator ? <Calculator model={calculator} on={on} /> : null}
             <PricingFaq
                 title={PRICING.faqTitle}
                 items={questions}
                 email={SUPPORT_EMAIL}
             />
-            {/* The cost calculator (board PROPricingGlobal) at the bottom, as saroh.in (owner, 1 Dec 2026). */}
-            {calculator ? <Calculator model={calculator} on={on} /> : null}
             <Closing
                 id="pricing-start"
                 title={PRICING.closer}

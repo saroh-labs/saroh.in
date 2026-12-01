@@ -57,16 +57,14 @@ export function PricingPage({
                         />
                     )
                 }
-                faq={
-                    <PricingFaq
-                        title={PRICING_COPY.faqTitle}
-                        items={questions}
-                        email={SAROH_CONTACT_EMAIL}
-                    />
-                }
             />
-            {/* PRO's calculator at the bottom, after the plans and questions (owner, 1 Dec 2026). */}
+            {/* The plans, then PRO's calculator, then the questions (owner, 1 Dec 2026). */}
             {calculator ? <PricingCalculator model={calculator} /> : null}
+            <PricingFaq
+                title={PRICING_COPY.faqTitle}
+                items={questions}
+                email={SAROH_CONTACT_EMAIL}
+            />
             <ClosingCTA
                 id="pricing-start"
                 className="mt-[72px] min-[760px]:mt-[120px]"
