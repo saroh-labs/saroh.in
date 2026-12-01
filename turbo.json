@@ -116,6 +116,8 @@
         "PRICING_REVALIDATE_SECRET",
         // Set by Next itself while building; saroh.in's pricing read checks it.
         "NEXT_PHASE",
+        // A Cloudflare deploy's build: saroh.tech fails without its pricing.
+        "CF_DEPLOY",
         "VERCEL_ENV",
         "AUTH_COOKIE_PREFIX",
         "DEV_ACCESS_KEY",
