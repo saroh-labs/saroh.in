@@ -100,7 +100,6 @@ function planViews(
                 : yearOffer && save > 0
                   ? `Save ${money(save)}${after ?? ""} (${Math.floor((100 * save) / monthsAtRegular)}%) against paying monthly`
                   : undefined,
-            note: paid ? site.paidNote?.(catalog, year) : undefined,
             // A month's tax words sit beside it ("a month + GST", the boards).
             per: year
                 ? "a year, paid once"
@@ -189,7 +188,6 @@ function offerCard(
         was,
         tag: was ? "Launch offer" : undefined,
         then: then || undefined,
-        note: site.paidNote?.(catalog, yearly),
         per: yearly ? "a year, paid once" : `a month${after}`,
         sub: yearly
             ? `About ${money(monthlyEquivalentPaise(regularYear))} a month${after}`

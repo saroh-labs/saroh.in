@@ -23,6 +23,7 @@ jest.mock("@saroh/database", () => {
     };
 });
 
+import type { INestApplication } from "@nestjs/common";
 import { RequestMethod, ValidationPipe } from "@nestjs/common";
 import {
     GUARDS_METADATA,
@@ -30,16 +31,19 @@ import {
     PATH_METADATA,
 } from "@nestjs/common/constants";
 
+import { Test } from "@nestjs/testing";
+
 import { BetterAuthGuard } from "../../../common/guards/better-auth.guard";
 import { OrganizationGuard } from "../../../common/guards/organization.guard";
 import type { OrganizationContext } from "../../../common/types/organization-context";
 import { validationPipeOptions } from "../../../common/validation";
 import { roleDenial } from "../../organizations/organization-policy";
 import type { BillingProviderFactory } from "../providers/billing-provider.port";
+import { BILLING_PROVIDER_FACTORY } from "../providers/billing-provider.port";
 import { BillPayService } from "./bill-pay.service";
 import { BillsController } from "./bills.controller";
-import { PayBillDto, PayBillParams, SetUpAutopayDto } from "./dto";
-import type { TokenCheckoutService } from "./token-checkout.service";
+import { ParseBillIdPipe, PayBillDto, SetUpAutopayDto } from "./dto";
+import { TokenCheckoutService } from "./token-checkout.service";
 
 const ctx = (role: OrganizationContext["role"]): OrganizationContext => ({
     organizationId: "org_1",
@@ -154,7 +158,7 @@ describe("next bill, bills, Pay now and Turn off autopay (billing map U8)", () =
                 denied,
             );
             await expect(
-                controller.payBill(ctx(role), { billId: "cbill" }, {}),
+                controller.payBill(ctx(role), "cbill", {}),
             ).rejects.toMatchObject(denied);
             await expect(
                 controller.turnOffAutopay(ctx(role)),
@@ -165,14 +169,12 @@ describe("next bill, bills, Pay now and Turn off autopay (billing map U8)", () =
     const pipe = new ValidationPipe(validationPipeOptions);
 
     it("Pay now takes a bill id and, optionally, autopay with a method; never an amount", async () => {
-        const params = (value: unknown) =>
-            pipe.transform(value, { type: "param", metatype: PayBillParams });
+        const params = async (billId: unknown) =>
+            new ParseBillIdPipe().transform(billId);
         const body = (value: unknown) =>
             pipe.transform(value, { type: "body", metatype: PayBillDto });
-        await expect(
-            params({ billId: "cm0abcdefghijklmnopqrstu" }),
-        ).resolves.toBeTruthy();
-        await expect(params({ billId: "../x" })).rejects.toMatchObject({
+        await expect(params("cm0abcdefghijklmnopqrstu")).resolves.toBeTruthy();
+        await expect(params("../x")).rejects.toMatchObject({
             status: 400,
         });
         await expect(body({})).resolves.toBeTruthy();
@@ -185,5 +187,64 @@ describe("next bill, bills, Pay now and Turn off autopay (billing map U8)", () =
         await expect(body({ amountPaise: 1 })).rejects.toMatchObject({
             status: 400,
         });
+    });
+});
+
+describe("POST …/billing/bills/:billId/pay over HTTP, with the global ValidationPipe", () => {
+    let app: INestApplication;
+    let url: string;
+    const payBill = jest.fn().mockResolvedValue({ ok: true });
+
+    beforeAll(async () => {
+        const allow = {
+            canActivate: (c: {
+                switchToHttp: () => { getRequest: () => object };
+            }) => {
+                Object.assign(c.switchToHttp().getRequest(), {
+                    organizationContext: ctx("OWNER"),
+                });
+                return true;
+            },
+        };
+        const moduleRef = await Test.createTestingModule({
+            controllers: [BillsController],
+            providers: [
+                { provide: BillPayService, useValue: { payBill } },
+                { provide: TokenCheckoutService, useValue: {} },
+                { provide: BILLING_PROVIDER_FACTORY, useValue: {} },
+            ],
+        })
+            .overrideGuard(BetterAuthGuard)
+            .useValue(allow)
+            .overrideGuard(OrganizationGuard)
+            .useValue(allow)
+            .compile();
+        app = moduleRef.createNestApplication({ logger: false });
+        // As main.ts sets it.
+        app.useGlobalPipes(new ValidationPipe(validationPipeOptions));
+        await app.listen(0, "127.0.0.1");
+        url = await app.getUrl();
+    });
+    afterAll(() => app.close());
+
+    const post = (billId: string) =>
+        fetch(`${url}/organizations/org_1/billing/bills/${billId}/pay`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: "{}",
+        });
+
+    it("reaches the service for a real bill id", async () => {
+        const res = await post("cm0abcdefghijklmnopqrstu");
+        expect(res.status).toBe(200);
+        expect(payBill).toHaveBeenCalledWith(
+            expect.anything(),
+            "cm0abcdefghijklmnopqrstu",
+            {},
+        );
+    });
+
+    it("answers 400 for something that is not a bill id", async () => {
+        expect((await post("nope")).status).toBe(400);
     });
 });

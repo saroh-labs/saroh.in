@@ -8,7 +8,6 @@ import { ChangePlanDto, SetAddonDto } from "../dto";
 import {
     ConfirmCheckoutDto,
     PayBillDto,
-    PayBillParams,
     PublicPayConfirmDto,
     PublicPayParams,
     SetUpAutopayDto,
@@ -23,7 +22,6 @@ describe("token checkout DTOs (billing map U7)", () => {
         ConfirmCheckoutDto,
         SetUpAutopayDto,
         PayBillDto,
-        PayBillParams,
         PublicPayParams,
         PublicPayConfirmDto,
     ])("%p has no amount-like property", (dto) => {

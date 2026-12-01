@@ -54,6 +54,17 @@ describe("BillingAlertSender", () => {
         expect(mail).toHaveBeenCalledTimes(2);
     });
 
+    it("every send failing frees the window: the next try sends", async () => {
+        const mail = jest
+            .fn()
+            .mockResolvedValueOnce("failed")
+            .mockResolvedValue("sent");
+        const { sender } = build(["a@example.com"], mail as never);
+        await expect(sender.send(alert)).resolves.toBe(0);
+        await expect(sender.send(alert)).resolves.toBe(1);
+        await expect(sender.send(alert)).resolves.toBe(0);
+    });
+
     it("a key claims per subject: one code, two bills, two emails", async () => {
         const { sender, mail } = build(["a@example.com"]);
         await sender.send({ ...alert, key: "saroh-money:bill-1" });
