@@ -742,6 +742,8 @@ describe("sarohInvoicePaper", () => {
         expect(sarohPaymentStatus({ source: "NEW" })).toBe("Paid");
         // A month's add-on on its own order (stage 9) is written once paid.
         expect(sarohPaymentStatus({ source: "ADDON" })).toBe("Paid");
+        expect(sarohPaymentStatus({ source: "CHANGE" })).toBe("Paid");
+        expect(sarohPaymentStatus({ source: "ADDON_CYCLE" })).toBe("Paid");
         expect(sarohPaymentStatus({ source: "SOMETHING_UNPAID" })).toBe("Due");
     });
 

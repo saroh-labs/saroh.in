@@ -149,7 +149,9 @@ export async function issueRefusedInvoice(
                       target,
                       chargeKey,
                       payment,
-                      now,
+                      // Dated when the payer paid, never when staff issue it: a March
+                      // payment issued in April stays in March's financial year.
+                      payment.paidAt ?? payment.capturedAt,
                   );
         await inTx(tx, one);
         return one;

@@ -96,6 +96,9 @@ const PAID_WHEN_WRITTEN = new Set([
     "RENEWAL",
     "TOPUP",
     "ADDON",
+    // Token bills (invoiceFromBillInTx): written on capture, or for a bill with nothing to pay.
+    "CHANGE",
+    "ADDON_CYCLE",
 ]);
 
 /** Whether the invoice's payment has been received, from how it was written. */
