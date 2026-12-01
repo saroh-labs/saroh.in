@@ -7524,6 +7524,7 @@ object doesn't prove the read carries the field.
 **Fix**: `ProfileEdit`, `PROFILE_LIMITS` and the edit's field list carry `country`, `taxId` and `phone`; `postcodeOf` strips spaces only from an all-digit PIN, for both create and edit. `billing-profile-fields.test.ts` mocks the HTTP layer and checks the body the create and edit actions send.
 **Rule**: a server action that whitelists fields is tested by the request it makes, not only by its form. A field added to a form (or an edition) is added to every whitelist on its way to the API.
 **Category**: frontend · `app.saroh.in`
+
 ## A Home test failed in the hour after midnight IST (1 Dec 2026)
 
 **Symptom**: CI's API unit run on PR #1538, at 00:52 IST, failed `home.sources.spec.ts` with "Late · 3 days" where it expected "Late · 2 days". The PR touched nothing in Home.
@@ -7531,3 +7532,11 @@ object doesn't prove the read carries the field.
 **Fix**: the fixture is 48 hours and a second back, the same time of day two days ago, so it is two calendar days late at any hour.
 **Rule**: a test on the real clock that checks calendar days uses whole days (plus seconds), never whole days plus hours; or it fixes the clock. `docs/patterns/00-universal.md` (tests).
 **Category**: testing · `api.saroh.in`
+
+## The pricing page promised a launch offer checkout didn't charge (1 Dec 2026)
+
+**Symptom**: review of the token billing batch: with a launch offer in the live catalogue and `SAROH_BILLING_TOKENS` off, saroh.in, saroh.tech and the app's plan pages showed the offer price while checkout (the old Subscriptions path) charged list price. After the offer's last sign-up day the marketing pages kept showing it until a redeploy. Separately, the change-plan quote could show the offer while the frozen bill charged full price, for a payer whose GSTIN, typed at checkout, already took the offer.
+**Cause**: `GET /public/pricing` served `catalog.offer` as stored, with no check of whether any checkout would honour it or whether its day had passed. The quote asked "taken already?" of the payer before the typed GSTIN was saved, and the bill asked after.
+**Fix**: `CatalogueService.visitorCatalog` drops the offer unless `SAROH_BILLING_TOKENS` is on for everyone and today (IST) is on or before `lastSignupDay`, for the live read and the draft preview. Admin's offer editor says it isn't in use while token billing is off. `samePayer` takes a typed GSTIN, the quote passes it, and `changePlan` quotes again once the details are saved, so its quote and its bill read the same payer. `FEATURE_RELEASE.md` says to redeploy `web` and `tech` the day after the last sign-up day.
+**Rule**: a public read serves a price only while a checkout charges it, gated by the same switch the checkout reads. A quote reads the payer the bill will read. Tests: `public-pricing.db.spec.ts` (switch, last day, preview), `token-checkout.db.spec.ts` (quote and bill agree).
+**Category**: billing · `api.saroh.in`

@@ -8,6 +8,7 @@ import { useId, useMemo } from "react";
 
 import { planCurrencySign, planMoney, planTaxed } from "@/lib/plan-money";
 import { useDraft } from "../draft-store";
+import { usePlans } from "../plans-context";
 import { errorsByPath } from "../plans/catalog-edits";
 import { fieldClass, RupeesField, WholeField } from "./number-field";
 import {
@@ -39,6 +40,7 @@ function Problem({ id, text }: { id: string; text?: string }) {
  */
 export function OfferLaunch() {
     const { catalog, live, edit, canEdit, check } = useDraft();
+    const tokensOn = usePlans().pricing.tokensOn === true;
     const id = useId();
     const errors = useMemo(() => errorsByPath(check.errors), [check.errors]);
     if (!catalog) return null;
@@ -65,6 +67,16 @@ export function OfferLaunch() {
                 day gets these prices for the months set, counted from its first
                 payment.
             </span>
+            {!tokensOn && (
+                <span
+                    role="note"
+                    className="text-[12.5px] font-medium leading-normal"
+                >
+                    Not in use yet. The offer applies only once token billing is
+                    on for every business. Until then checkout charges full
+                    price, and the pricing pages don&apos;t show it.
+                </span>
+            )}
             {!offer ? (
                 <Button
                     type="button"

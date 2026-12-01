@@ -342,6 +342,15 @@ describe("the launch offer and autopay steps (billing map U3)", () => {
         expect(changeWords()).toEqual(["Launch offer on: sample-launch"]);
     });
 
+    it("says the offer is not in use while token billing is off, and not once it is on (review #1)", () => {
+        const words = /applies only once token billing is on/;
+        draw();
+        expect(card("Launch offer").getByText(words)).toBeTruthy();
+        cleanup();
+        draw({ pricing: { ...fakePricing(), tokensOn: true } });
+        expect(card("Launch offer").queryByText(words)).toBeNull();
+    });
+
     it("says an offer above the regular price beside its plan", () => {
         drawDraft((c) => {
             c.offer = {
