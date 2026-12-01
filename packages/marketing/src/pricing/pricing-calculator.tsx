@@ -53,7 +53,8 @@ export type CalcFields = Record<CalcDim, { label: string; hint: string }>;
 
 /** Each field's slider (desk only): its range and the marks under it. */
 const RANGE: Record<CalcDim, { min: number; max: number; ticks: string[] }> = {
-    places: { min: 1, max: 6, ticks: ["1", "2", "3", "4+"] },
+    // The marks sit evenly, so the range ends at the last mark: 4 or more fills the slider.
+    places: { min: 1, max: 4, ticks: ["1", "2", "3", "4+"] },
     people: { min: 1, max: 40, ticks: ["1", "10", "20", "30", "40"] },
     orders: { min: 0, max: 3000, ticks: ["0", "1,000", "2,000", "3,000"] },
     bookings: { min: 0, max: 3000, ticks: ["0", "1,000", "2,000", "3,000"] },
@@ -318,13 +319,37 @@ function Field({
                 onChange={(e) => onChange(Number(e.target.value))}
                 className="col-span-full hidden h-7 w-full accent-foreground min-[760px]:block"
             />
+            {/* Each mark under its value: the thumb's centre runs from 8px in to 8px from the end. */}
             <div
                 aria-hidden
-                className="col-span-full hidden justify-between text-[12px] text-muted-foreground min-[760px]:flex"
+                className="relative col-span-full hidden h-[18px] text-[12px] text-muted-foreground min-[760px]:block"
             >
-                {r.ticks.map((t) => (
-                    <span key={t}>{t}</span>
-                ))}
+                {r.ticks.map((t, i) => {
+                    const at =
+                        (Number(t.replace(/\D/g, "")) - r.min) /
+                        (r.max - r.min);
+                    const edge =
+                        i === 0
+                            ? "left-0"
+                            : i === r.ticks.length - 1
+                              ? "right-0"
+                              : "-translate-x-1/2";
+                    return (
+                        <span
+                            key={t}
+                            className={`absolute top-0 ${edge}`}
+                            style={
+                                i === 0 || i === r.ticks.length - 1
+                                    ? undefined
+                                    : {
+                                          left: `calc(8px + ${at} * (100% - 16px))`,
+                                      }
+                            }
+                        >
+                            {t}
+                        </span>
+                    );
+                })}
             </div>
             {over ? (
                 <p className="col-span-full m-0 text-mk-note font-semibold text-brand-700">

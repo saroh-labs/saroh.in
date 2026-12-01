@@ -43,8 +43,6 @@ export function PricingPage({
     return (
         <PricingSwitchesProvider model={model}>
             <PricingHero yearly={model.yearly?.intro} />
-            {/* PRP's page with PRO's calculator at the top (owner, 30 Nov 2026). */}
-            {calculator ? <PricingCalculator model={calculator} /> : null}
             <PricingPlans
                 model={model}
                 talk={
@@ -59,13 +57,13 @@ export function PricingPage({
                         />
                     )
                 }
-                faq={
-                    <PricingFaq
-                        title={PRICING_COPY.faqTitle}
-                        items={questions}
-                        email={SAROH_CONTACT_EMAIL}
-                    />
-                }
+            />
+            {/* The plans, then PRO's calculator, then the questions (owner, 1 Dec 2026). */}
+            {calculator ? <PricingCalculator model={calculator} /> : null}
+            <PricingFaq
+                title={PRICING_COPY.faqTitle}
+                items={questions}
+                email={SAROH_CONTACT_EMAIL}
             />
             <ClosingCTA
                 id="pricing-start"

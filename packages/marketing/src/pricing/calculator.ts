@@ -479,6 +479,15 @@ export function quote(
         const regYear = p.yearRegular ?? year;
         const save = 12 * p.price - year;
         const packsOff = offer && packsNow < packsReg;
+        // Extra team members are seats, not packs: name what the lines are.
+        const seats = chosen.lines.some((l) => l.dim === "people");
+        const packs = chosen.lines.some((l) => l.dim !== "people");
+        const extrasWord =
+            seats && packs
+                ? "Packs and extra team members"
+                : seats
+                  ? "Extra team members"
+                  : "Packs";
         planRow = {
             label: `${p.name} plan, the year`,
             value: M(T(year)),
@@ -490,7 +499,8 @@ export function quote(
             total: M(T(year)),
             was: year < regYear ? M(T(regYear)) : null,
             per: `a year${perTax}, paid once for the year`,
-            then: `${M(T(Math.floor((2 * year + 12) / 24)))} a month, paid once for the year${save > 0 ? ` · Save ${M(T(save))} (${Math.floor((100 * save) / (12 * p.price))}%) against monthly` : ""}`,
+            // Whole units a month ("₹3,333", never "₹3,333.33"), and the saving rounded (2 months of 12 is 17%).
+            then: `${M(T(Math.round(year / 1200) * 100))} a month, paid once for the year${save > 0 ? ` · Save ${M(T(save))} (${Math.round((100 * save) / (12 * p.price))}%) against monthly` : ""}`,
             sum:
                 pct === null
                     ? null
@@ -510,8 +520,8 @@ export function quote(
                     ? [
                           {
                               label: packsOff
-                                  ? `Packs, ${months === 1 ? "month 1" : `months 1 to ${months}`}`
-                                  : "Packs, a month",
+                                  ? `${extrasWord}, ${months === 1 ? "month 1" : `months 1 to ${months}`}`
+                                  : `${extrasWord}, a month`,
                               value: M(T(packsNow)),
                               ...(packsOff ? { was: M(T(packsReg)) } : {}),
                               // Token path: paid monthly from the first pack;
