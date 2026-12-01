@@ -7624,3 +7624,11 @@ object doesn't prove the read carries the field.
 **Fix**: the fixtures write valid rows: `UPI`, a minimal invoice for the paid bill, totals that add up. All 9 changed DB spec files pass in both modes.
 **Rule**: a new or changed DB spec that inserts rows directly is run with `TEST_RLS=on` as well before a push. Tell unit agents so in their briefs.
 **Category**: testing · `api.saroh.in`
+
+## One spec's env switch flipped the whole browser stack (1 Dec 2026)
+
+**Symptom**: PR #1540's Browser E2E failed on all four shards, desk and phone: the templates and waitlist specs lost their "Save … for early access" links and the waitlist form, `/coming-soon` took two hops (`/waitlist`, then sign-up), and the pricing offer spec counted the wrong cards. Unit, integration and RLS were green.
+**Cause**: to make the new pricing calculator spec run, `NEXT_PUBLIC_LAUNCH_MODE=open` was set on CI's e2e job and in `scripts/prepush.sh`'s `e2e_stack`. It is a build switch for all of saroh.in, so every waitlist-mode spec broke with it, and the change was pushed without running those specs locally. Two more failures were in the same batch: the pay-link spec still matched `/plan/i` against the owner-approved "Pay from Plan and billing…" words, and the offer spec still expected the offer that the P0 fix now hides while token billing is off.
+**Fix**: back to the waitlist build. The calculator spec skips there, as it did before, because `/pricing` is a 302 to the waitlist until launch (KTD-16). The offer spec now proves the off side: no `offer` from `GET /public/pricing`, and on an open build no offer note. The on side is covered by `public-pricing.db.spec.ts` and the unit tests. The pay-link spec now checks the page minus the ended words.
+**Rule**: an e2e env switch for one spec must not flip the whole stack. Give the spec its own way in, or let it skip. Before pushing a change to CI's or prepush's e2e env, run the browser specs it can reach locally (`PREPUSH_E2E_SPECS=… pnpm prepush --e2e`).
+**Category**: testing · CI · `e2e`

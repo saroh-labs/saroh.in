@@ -626,20 +626,26 @@ test.describe("pricing", () => {
  * and the pricing-view, calculator and pricing-faq unit tests. No price is
  * written here.
  */
-test("pricing: no launch offer while token billing is off, and a card per plan the catalogue returns", async ({
+test("pricing: no launch offer while token billing is off", async ({
+    request,
+}) => {
+    // The seeded stack always publishes its sample catalogue.
+    const res = await request.get(`${urls.API_URL}/public/pricing`);
+    expect(res.ok(), await res.text()).toBe(true);
+    const { catalog } = (await res.json()) as { catalog: { offer?: unknown } };
+    expect(catalog.offer).toBeUndefined();
+});
+
+test("pricing: a card per plan the catalogue returns, and no offer note", async ({
     page,
     request,
 }) => {
+    test.skip(!OPEN, "Pricing is published when the launch switch opens");
     const res = await request.get(`${urls.API_URL}/public/pricing`);
     test.skip(!res.ok(), "no published catalogue on this stack");
     const { catalog } = (await res.json()) as {
-        catalog: {
-            plans: { id: string; retired?: boolean }[];
-            offer?: unknown;
-        };
+        catalog: { plans: { id: string; retired?: boolean }[] };
     };
-    expect(catalog.offer).toBeUndefined();
-    test.skip(!OPEN, "Pricing is published when the launch switch opens");
     await page.goto(`${WEB}/pricing`);
     const plans = page.getByRole("region", { name: "Plans" });
     const shown = catalog.plans.filter((p) => !p.retired);
