@@ -99,7 +99,9 @@ describe("PricingPlans", () => {
         expect(
             card(container, "grow").getByText(withGst, { exact: false }),
         ).toBeTruthy();
-        const table = screen.getByRole("table");
+        const table = screen.getByRole("region", {
+            name: "Plan comparison table",
+        });
         expect(within(table).getByText(withGst, { exact: false })).toBeTruthy();
         expect(gtag).toHaveBeenCalledWith("event", "pricing_toggle", {
             control: "gst",
@@ -111,7 +113,9 @@ describe("PricingPlans", () => {
 
     it("the table marks coming soon and tints the featured column", () => {
         render(<PricingPlans model={pricingPageModel(fakeCatalog())} />);
-        const table = screen.getByRole("table");
+        const table = screen.getByRole("region", {
+            name: "Plan comparison table",
+        });
         expect(within(table).getByText("Coming soon")).toBeTruthy();
         expect(
             within(table).getByRole("columnheader", { name: /Plan B/ })
@@ -137,20 +141,9 @@ describe("PricingPlans", () => {
         ).toBeNull();
     });
 
-    it("usage beyond the plan: a table with the plans as columns, its notes, the GST switch", () => {
+    it("past your allowance: one row per pack, a column per paid plan, the notes (board PRP)", () => {
         const { container } = render(
-            <PricingPlans
-                model={pricingPageModel(
-                    fakeCatalog((c) => {
-                        const p = c.modules.find((m) => m.id === "products");
-                        if (p) {
-                            p.what = "What you sell.";
-                            p.cells.grow = { inc: true, text: "3", limit: 3 };
-                            delete p.cells.pro;
-                        }
-                    }),
-                )}
-            />,
+            <PricingPlans model={pricingPageModel(fakeCatalog())} />,
         );
         const section = container.querySelector<HTMLElement>("#usage");
         if (!section) throw new Error("no usage section");
@@ -158,51 +151,38 @@ describe("PricingPlans", () => {
         expect(
             s.getByRole("heading", { name: "Past your allowance" }),
         ).toBeTruthy();
-        const table = s.getByRole("table", { name: "Past your allowance" });
+        const table = s.getByRole("table", { name: "Packs, a month" });
         expect(
             within(table)
                 .getAllByRole("columnheader")
                 .map((h) => h.textContent),
-        ).toEqual([
-            "What you use",
-            `Plan A${formatInr(0)} a month`,
-            `Plan B${formatInr(11_100)} a month + GST`,
-            `Plan C${formatInr(22_200)} a month + GST`,
-        ]);
+        ).toEqual(["Pack", "On Plan Ba month + GST", "On Plan Ca month + GST"]);
+        const row = within(table).getByRole("row", { name: /3 more/ });
         expect(
-            within(table).getByRole("columnheader", { name: /Plan B/ })
-                .className,
-        ).toContain("bg-mk-tint");
-        const products = within(table).getByRole("row", { name: /Products/ });
-        expect(within(products).getByText("What you sell.")).toBeTruthy();
-        expect(
-            within(products)
+            within(row)
                 .getAllByRole("cell")
                 .map((c) => c.textContent),
-        ).toEqual([
-            "No limit",
-            `3 included, then ${formatInr(11_100)} per 3`,
-            "\u2014Not included",
-        ]);
-        expect(s.getAllByRole("listitem").at(-1)?.textContent).toMatch(
-            /^Prices are before GST/,
+        ).toEqual([formatInr(11_100), formatInr(11_100)]);
+        expect(s.getAllByRole("listitem").at(0)?.textContent).toMatch(
+            /^A pack is billed after the month it covers/,
         );
         fireEvent.click(
             screen.getByRole("radio", { name: `With ${GST_PERCENT}% GST` }),
         );
         expect(
-            within(products).getByText(
-                `3 included, then ${formatInr(withGstPaise(11_100))} per 3`,
-            ),
-        ).toBeTruthy();
-        expect(s.getAllByRole("listitem").at(-1)?.textContent).toMatch(
-            /^Prices include/,
-        );
+            within(row).getAllByText(formatInr(withGstPaise(11_100))).length,
+        ).toBe(2);
     });
 
     it("no usage section when nothing can be added", () => {
         const { container } = render(
-            <PricingPlans model={pricingPageModel(fakeCatalog())} />,
+            <PricingPlans
+                model={pricingPageModel(
+                    fakeCatalog((c) => {
+                        c.addons = [];
+                    }),
+                )}
+            />,
         );
         expect(container.querySelector("#usage")).toBeNull();
     });

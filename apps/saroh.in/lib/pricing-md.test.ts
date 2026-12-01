@@ -38,7 +38,8 @@ describe("pricingMarkdown", () => {
         expect(md.slice(b, c)).toContain("Everything in Plan A, plus:");
         // No yearly price while yearly is off.
         expect(md).not.toContain("Yearly:");
-        expect(md).toContain("Billed monthly. Prices before GST");
+        expect(md).toContain("Every price below is a month, billed monthly.");
+        expect(md).toContain("Prices are before GST.");
     });
 
     it("draws the compare table row for row, limits included", () => {

@@ -41,7 +41,7 @@ export function CompareTable({
         <Section
             titleId="compare-title"
             title="Compare the plans"
-            lead="Words here match the cards."
+            lead="Words here match the cards. Where a plan has a monthly allowance, the cell says what happens past it."
             size="kit-h2"
             className="grid gap-6 pt-[72px] min-[760px]:pt-[120px]"
         >

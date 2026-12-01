@@ -103,9 +103,9 @@ export function PlanTable<L extends LineRow>({
                                     ) : null}
                                     {p.per ? ` ${p.per}` : null}
                                 </div>
-                                {p.then ? (
+                                {(p.head ?? p.then) ? (
                                     <div className="text-[13px] font-semibold text-brand-700">
-                                        {p.then}
+                                        {p.head ?? p.then}
                                     </div>
                                 ) : null}
                             </th>

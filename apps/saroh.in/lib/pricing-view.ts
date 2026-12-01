@@ -7,6 +7,8 @@ import {
     withGstPaise,
 } from "@saroh/pricing-catalog";
 
+import type { CalcModel } from "@saroh/marketing/calculator";
+import { calculatorModel } from "@saroh/marketing/calculator-model";
 import type {
     PlanOffer,
     PricingPageModel,
@@ -18,6 +20,7 @@ import {
 } from "@saroh/marketing/pricing-view";
 
 import { PLAN_TEASERS } from "@/content/home";
+import { CALCULATOR_COPY } from "@/content/pricing";
 import {
     PLAN_DETAILS_PLACEHOLDER,
     PRICE_NOTE,
@@ -46,12 +49,13 @@ export const PRICING_SITE: PricingSite = {
         subIncl: "Incl. GST",
         afterExcl: " + GST",
         afterIncl: " incl. GST",
-        footnoteExcl: `Prices before GST (${GST_PERCENT}%).`,
+        footnoteExcl: `Prices are before GST. ${GST_PERCENT}% GST is added at checkout and shown on your tax invoice.`,
         footnoteIncl: `Prices include ${GST_PERCENT}% GST.`,
         noteExcl: `Prices are before GST. ${GST_PERCENT}% GST is added to your bill.`,
         noteIncl: `Prices include ${GST_PERCENT}% GST.`,
         toggleOn: `With ${GST_PERCENT}% GST`,
     },
+    offerTerms: "Once per person and GSTIN.",
     // The offer's last day in India (an instant, read as India's date).
     date: (iso) =>
         formatDay(
@@ -87,5 +91,12 @@ export function placeholderPricingModel(): PricingPageModel {
         price: PRICE_PLACEHOLDER,
         note: PRICE_NOTE,
         details: PLAN_DETAILS_PLACEHOLDER,
+    });
+}
+
+/** The cost calculator's numbers for a catalogue, in this site's money and words. */
+export function pricingCalculatorModel(catalog: Catalog): CalcModel | null {
+    return calculatorModel(catalog, PRICING_SITE, {
+        where: CALCULATOR_COPY.where,
     });
 }

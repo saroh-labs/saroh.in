@@ -1,3 +1,4 @@
+import type { CalcModel } from "@saroh/marketing/calculator";
 import { ClosingCTA } from "@saroh/marketing/kit/closing-cta";
 import type { PricingPageModel } from "@saroh/marketing/pricing-model";
 
@@ -8,10 +9,15 @@ import { demoHref } from "@/lib/demos";
 import { PageHero } from "@saroh/marketing/page-hero";
 import { PricingFaq } from "@saroh/marketing/pricing-faq";
 import { TalkToUs } from "@saroh/marketing/talk-to-us";
+import {
+    PricingSwitchesProvider,
+    SwitchWords,
+} from "@saroh/marketing/use-pricing-switches";
 
 import { SAROH_CONTACT_EMAIL } from "@/content/contact";
 import { CtaLink } from "../shared/buttons/cta-link";
 import { DemoLink } from "../shared/buttons/demo-link";
+import { PricingCalculator } from "./pricing-calculator";
 import { PricingPlans } from "./pricing-plans";
 
 /**
@@ -23,20 +29,32 @@ import { PricingPlans } from "./pricing-plans";
 export function PricingPage({
     model,
     questions = [],
+    calculator = null,
 }: {
     model: PricingPageModel;
+    /** The cost calculator's numbers (board PRO), or none: no catalogue. */
+    calculator?: CalcModel | null;
     /** "Questions about paying" (`lib/pricing-faq.ts`); none on the placeholder. */
     questions?: readonly { q: string; a: string }[];
 }) {
+    // Board PRP: a fourth plan (Max) is what "Talk to us" goes past.
+    const plans = model.views["month-excl"].plans;
+    const top = plans.length > 3 ? plans[plans.length - 1] : null;
     return (
-        <>
-            <PricingHero />
+        <PricingSwitchesProvider model={model}>
+            <PricingHero yearly={model.yearly?.intro} />
+            {/* PRP's page with PRO's calculator at the top (owner, 30 Nov 2026). */}
+            {calculator ? <PricingCalculator model={calculator} /> : null}
             <PricingPlans
                 model={model}
                 talk={
                     model.placeholder ? null : (
                         <TalkToUs
-                            body={PRICING_COPY.talk}
+                            body={
+                                top
+                                    ? `More than ${top.name} can hold, ${PRICING_COPY.talk[0].toLowerCase()}${PRICING_COPY.talk.slice(1)}`
+                                    : PRICING_COPY.talk
+                            }
                             email={SAROH_CONTACT_EMAIL}
                         />
                     )
@@ -56,18 +74,27 @@ export function PricingPage({
                 primary={<CtaLink src="pricing-band" size="kit" />}
                 note={`${CTA_BAND.body} ${CTA_BAND.note}`}
             />
-        </>
+        </PricingSwitchesProvider>
     );
 }
 
-function PricingHero() {
+function PricingHero({ yearly }: { yearly?: string }) {
     const demo = demoHref("salon");
     return (
         <PageHero
             crumbs={[{ name: PRICING_COPY.eyebrow }]}
             title={PRICING_COPY.title}
             mark="free."
-            lead={PRICING_COPY.intro}
+            lead={
+                <>
+                    {PRICING_COPY.intro}{" "}
+                    <SwitchWords
+                        month={PRICING_COPY.introMonthly}
+                        year={yearly ?? PRICING_COPY.introMonthly}
+                    />{" "}
+                    {PRICING_COPY.introEnd}
+                </>
+            }
             className="pb-8 min-[760px]:pb-10"
         >
             {demo ? (

@@ -5,7 +5,11 @@ import { JsonLd } from "@/components/shared/layout/json-ld";
 import { PRICING_COPY, PRICING_DESCRIPTION } from "@/content/pricing";
 import { readLivePricingVersion } from "@/lib/pricing";
 import { pricingQuestions } from "@/lib/pricing-faq";
-import { placeholderPricingModel, pricingPageModel } from "@/lib/pricing-view";
+import {
+    placeholderPricingModel,
+    pricingCalculatorModel,
+    pricingPageModel,
+} from "@/lib/pricing-view";
 import { pageMetadata, pageTitle } from "@/lib/seo";
 import {
     breadcrumbLd,
@@ -46,7 +50,11 @@ export default async function PricingRoute() {
                     ...(questions.length ? [faqPageLd(questions)] : []),
                 ]}
             />
-            <PricingPage model={model} questions={questions} />
+            <PricingPage
+                model={model}
+                questions={questions}
+                calculator={catalog ? pricingCalculatorModel(catalog) : null}
+            />
         </>
     );
 }

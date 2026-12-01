@@ -15,6 +15,7 @@ import {
 import { sentenceList } from "../sentence-list";
 import { packOfferPaise, shownOffer } from "./launch-offer";
 import type {
+    PacksView,
     PricingSite,
     UsageCell,
     UsageRow,
@@ -306,4 +307,155 @@ export function usageView(
     const { rows, modules } = usageRows(catalog, withTax, site, off);
     if (!rows.length) return null;
     return { rows, notes: usageNotes(catalog, modules, withTax, site) };
+}
+
+const PACK_KINDS: { kind: LimitKind; monthly: boolean }[] = [
+    { kind: "products", monthly: false },
+    { kind: "orders", monthly: true },
+    { kind: "bookings", monthly: true },
+    { kind: "members", monthly: false },
+    { kind: "ask-ai", monthly: false },
+];
+
+/**
+ * The packs table (board PRP, "Packs, a month"): each pack or unit a paid
+ * plan can add, its price on each plan, struck to the launch offer's when
+ * the page shows one, then the board's notes. Null when nothing can be
+ * added. Every figure is the catalogue's.
+ */
+export function packsView(
+    catalog: Catalog,
+    withTax: boolean,
+    site: PricingSite,
+): PacksView | null {
+    const money = (p: number) =>
+        site.money(withTax && site.tax ? site.tax.add(p) : p);
+    const offer = shownOffer(catalog);
+    const percent = offer?.addonPercentOff ?? 0;
+    const paid = offeredPlans(catalog).filter((p) => p.pricePaise > 0);
+    const priced = (a: Addon | undefined, tail = ""): UsageCell => {
+        if (!a) return NOT_INCLUDED;
+        const was = money(a.pricePaise);
+        return percent > 0
+            ? {
+                  lead: "",
+                  was,
+                  now: money(packOfferPaise(a.pricePaise, percent)),
+                  tail,
+              }
+            : `${was}${tail}`;
+    };
+    const lines: {
+        label: string;
+        addons: (Addon | undefined)[];
+        cells: UsageCell[];
+    }[] = [];
+    for (const { kind, monthly } of PACK_KINDS) {
+        const addons = paid.map((p) =>
+            addonFor(catalog, p, (a) => a.kind === kind),
+        );
+        const first = addons.find((a) => a);
+        if (!first) continue;
+        const [one, many] = NOUN[kind];
+        const label =
+            kind === "members"
+                ? "An extra team member"
+                : kind === "ask-ai"
+                  ? `${site.count(first.qty)} more Ask AI ${first.qty === 1 ? one : many}`
+                  : first.mode === "unit"
+                    ? `One more ${one}${monthly ? " a month" : ""}`
+                    : `${site.count(first.qty)} more ${many.replace(/^online /, "")}${monthly ? " a month" : ""}`;
+        lines.push({
+            label,
+            addons,
+            cells: addons.map((a) =>
+                priced(
+                    a,
+                    kind === "members" && a?.max !== undefined
+                        ? ` each, up to ${site.count(a.max)} more`
+                        : "",
+                ),
+            ),
+        });
+    }
+    // An add-on that switches a feature on, by its own name.
+    const modules = [
+        ...new Set(
+            catalog.addons
+                .filter((a) => a.kind === "module")
+                .map((a) => a.module ?? a.id),
+        ),
+    ];
+    for (const id of modules) {
+        const addons = paid.map((p) =>
+            addonFor(
+                catalog,
+                p,
+                (a) => a.kind === "module" && (a.module ?? a.id) === id,
+            ),
+        );
+        const first = addons.find((a) => a);
+        if (!first) continue;
+        lines.push({
+            label: first.name,
+            addons,
+            cells: addons.map((a) => priced(a)),
+        });
+    }
+    if (!lines.length) return null;
+    const keep = paid
+        .map((_, j) => j)
+        .filter((j) => lines.some((l) => l.addons[j]));
+    const months =
+        offer?.months === 1
+            ? "your first month"
+            : `your first ${offer?.months ?? 0} months`;
+    const notes: string[] = [];
+    if (percent > 0) {
+        notes.push(
+            `Launch offer: packs are ${percent}% off for ${months} too, then the struck price.`,
+        );
+    }
+    notes.push(
+        "A pack is billed after the month it covers. Added part-way through, it costs only the days left.",
+    );
+    if (percent > 0 && catalog.yearly.on) {
+        notes.push(
+            `On a yearly plan too: packs and extra team members are ${percent}% off in ${months}, then the regular price. Billed monthly, after the month they cover.`,
+        );
+    }
+    const free = offeredPlans(catalog).filter((p) => p.pricePaise === 0);
+    const [soft] = pastAllowanceNotes(catalog).filter((n) =>
+        n.includes("still come in"),
+    );
+    const lead = [
+        soft
+            ? `${soft
+                  .replace(/^On [^,]+, /, "")
+                  .replace(/ past the allowance/, " past your plan")
+                  .replace(/ We let you know when you pass it\.$/, "")}`
+            : "",
+        `Add a pack when you need more${free.length ? `; ${sentenceList(free.map((p) => p.name))} has none` : ""}.`,
+    ]
+        .filter(Boolean)
+        .map((s) => s[0].toUpperCase() + s.slice(1))
+        .join(" ");
+    return {
+        cols: keep.map((j) => ({
+            id: paid[j].id,
+            name: paid[j].name,
+            featured: paid[j].featured,
+        })),
+        per: site.tax
+            ? withTax
+                ? `a month${site.tax.afterIncl}`
+                : `a month${site.tax.afterExcl}`
+            : "a month",
+        rows: lines.map((l) => ({
+            label: l.label,
+            cells: keep.map((j) => l.cells[j]),
+        })),
+        lead,
+        notes,
+    };
 }

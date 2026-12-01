@@ -36,6 +36,8 @@ export interface PlanCardView {
      * yearly offer's saving against paying monthly.
      */
     then?: string;
+    /** The comparison table's line under the price, when it differs from `then`. */
+    head?: string;
     /** Under a paid card's button: how paying works (the site's words). */
     note?: string;
     /** What the CTA builder needs (KTD-16). */
@@ -106,6 +108,17 @@ export interface UsageView {
     notes: string[];
 }
 
+/** "Past your allowance" as the PRP board draws it: one row per pack. */
+export interface PacksView {
+    /** The paid plans with something to add, as table columns. */
+    cols: { id: string; name: string; featured: boolean }[];
+    /** Under each column's name: "a month + GST". */
+    per: string;
+    rows: { label: string; cells: UsageCell[] }[];
+    lead: string;
+    notes: string[];
+}
+
 export type CompareRow =
     | { kind: "group"; label: string }
     | {
@@ -126,6 +139,8 @@ export interface PricingView {
     plans: PlanCardView[];
     /** "Usage beyond your plan", or null when nothing can be added. */
     usage: UsageView | null;
+    /** "Past your allowance" as packs (board PRP), or null: nothing to add. */
+    packs?: PacksView | null;
     footnote: string;
     /** The note at the controls' end: the launch or yearly offer, or null. */
     notice: { title: string; body: string } | null;
@@ -139,6 +154,8 @@ export interface PricingPageModel {
         freeMonths: number;
         /** The switch's yearly side ("Yearly · save up to X%" with an offer). */
         label: string;
+        /** The hero's line in the Yearly view (board PRP). */
+        intro: string;
     } | null;
     /** The site's own tax toggle, if it has one, and whether it starts ticked. */
     tax: { toggle: boolean; initial: boolean; on?: string };
@@ -182,6 +199,8 @@ export interface PricingSite {
     money: (minor: number) => string;
     count: (n: number) => string;
     tax: PricingTax | null;
+    /** Who the launch offer is for, after its last day ("Once per person."). */
+    offerTerms?: string;
     /** A date in the site's words and time zone ("20 Feb 2027"). */
     date?: (iso: string) => string;
     /** Under a paid card's button: how paying monthly or yearly works. */

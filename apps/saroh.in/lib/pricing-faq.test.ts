@@ -86,4 +86,37 @@ describe("pricingQuestions", () => {
             );
         });
     });
+
+    it("the catalogue's launch offer, Grow or Pro, and referrals (board PRP)", () => {
+        const items = pricingQuestions(
+            fakeCatalog((c) => {
+                c.offer = {
+                    id: "sample",
+                    plans: {
+                        grow: { monthlyPaise: 9_990 },
+                        pro: { monthlyPaise: 19_980 },
+                    },
+                    addonPercentOff: 10,
+                    months: 4,
+                    lastSignupDay: "2030-01-01",
+                };
+            }),
+            [],
+            [],
+        );
+        const offer = items.find(
+            (i) => i.q === "How does the launch offer work?",
+        )?.a;
+        expect(offer).toContain(
+            `you pay 10% less for your first 4 months, on the plan and on any packs or extra team members: Plan B is ${formatInr(9_990)} + GST a month and Plan C ${formatInr(19_980)}.`,
+        );
+        expect(offer).toContain("From month 5 you pay the regular price");
+        expect(items.map((i) => i.q).slice(-2)).toEqual([
+            "Plan B with packs, or Plan C?",
+            "Do you have a referral programme?",
+        ]);
+        expect(items.at(-2)?.a).toContain(
+            "The calculator above shows where you land.",
+        );
+    });
 });

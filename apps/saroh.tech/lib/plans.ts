@@ -1,3 +1,5 @@
+import type { CalcModel } from "@saroh/marketing/calculator";
+import { calculatorModel } from "@saroh/marketing/calculator-model";
 import type {
     PlanCardView,
     PricingPageModel,
@@ -27,6 +29,7 @@ import { FREE_PLAN_LINE } from "@/content/home";
 import { planWords } from "@/content/plan-words";
 import { PRICING } from "@/content/pricing";
 import { featuresOff } from "@/lib/feature-switches";
+import { formatDate } from "@/lib/tools/dates";
 
 import { findClaims } from "../scripts/claims.mjs";
 
@@ -311,6 +314,8 @@ export function pricingModel(
                 money: (minor) => formatMinor(minor, money.currency),
                 count: (n) => n.toLocaleString("en-US"),
                 tax: null,
+                // The offer's last day, a calendar day (no GSTIN here).
+                date: formatDate,
             },
             // A feature's rows wait on its release switch, as on saroh.in.
             featuresOff(),
@@ -375,4 +380,28 @@ export function freeCardModel(catalog: Catalog | null): PricingPageModel {
             "year-incl": free,
         },
     };
+}
+
+/**
+ * The cost calculator's numbers (board PROPricingGlobal): the catalogue in
+ * its own money with no tax, as the page shows it. Before paid plans are
+ * on sale (`on`) the answer is a planned price, with no offer and no
+ * yearly. Null without a dollar catalogue with a paid price.
+ */
+export function calculatorFor(
+    whole: Catalog | null,
+    on = false,
+): CalcModel | null {
+    const money = whole ? catalogMoney(whole) : null;
+    if (!whole || money?.tax !== "none") return null;
+    return calculatorModel(
+        withoutIndiaWords(whole),
+        {
+            money: (minor) => formatMinor(minor, money.currency),
+            count: (n) => n.toLocaleString("en-US"),
+            tax: null,
+            date: formatDate,
+        },
+        { planned: !on },
+    );
 }

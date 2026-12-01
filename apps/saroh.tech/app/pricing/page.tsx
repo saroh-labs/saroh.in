@@ -3,6 +3,7 @@ import { PageHero } from "@saroh/marketing/page-hero";
 import { PricingFaq } from "@saroh/marketing/pricing-faq";
 import { TalkToUs } from "@saroh/marketing/talk-to-us";
 
+import { Calculator } from "@/components/pricing/calculator";
 import { PricingTables } from "@/components/pricing/plans";
 import { Closing } from "@/components/shared/closing";
 import { JsonLd } from "@/components/shared/json-ld";
@@ -10,7 +11,12 @@ import { SUPPORT_EMAIL } from "@/content/contact";
 import { CTA_BAND } from "@/content/home";
 import { planWords } from "@/content/plan-words";
 import { PRICING } from "@/content/pricing";
-import { paidPlansOn, pricingModel, readPricing } from "@/lib/plans";
+import {
+    calculatorFor,
+    paidPlansOn,
+    pricingModel,
+    readPricing,
+} from "@/lib/plans";
 import { faqSchema, pageSchema } from "@/lib/schema";
 import { pageMetadata } from "@/lib/seo";
 import { pageOf } from "@/lib/site-map";
@@ -33,6 +39,7 @@ export default async function PricingPage() {
         PRICING.freeFaq,
         { q: words.pricingFaqQ, a: words.pricingFaqA },
     ];
+    const calculator = calculatorFor(catalog, on);
     const faq = questions.map((f) => ({ question: f.q, answer: f.a }));
     return (
         <div data-page-type={page.type}>
@@ -44,6 +51,8 @@ export default async function PricingPage() {
                 lead={words.pricingIntro}
                 className="pb-8 min-[760px]:pb-10"
             />
+            {/* The cost calculator (board PROPricingGlobal), then the cards. */}
+            {calculator ? <Calculator model={calculator} on={on} /> : null}
             {/* The cards, then every plan's details, as saroh.in (owner, 16 Nov 2026). */}
             <PricingTables
                 model={pricingModel(catalog, on)}
