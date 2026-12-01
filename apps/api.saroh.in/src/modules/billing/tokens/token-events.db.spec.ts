@@ -580,6 +580,8 @@ describe("token events (billing map U9)", () => {
         });
         const bill = await storeBill(b, row, sampleBill({ kind: "FIRST" }), {
             collectBy: "SETUP",
+            // Still open when paid at T7: a checkout paid after it ran out is refunded.
+            expiresAt: new Date(T7.getTime() + 60 * 60 * 1000),
         });
         const { row: m, setupOrderId } = await pendingSetup(b, {
             linked: false,
