@@ -30,6 +30,7 @@ function invoice(over: Partial<InvoiceForCsv> = {}): InvoiceForCsv {
         billToGstin: null,
         placeOfSupply: "29",
         taxType: "INTRA",
+        currency: "INR",
         taxablePaise: 11_100,
         cgstPaise: 999,
         sgstPaise: 999,
@@ -115,10 +116,32 @@ describe("invoicesCsv", () => {
         expect(rows).toHaveLength(3);
         expect(rows[0]).toBe(INVOICE_CSV_HEADER.join(","));
         expect(rows[1]).toBe(
-            "Invoice,TST/26-27/0001,2026-10-17,Example Studio,,Karnataka,29,B2C,999999,111.00,9.99,9.99,0.00,130.98,,,",
+            "Invoice,TST/26-27/0001,2026-10-17,Example Studio,,Karnataka,29,B2C,999999,INR,111.00,9.99,9.99,0.00,130.98,,,",
         );
         expect(rows[2]).toBe(
-            'Invoice,TST/26-27/0002,2026-10-17,"Other, Ltd",27AAAAA0000A1Z5,Maharashtra,27,B2B,999999,111.00,0.00,0.00,19.98,130.98,pay_T2,sub_T2,cust_T2',
+            'Invoice,TST/26-27/0002,2026-10-17,"Other, Ltd",27AAAAA0000A1Z5,Maharashtra,27,B2B,999999,INR,111.00,0.00,0.00,19.98,130.98,pay_T2,sub_T2,cust_T2',
+        );
+    });
+
+    it("marks a Global invoice Export, in its own currency", () => {
+        const row = invoicesCsv([
+            invoice({
+                number: "SG/26-27/0001",
+                billToName: "Example Co",
+                placeOfSupply: null,
+                taxType: "EXPORT",
+                currency: "USD",
+                taxablePaise: 12_000,
+                cgstPaise: 0,
+                sgstPaise: 0,
+                igstPaise: 0,
+                totalPaise: 12_000,
+            }),
+        ])
+            .trimEnd()
+            .split("\r\n")[1];
+        expect(row).toBe(
+            "Invoice,SG/26-27/0001,2026-10-17,Example Co,,,,Export,999999,USD,120.00,0.00,0.00,0.00,120.00,,,",
         );
     });
 

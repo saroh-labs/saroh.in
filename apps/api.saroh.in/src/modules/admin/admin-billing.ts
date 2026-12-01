@@ -52,6 +52,8 @@ export interface InvoiceForCsv {
     billToGstin: string | null;
     placeOfSupply: string | null;
     taxType: string;
+    /** "INR", or "USD" on a Global export invoice: the money columns are in it. */
+    currency: string;
     taxablePaise: number;
     cgstPaise: number;
     sgstPaise: number;
@@ -74,6 +76,7 @@ export const INVOICE_CSV_HEADER = [
     "State code",
     "Supply",
     "SAC",
+    "Currency",
     "Taxable value",
     "CGST",
     "SGST",
@@ -105,8 +108,12 @@ export function csvCell(value: string | number | null): string {
     return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
-/** B2B when the buyer gave a GSTIN, B2C otherwise (how GSTR-1 splits them). */
+/**
+ * How GSTR-1 splits them: Export for a Global invoice (zero-rated under
+ * LUT), B2B when the buyer gave a GSTIN, B2C otherwise.
+ */
 function supplyOf(invoice: InvoiceForCsv): string {
+    if (invoice.taxType === "EXPORT") return "Export";
     return invoice.billToGstin ? "B2B" : "B2C";
 }
 
@@ -119,7 +126,7 @@ function sacOf(invoice: InvoiceForCsv): string {
     return codes.join(" ");
 }
 
-/** One invoice as its export row (rupees with paise, "1234.50"). */
+/** One invoice as its export row, in its own currency with two decimals ("1234.50"). */
 export function invoiceCsvRow(invoice: InvoiceForCsv): string[] {
     return [
         "Invoice",
@@ -131,6 +138,7 @@ export function invoiceCsvRow(invoice: InvoiceForCsv): string[] {
         invoice.placeOfSupply ?? "",
         supplyOf(invoice),
         sacOf(invoice),
+        invoice.currency,
         paiseToRupees(invoice.taxablePaise),
         paiseToRupees(invoice.cgstPaise),
         paiseToRupees(invoice.sgstPaise),
