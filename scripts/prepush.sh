@@ -456,8 +456,6 @@ e2e_stack() {
     # Saroh's own bills on the fake token provider, as CI (test only). Run
     # the token journeys with E2E_SAROH_TOKENS=1 in the environment.
     export SAROH_TOKENS_FAKE=1 E2E_SAROH_TOKENS=1
-    # saroh.in launched, as CI: /pricing is the page, not the waitlist.
-    export NEXT_PUBLIC_LAUNCH_MODE=open
     # Email keys connect without asking Resend, as CI (test only).
     export COMMS_KEYS_FAKE=1
     export PAYMENTS_ENC_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef # gitleaks:allow (test key, as in the API specs)

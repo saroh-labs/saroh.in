@@ -615,55 +615,38 @@ test.describe("pricing", () => {
 });
 
 /**
- * The launch offer on the pricing page (billing map U11, #1505), from the
- * catalogue's offer block: each card's offer figure is the catalogue's
- * offer price (what checkout charges a new business in the offer), with
- * the regular price struck; the note says the last day to sign up and
- * "Once per person and GSTIN."; a plan the public catalogue returns has a
- * card, and one it drops (Max, hidden in production) has none. No price is
- * written here: every figure is read from `GET /public/pricing`.
+ * The launch offer is served only while checkout charges it (review P0,
+ * `CatalogueService.visitorCatalog`): `SAROH_BILLING_TOKENS` on for
+ * everyone and its last sign-up day not passed. The seeded catalogue has an
+ * offer, but the switch is off on this stack (admin-plans' coupon spec turns
+ * it on alone, `@serial`, and back off), so this proves the "off" side:
+ * `GET /public/pricing` carries no offer and, once Pricing is published, the
+ * page shows no offer note. The "on" side (offer on the
+ * cards, the calculator and the FAQ) is covered by public-pricing.db.spec.ts
+ * and the pricing-view, calculator and pricing-faq unit tests. No price is
+ * written here.
  */
-test("pricing: the launch offer from the catalogue, and a card per plan it returns", async ({
+test("pricing: no launch offer while token billing is off, and a card per plan the catalogue returns", async ({
     page,
     request,
 }) => {
-    test.skip(!OPEN, "Pricing is published when the launch switch opens");
     const res = await request.get(`${urls.API_URL}/public/pricing`);
     test.skip(!res.ok(), "no published catalogue on this stack");
     const { catalog } = (await res.json()) as {
         catalog: {
-            plans: { id: string; pricePaise: number; retired?: boolean }[];
-            offer?: { plans: Record<string, { monthlyPaise: number }> };
+            plans: { id: string; retired?: boolean }[];
+            offer?: unknown;
         };
     };
+    expect(catalog.offer).toBeUndefined();
+    test.skip(!OPEN, "Pricing is published when the launch switch opens");
     await page.goto(`${WEB}/pricing`);
     const plans = page.getByRole("region", { name: "Plans" });
     const shown = catalog.plans.filter((p) => !p.retired);
     await expect(
         plans.locator("[data-plan]").filter({ visible: true }),
     ).toHaveCount(shown.length);
-    const offer = catalog.offer;
-    test.skip(!offer, "this stack's catalogue has no launch offer");
-    if (!offer) return;
-    const rupees = (paise: number) =>
-        new Intl.NumberFormat("en-IN", {
-            style: "currency",
-            currency: "INR",
-            minimumFractionDigits: paise % 100 === 0 ? 0 : 2,
-            maximumFractionDigits: paise % 100 === 0 ? 0 : 2,
-        }).format(paise / 100);
-    for (const p of shown) {
-        const entry = offer.plans[p.id] as { monthlyPaise: number } | undefined;
-        if (!entry || entry.monthlyPaise >= p.pricePaise) continue;
-        const card = plans
-            .locator(`[data-plan="${p.id}"]`)
-            .filter({ visible: true });
-        await expect(card).toContainText(rupees(entry.monthlyPaise));
-        await expect(card.locator("s")).toContainText(rupees(p.pricePaise));
-    }
-    await expect(
-        page.getByText(/Once per person and GSTIN\./).first(),
-    ).toBeVisible();
+    await expect(page.getByText(/Once per person and GSTIN\./)).toHaveCount(0);
 });
 
 test.describe("links, redirects and the sitemap", () => {

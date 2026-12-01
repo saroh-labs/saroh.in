@@ -822,9 +822,9 @@ jobs:
       # only, as above. E2E_SAROH_TOKENS tells the token journeys it's there.
       SAROH_TOKENS_FAKE: "1"
       E2E_SAROH_TOKENS: "1"
-      # saroh.in launched: /pricing is the page (and its calculator), not the
-      # waitlist. The specs read the same variable to know which they got.
-      NEXT_PUBLIC_LAUNCH_MODE: open
+      # NEXT_PUBLIC_LAUNCH_MODE stays unset (the waitlist build): the
+      # waitlist and templates specs need it, and it is a build switch for
+      # the whole site, never flipped for one spec (DEV_LEARNINGS 1 Dec).
       # A business's email keys connect without asking Resend (test only).
       COMMS_KEYS_FAKE: "1"
       # Every real environment has a payments key, and sending an invoice

@@ -42,8 +42,13 @@ test("an unknown link says it has expired, and nothing else", async ({
         await expect(page.getByRole("button", { name: /^Pay / })).toHaveCount(
             0,
         );
-        // No plan, email or GSTIN in the page.
-        await expect(page.locator("body")).not.toContainText(/GSTIN|@|plan/i);
+        // No plan, email or GSTIN in the page. The ended words name "Plan
+        // and billing" and "the bill's email" on purpose, so judge the rest.
+        const rest = (await page.locator("body").innerText()).replace(
+            EXPIRED,
+            "",
+        );
+        expect(rest).not.toMatch(/GSTIN|@|plan|email/i);
         // Not sent to sign in: the page is public.
         expect(new URL(page.url()).pathname).toMatch(/^\/pay\//);
     } finally {
