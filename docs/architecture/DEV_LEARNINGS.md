@@ -7640,3 +7640,11 @@ object doesn't prove the read carries the field.
 **Fix**: `formatPaise` takes a currency, no default, so every caller has to name one (team commission says rupees once, in `formatCommission`: only rupee invoices earn it). The API sends the money with what lacks it: the subscription sheet's `money` (the business's edition's, as the invoice writer decides it), `lastInvoice.currency`, the Invoices totals' `currency` (null when mixed) and `taxed`, the subscriptions summary's `tax`, the Overview's and the offer options' `money`, the business catalogue's `currency`/`tax`, and the autopay mandate's own `currency`. Tax words follow the money: `beforeTax(tax)`; an export invoice's tax cell says "No tax". `pnpm run check:admin-money` refuses "₹" or "in rupees" written into admin outside the formatting helpers.
 **Rule**: money is shown in the currency it was charged in, from the data (the row's own currency, else the business's from the API, else the catalogue's), never the console's edition or a default. Tax words ("before GST", "+ GST", "GSTIN") show only where that money has GST.
 **Category**: frontend · `admin.saroh.in` · `api.saroh.in` billing
+
+## saroh.tech went live on dev without its plans or offer (1 Dec 2026)
+
+**Symptom**: after a merge, the Global dev pricing page had no plan prices and no launch offer, though the API served both and the deploy was green.
+**Cause**: one push deploys the API and the frontends in parallel. saroh.tech built while the API restarted; every `GET /public/pricing` timed out, and `readPricing` fell back to Free's general lines with a warning by design, so the deploy succeeded. saroh.in already retried and failed in that case; saroh.tech did not, and the Global dev workflow didn't set `CF_DEPLOY`.
+**Fix**: a saroh.tech deploy's build (`CF_DEPLOY=1`, now set in `deploy-global-dev.yml` as production already was) retries the read for about a minute (`withBuildRetries`, moved to `@saroh/marketing/build-retry`) and then fails; a 404 is no fallback there. Local builds still fall back.
+**Rule**: a static site that reads the API at build must fail its deploy, not publish a fallback, when the read fails. A green deploy means the pricing is in it.
+**Category**: devops · `saroh.tech` · deploy
