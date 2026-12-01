@@ -88,6 +88,8 @@ export type PlansScreen =
               { on: false } | { on: true; freeMonths: number; label: string };
           cycle: Cycle;
           currentPlan: string;
+          /** Why the cards show no launch offer; null when there's nothing to say. */
+          offerRefused: string | null;
           /** A plan change waiting for its payment: only to whoever may change the plan. */
           pending: PendingCheckout | null;
       };

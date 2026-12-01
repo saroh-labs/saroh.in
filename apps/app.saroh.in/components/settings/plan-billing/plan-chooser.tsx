@@ -60,6 +60,7 @@ export function PlanChooser({
     initialCycle,
     canChange,
     currentPlan,
+    offerRefused = null,
 }: {
     /** Per cycle; null when Saroh's price list couldn't be read. */
     rows: Record<Cycle, PickerRow[]> | null;
@@ -69,6 +70,8 @@ export function PlanChooser({
     canChange: boolean;
     /** The plan it's on now, for the quote's "you stay on …". */
     currentPlan: string;
+    /** Why the cards show no launch offer (R36); said once, above them. */
+    offerRefused?: string | null;
 }) {
     const router = useRouter();
     const pathname = usePathname();
@@ -179,28 +182,38 @@ export function PlanChooser({
                         className={card}
                     />
                 ) : (
-                    <ul
-                        className={cn(
-                            "grid gap-3",
-                            COLUMNS[shown.length] ?? COLUMNS[3],
-                        )}
-                    >
-                        {shown.map((row) => (
-                            <PlanCard
-                                key={row.planId}
-                                row={row}
-                                beside={shown.length}
-                                canChange={canChange}
-                                onPick={() =>
-                                    setPicked({
-                                        planId: row.planId,
-                                        name: row.name,
-                                        cycle,
-                                    })
-                                }
-                            />
-                        ))}
-                    </ul>
+                    <>
+                        {offerRefused ? (
+                            <p
+                                data-testid="offer-refused"
+                                className="text-pretty text-[13px] text-muted-foreground"
+                            >
+                                {offerRefused}
+                            </p>
+                        ) : null}
+                        <ul
+                            className={cn(
+                                "grid gap-3",
+                                COLUMNS[shown.length] ?? COLUMNS[3],
+                            )}
+                        >
+                            {shown.map((row) => (
+                                <PlanCard
+                                    key={row.planId}
+                                    row={row}
+                                    beside={shown.length}
+                                    canChange={canChange}
+                                    onPick={() =>
+                                        setPicked({
+                                            planId: row.planId,
+                                            name: row.name,
+                                            cycle,
+                                        })
+                                    }
+                                />
+                            ))}
+                        </ul>
+                    </>
                 )}
                 <p className="text-center text-[13px]">
                     <TextLink
