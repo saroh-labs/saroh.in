@@ -1,6 +1,7 @@
 "use client";
 
 import { formatDate, viewerTimeZone } from "@/lib/format/datetime";
+import { gstinProblem } from "@/lib/invoices/gstin";
 import { NO_REFUNDS_LINE } from "@saroh/pricing-catalog";
 import { Button } from "@saroh/ui/button";
 import {
@@ -220,6 +221,11 @@ export function ChangePlanDialog({
     }
 
     const code = coupon;
+    // A whole, valid GSTIN typed here is quoted with, so the launch offer shown is the one
+    // the bill will hold (once per GSTIN); a part-typed one is never sent. It re-quotes in
+    // place (not in `key`), so the details being typed stay open.
+    const typedGstin = details.gstin.trim().toUpperCase();
+    const gstin = typedGstin && !gstinProblem(typedGstin) ? typedGstin : "";
     const key = picked
         ? `${picked.planId}:${picked.cycle}:${code}:${autopay}:${attempt}`
         : "";
@@ -241,6 +247,7 @@ export function ChangePlanDialog({
             cycle: picked.cycle,
             coupon: code || undefined,
             autopay,
+            gstin: gstin || undefined,
         }).then((res) => {
             if (!live) return;
             if (res.ok) {
@@ -259,7 +266,7 @@ export function ChangePlanDialog({
         // onCouponRefused is the card's setter; a new one each render.
         // `key` stands for picked, code and attempt.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [key]);
+    }, [key, gstin]);
 
     // Saroh's own bills: the bill as the API froze or previewed it (U11).
     const tokenQuote =

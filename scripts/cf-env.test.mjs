@@ -177,3 +177,10 @@ test("saroh.in's release switches: on in dev, left out (off) in production", () 
         assert.equal(tech[name], undefined, `${name} in saroh.tech's production`);
     }
 });
+
+// A deploy's build fails without its catalogue (lib/plans.ts, CF_DEPLOY=1), and
+// each site must read its own edition's API (the API picks it by host).
+test("production builds of saroh.in and saroh.tech get their own edition's API", () => {
+    assert.equal(appVars("apps/saroh.in", "production").API_URL, "https://api.saroh.in");
+    assert.equal(appVars("apps/saroh.tech", "production").API_URL, "https://api.saroh.tech");
+});

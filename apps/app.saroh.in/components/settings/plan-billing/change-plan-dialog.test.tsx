@@ -375,6 +375,26 @@ describe("ChangePlanDialog: the registered address for Saroh's invoice (Rule 46(
         );
     });
 
+    it("quotes again with a whole, valid GSTIN, never a part-typed one", async () => {
+        const dialog = await open(
+            newPlan({
+                registeredAddress: false,
+                billingDetails: { missing: ["address", "state"], phone: false },
+            }),
+        );
+        type(field(dialog, "bill-gstin"), "29AAAAA0000A1Z");
+        await act(() => Promise.resolve());
+        const sent = quoteChangeAction.mock.calls.map(
+            (c) => (c[0] as { gstin?: string }).gstin,
+        );
+        expect(sent.filter(Boolean)).toEqual([]);
+        type(field(dialog, "bill-gstin"), "29AAAAA0000A1ZY");
+        await act(() => Promise.resolve());
+        expect(quoteChangeAction).toHaveBeenLastCalledWith(
+            expect.objectContaining({ gstin: "29AAAAA0000A1ZY" }),
+        );
+    });
+
     it("puts the API's refusal on the field it names", async () => {
         changePlanAction.mockResolvedValue({
             ok: false,

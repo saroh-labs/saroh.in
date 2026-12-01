@@ -316,6 +316,8 @@ function Field({
                 max={r.max}
                 value={Math.min(value, r.max)}
                 aria-label={words.label}
+                // Past the end the thumb sits at the end: say the real number, not the max.
+                aria-valuetext={String(value)}
                 onChange={(e) => onChange(Number(e.target.value))}
                 className="col-span-full hidden h-7 w-full accent-foreground min-[760px]:block"
             />

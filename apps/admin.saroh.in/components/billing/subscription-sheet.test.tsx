@@ -353,15 +353,15 @@ describe("SubscriptionSheet › Checkouts", () => {
         expect(screen.getByText(/Plan A/)).toBeTruthy();
     });
 
-    // Owner, 1 Dec 2026: a USD checkout read "₹120.00 before GST".
+    // Owner, 1 Dec 2026: a USD checkout read "₹90.00 before GST".
     const checkout = {
         id: "co_2",
         kind: "UPGRADE",
         status: "COMPLETED",
         cycle: "month",
         planName: "Plan C",
-        pricePaise: 12_000,
-        chargeNowPaise: 7_000,
+        pricePaise: 9_000,
+        chargeNowPaise: 4_000,
         provider: "STRIPE",
         providerSubscriptionId: "sub_Test456",
         startAt: null,
@@ -381,7 +381,7 @@ describe("SubscriptionSheet › Checkouts", () => {
                 checkouts: [checkout],
             }),
         });
-        expect(priceLine()).toBe("USD 120.00 · USD 70.00 charged at once");
+        expect(priceLine()).toBe("USD 90.00 · USD 40.00 charged at once");
         expect(priceLine()).not.toMatch(/₹|GST/);
     });
 
@@ -393,7 +393,7 @@ describe("SubscriptionSheet › Checkouts", () => {
                 checkouts: [{ ...checkout, provider: "RAZORPAY" }],
             }),
         });
-        expect(priceLine()).toBe("₹120.00 before GST · ₹70.00 charged at once");
+        expect(priceLine()).toBe("₹90.00 before GST · ₹40.00 charged at once");
     });
 
     it("says when there is no checkout yet", () => {

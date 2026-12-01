@@ -22,6 +22,7 @@ import { holdXactLock } from "../xact-lock";
 import type { BillInputsRequest } from "./bill-inputs";
 import { billInputsInTx } from "./bill-inputs";
 import { chargeInFlight } from "./bill-state";
+import { enqueueTokenSettleInTx } from "./token-job-queue";
 import type { BillCollectBy, ChargeKind, PayLinkReason } from "./values";
 import { billChargeKey } from "./values";
 
@@ -491,6 +492,28 @@ export async function reopenOnTimeInTx(
         where: free,
         data: { billId: bill.id },
     });
+    // The expiry failed this bill's autopay setup; paid on time, it waits again and is
+    // read at Razorpay now, so a confirmed token goes live rather than being ignored.
+    const setups = await tx.sarohMandate.findMany({
+        where: {
+            setupBillId: bill.id,
+            status: "FAILED",
+            failureReason: "setup_expired",
+        },
+        select: { id: true },
+    });
+    for (const m of setups) {
+        // One PENDING setup a business (SarohMandate_one_setup): a newer one wins.
+        const waiting = await tx.sarohMandate.count({
+            where: { organizationId: bill.organizationId, status: "PENDING" },
+        });
+        if (waiting > 0) break;
+        await tx.sarohMandate.update({
+            where: { id: m.id },
+            data: { status: "PENDING", failedAt: null, failureReason: null },
+        });
+        await enqueueTokenSettleInTx(tx, m.id, paidAt);
+    }
     return true;
 }
 

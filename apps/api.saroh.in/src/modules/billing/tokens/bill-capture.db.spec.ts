@@ -29,7 +29,7 @@ import { applyBillCaptureInTx, applyFreeBillInTx } from "./bill-capture";
 import type { BillInputsRequest } from "./bill-inputs";
 import { lapseDueBillInTx } from "./bill-to-pay";
 import type { ChooseCollection, FreezeResult } from "./bills";
-import { expireBillInTx, freezeBillInTx } from "./bills";
+import { expireBillInTx, freezeBillInTx, reopenOnTimeInTx } from "./bills";
 
 const NOW = new Date("2030-06-16T06:00:00Z");
 const OFFER = { offerId: "sample-launch", endsOn: "2030-08-01" };
@@ -947,5 +947,55 @@ describe("a capture after the bill was paid or its checkout ran out (review 1 De
                 chargeInFlightInTx(tx, b.organizationId),
             ),
         ).toBe(false);
+    });
+
+    it("an expired checkout paid on time: its autopay setup waits again and is read at Razorpay", async () => {
+        const { b, frozen } = await firstBill();
+        const mandate = await prisma.sarohMandate.create({
+            data: {
+                organizationId: b.organizationId,
+                provider: "RAZORPAY",
+                method: "UPI",
+                maxAmountPaise: 100_000,
+                currency: "INR",
+                frequency: "MONTHLY",
+                startAt: NOW,
+                setupExpiresAt: NOW,
+                setupBillId: frozen.bill.id,
+            },
+        });
+        await prisma.sarohCharge.update({
+            where: { id: frozen.charge!.id },
+            data: { kind: "SETUP", mandateId: mandate.id },
+        });
+        const ends = frozen.bill.expiresAt!;
+        await prisma.$transaction((tx) =>
+            expireBillInTx(tx, frozen.bill.id, new Date(ends.getTime() + 1)),
+        );
+        const expired = await prisma.sarohBill.findUniqueOrThrow({
+            where: { id: frozen.bill.id },
+        });
+        expect(
+            await prisma.$transaction((tx) =>
+                reopenOnTimeInTx(
+                    tx,
+                    expired,
+                    new Date(ends.getTime() - 60_000),
+                ),
+            ),
+        ).toBe(true);
+        expect(
+            await prisma.sarohMandate.findUniqueOrThrow({
+                where: { id: mandate.id },
+            }),
+        ).toMatchObject({ status: "PENDING", failureReason: null });
+        expect(
+            await prisma.job.count({
+                where: {
+                    type: "billing.token.expire",
+                    payload: { path: ["mandateId"], equals: mandate.id },
+                },
+            }),
+        ).toBe(1);
     });
 });

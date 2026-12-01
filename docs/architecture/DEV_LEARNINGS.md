@@ -7635,7 +7635,7 @@ object doesn't prove the read carries the field.
 
 ## Admin showed rupees and "before GST" for a dollar checkout (1 Dec 2026)
 
-**Symptom**: on Global's admin, Billing › Subscriptions › a business › Invoices, the invoices read "USD 70.00" and "USD 50.00" but the Checkouts under them read "₹120.00 before GST · ₹70.00 charged at once": the wrong currency, and a tax that an export doesn't carry.
+**Symptom**: on Global's admin, Billing › Subscriptions › a business › Invoices, the invoices read "USD 40.00" and "USD 30.00" but the Checkouts under them read "₹90.00 before GST · ₹40.00 charged at once": the wrong currency, and a tax that an export doesn't carry.
 **Cause**: admin's `formatPaise(paise, currency = "INR")` defaulted to rupees, so any caller without a currency in hand said rupees silently; "before GST" was written into the lines. A checkout, a refund and a double charge keep no currency of their own, and the API sent none with them. The same default reached the subscription list's last invoice, the Invoices totals, Record a refund ("in rupees"), the Overview's price and custom price, the custom-price offer ("(₹)"), the business's catalogue price and an autopay limit (`?? "INR"`).
 **Fix**: `formatPaise` takes a currency, no default, so every caller has to name one (team commission says rupees once, in `formatCommission`: only rupee invoices earn it). The API sends the money with what lacks it: the subscription sheet's `money` (the business's edition's, as the invoice writer decides it), `lastInvoice.currency`, the Invoices totals' `currency` (null when mixed) and `taxed`, the subscriptions summary's `tax`, the Overview's and the offer options' `money`, the business catalogue's `currency`/`tax`, and the autopay mandate's own `currency`. Tax words follow the money: `beforeTax(tax)`; an export invoice's tax cell says "No tax". `pnpm run check:admin-money` refuses "₹" or "in rupees" written into admin outside the formatting helpers.
 **Rule**: money is shown in the currency it was charged in, from the data (the row's own currency, else the business's from the API, else the catalogue's), never the console's edition or a default. Tax words ("before GST", "+ GST", "GSTIN") show only where that money has GST.
@@ -7647,4 +7647,12 @@ object doesn't prove the read carries the field.
 **Cause**: one push deploys the API and the frontends in parallel. saroh.tech built while the API restarted; every `GET /public/pricing` timed out, and `readPricing` fell back to Free's general lines with a warning by design, so the deploy succeeded. saroh.in already retried and failed in that case; saroh.tech did not, and the Global dev workflow didn't set `CF_DEPLOY`.
 **Fix**: a saroh.tech deploy's build (`CF_DEPLOY=1`, now set in `deploy-global-dev.yml` as production already was) retries the read for about a minute (`withBuildRetries`, moved to `@saroh/marketing/build-retry`) and then fails; a 404 is no fallback there. Local builds still fall back.
 **Rule**: a static site that reads the API at build must fail its deploy, not publish a fallback, when the read fails. A green deploy means the pricing is in it.
+**Category**: devops · `saroh.tech` · deploy
+
+## saroh.tech's production deploy would fail on the next release (1 Dec 2026, caught in review)
+
+**Symptom**: none yet: the pre-release review found that the next push to main would fail saroh.tech's production deploy with "API_URL is unset in a deploy".
+**Cause**: the fix above made a saroh.tech deploy fail without its catalogue, but its production `vars` never had `API_URL`; until then a missing one quietly showed Free's general lines. Only Global dev's settings (`cf-global-dev.mjs`) set it, so the change was proved on dev only.
+**Fix**: `API_URL: https://api.saroh.tech` in saroh.tech's `env.production.vars` (never api.saroh.in: the API picks the edition by host). `scripts/cf-env.test.mjs` checks that both marketing sites' production builds name their own edition's API.
+**Rule**: a deploy check that fails on a missing setting needs that setting in every environment it deploys to, with a test reading the production config, before it merges.
 **Category**: devops · `saroh.tech` · deploy

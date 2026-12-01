@@ -288,6 +288,17 @@ describe("quote: the six outcomes", () => {
     });
 });
 
+describe("quote: yearly, GST included", () => {
+    it("says a whole amount a month, with no paise, and the saving rounded down", () => {
+        const q = quote(model(), at({ bookings: 85 }), {
+            yearly: true,
+            withTax: true,
+        });
+        expect(q.then).toMatch(/^₹[\d,]+ a month, paid once for the year/);
+        expect(q.then).not.toMatch(/\.\d\d a month/);
+    });
+});
+
 describe("quote: yearly, no offer, Global", () => {
     it("pays the year once, packs at the offer price", () => {
         const q = quote(model(), at({ bookings: 85 }), {
