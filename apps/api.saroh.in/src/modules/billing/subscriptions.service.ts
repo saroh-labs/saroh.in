@@ -11,7 +11,7 @@ export type SubscriptionWithPlan = Subscription & { plan: Plan };
 
 /** What the retired writes answer: where a plan is changed now. */
 export const RETIRED_BILLING_WRITE =
-    "This way of changing the plan was retired. Change it in Settings › Plan (POST …/billing/change-plan).";
+    "This way of changing the plan was retired. Change it in Settings › Plan and billing (POST …/billing/change-plan).";
 
 /**
  * An Organization's subscription to a Saroh plan (S7-005): the read.
