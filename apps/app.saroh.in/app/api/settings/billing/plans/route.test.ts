@@ -118,6 +118,7 @@ describe("Change plan's read route", () => {
                 "currentPlan",
                 "cycle",
                 "kind",
+                "offerRefused",
                 "pending",
                 "rows",
                 "yearly",
