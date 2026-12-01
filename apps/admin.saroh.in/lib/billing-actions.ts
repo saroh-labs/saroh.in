@@ -40,6 +40,23 @@ export async function resolveBillingActionAction(
     );
 }
 
+/** Issue the invoice Saroh held back for a Needs-action row's payment. */
+export async function issueInvoiceAction(
+    input: OperatorInput & { id: string },
+) {
+    const { id, ...body } = input;
+    return write<{
+        ok: true;
+        changed: boolean;
+        invoiceId: string;
+        number: string;
+    }>(
+        `/billing/actions/${encodeURIComponent(id)}/issue-invoice`,
+        body,
+        "Could not issue the invoice.",
+    );
+}
+
 /** End a business's autopay, keeping its paid period. */
 export async function endAutopayAction(
     input: OperatorInput & { subscriptionId: string },

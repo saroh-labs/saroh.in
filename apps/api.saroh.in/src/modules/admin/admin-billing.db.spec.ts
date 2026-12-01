@@ -76,6 +76,7 @@ import { PlatformPermissionGuard } from "../../common/guards/platform-permission
 import { IdempotencyService } from "../../common/idempotency/idempotency.service";
 import { validationPipeOptions } from "../../common/validation";
 import { CheckoutService } from "../billing/checkout.service";
+import { BILLING_PROVIDER_FACTORY } from "../billing/providers/billing-provider.port";
 import { SarohInvoicesService } from "../billing/saroh-invoices.service";
 import { AdminAccessService } from "./admin-access.service";
 import { AdminAuditService } from "./admin-audit.service";
@@ -184,6 +185,8 @@ beforeAll(async () => {
             IdempotencyService,
             // The queue's reads never reach the checkout.
             { provide: CheckoutService, useValue: {} },
+            { provide: BILLING_PROVIDER_FACTORY, useValue: {} },
+            { provide: SarohInvoicesService, useValue: {} },
             AdminAuditService,
             AdminAccessService,
             PlatformAdminGuard,

@@ -99,6 +99,7 @@ import {
 import { DoubleChargeRefundHandler } from "../billing/double-charge-refund.job";
 import { PlansService } from "../billing/plans.service";
 import { BILLING_PROVIDER_CANCEL_TYPE } from "../billing/provider-cancel.job";
+import { BILLING_PROVIDER_FACTORY } from "../billing/providers/billing-provider.port";
 import {
     FakeBillingProvider,
     FakeBillingProviderFactory,
@@ -280,6 +281,11 @@ beforeAll(async () => {
             AdminAccessService,
             IdempotencyService,
             { provide: CheckoutService, useValue: checkout },
+            { provide: BILLING_PROVIDER_FACTORY, useValue: factory },
+            {
+                provide: SarohInvoicesService,
+                useValue: new SarohInvoicesService(SELLER),
+            },
             PlatformAdminGuard,
             PlatformPermissionGuard,
             OrganizationAccessSessionGuard,

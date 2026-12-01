@@ -113,6 +113,50 @@ export async function capturedFactsOf(
     return { facts, method, paidAt: createdAt };
 }
 
+/**
+ * What Razorpay says paid an order, read as the reconcile reads it (the
+ * order, then its payment's facts), outside any transaction. Null while
+ * nothing has paid it. Throws as the provider does.
+ */
+export async function capturedOrderOf(
+    tokens: Pick<BillingTokenCapability, "findCharge" | "paymentFacts">,
+    order: {
+        organizationId: string;
+        providerOrderId: string;
+        /** Saroh's, for an order whose currency Razorpay didn't say. */
+        currency: string;
+        method: string | null;
+    },
+    now: Date,
+    via: CapturedPayment["via"],
+): Promise<CapturedPayment | null> {
+    const found = await tokens.findCharge({
+        organizationId: order.organizationId,
+        providerOrderId: order.providerOrderId,
+    });
+    const paymentId = found.providerPaymentId;
+    const amountPaise = found.amountPaise;
+    if (
+        found.status !== "SUCCEEDED" ||
+        !paymentId ||
+        typeof amountPaise !== "number"
+    ) {
+        return null;
+    }
+    const read = await capturedFactsOf(tokens, order.organizationId, paymentId);
+    return {
+        providerOrderId: order.providerOrderId,
+        providerPaymentId: paymentId,
+        amountPaise,
+        currency: found.currency ?? order.currency,
+        capturedAt: now,
+        paidAt: read.paidAt,
+        method: read.method ?? order.method,
+        via,
+        facts: read.facts,
+    };
+}
+
 /** Apply one captured payment to the bill its order was made for. */
 export async function applyBillCaptureInTx(
     tx: Tx,

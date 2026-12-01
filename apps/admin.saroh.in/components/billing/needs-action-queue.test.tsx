@@ -17,6 +17,7 @@ import type {
 
 const actions = vi.hoisted(() => ({
     resolveBillingActionAction: vi.fn(),
+    issueInvoiceAction: vi.fn(),
     recheckRefundAction: vi.fn(),
     retryBillingJobAction: vi.fn(),
     endAutopayAction: vi.fn(),
@@ -123,6 +124,87 @@ describe("Needs action (R28)", () => {
         ).toBeNull();
         expect(
             screen.queryByRole("button", { name: "Check the refund again" }),
+        ).toBeNull();
+    });
+
+    it("offers Issue the invoice on an export invoice held back, with a reason, through the API", async () => {
+        actions.issueInvoiceAction.mockResolvedValue({
+            ok: true,
+            data: {
+                ok: true,
+                changed: true,
+                invoiceId: "inv_1",
+                number: "TX/26-27/0001",
+            },
+        });
+        queue({
+            items: [
+                action({
+                    code: "saroh_export_invoice_unset",
+                    refs: {
+                        chargeKey: "upgrade:chk_1",
+                        providerPaymentId: "pay_Abc123XYZ",
+                    },
+                }),
+            ],
+        });
+        const row = screen.getByRole("list", { name: "Needs action" });
+        expect(
+            within(row).getByText("Export invoice not written"),
+        ).toBeTruthy();
+        fireEvent.click(
+            within(row).getByRole("button", { name: "Issue the invoice" }),
+        );
+        const dialog = await screen.findByRole("dialog");
+        expect(
+            within(dialog).getByText(/emails it to the business/),
+        ).toBeTruthy();
+        fireEvent.change(within(dialog).getByRole("textbox"), {
+            target: { value: "Export settings set on the API" },
+        });
+        fireEvent.click(
+            within(dialog).getByRole("button", { name: "Issue the invoice" }),
+        );
+        await waitFor(() =>
+            expect(actions.issueInvoiceAction).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    id: "act_1",
+                    reason: "Export settings set on the API",
+                }),
+            ),
+        );
+    });
+
+    it("shows the API's refusal when the invoice still can't be issued", async () => {
+        actions.issueInvoiceAction.mockResolvedValue({
+            ok: false,
+            error: "The export invoice settings still aren't set.",
+        });
+        queue({ items: [action({ code: "saroh_export_invoice_unset" })] });
+        fireEvent.click(
+            screen.getByRole("button", { name: "Issue the invoice" }),
+        );
+        const dialog = await screen.findByRole("dialog");
+        fireEvent.change(within(dialog).getByRole("textbox"), {
+            target: { value: "Tried too early" },
+        });
+        fireEvent.click(
+            within(dialog).getByRole("button", { name: "Issue the invoice" }),
+        );
+        expect(
+            await within(dialog).findByText(
+                "The export invoice settings still aren't set.",
+            ),
+        ).toBeTruthy();
+    });
+
+    it("offers no Issue the invoice without saroh-billing:act", () => {
+        queue({
+            items: [action({ code: "saroh_export_invoice_unset" })],
+            canAct: false,
+        });
+        expect(
+            screen.queryByRole("button", { name: "Issue the invoice" }),
         ).toBeNull();
     });
 

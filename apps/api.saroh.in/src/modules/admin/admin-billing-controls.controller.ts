@@ -67,6 +67,19 @@ export class AdminBillingControlsController {
         );
     }
 
+    /** Issue the invoice a refused charge is owed (`issue-invoice.ts`). */
+    @Post("billing/actions/:actionId/issue-invoice")
+    @RequireAdminPermission(AdminPermission.SarohBillingAct)
+    issueInvoice(
+        @PlatformAdminContext() staff: PlatformAdminInfo,
+        @Param("actionId") actionId: string,
+        @Body() dto: OperatorReasonDto,
+    ) {
+        return this.once("billing.invoice.issue", staff, actionId, dto, () =>
+            this.actions.issueInvoice(staff, actionId, dto.reason),
+        );
+    }
+
     @Get("billing/events")
     @RequireAdminPermission(AdminPermission.SarohBillingRead)
     async listEvents(

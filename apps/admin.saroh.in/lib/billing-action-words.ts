@@ -182,6 +182,8 @@ export type ActionFix =
     | { kind: "razorpay"; label: string; ref: string }
     | { kind: "subscription"; label: string }
     | { kind: "invoice"; label: string }
+    /** Issue the invoice Saroh held back, once what held it is fixed (1 Dec 2026). */
+    | { kind: "issue"; label: string }
     | { kind: "resolve"; label: string };
 
 export type ActionTone = "danger" | "warning" | "neutral";
@@ -319,12 +321,9 @@ const ACTION_WORDS: Record<BillingActionCode, ActionWords> = {
     },
     saroh_export_invoice_unset: {
         label: "Export invoice not written",
-        what: "A Global payment was taken, but its invoice wasn't written: the export series' prefix or the LUT note isn't set on the API.",
+        what: "A Global payment was taken, but its invoice wasn't written: the export series' prefix or the LUT note wasn't set on the API when they paid.",
         tone: "warning",
-        fix: {
-            kind: "resolve",
-            label: "Set them, issue it, then mark resolved",
-        },
+        fix: { kind: "issue", label: "Issue the invoice" },
     },
     commission_line_failed: {
         label: "Commission not worked out",

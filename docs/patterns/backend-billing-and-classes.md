@@ -725,7 +725,15 @@ Rules and edge cases in `PRICING_ROLLOUT.md` › "During the first month".
   (`providerAmountPaise`, `invoice-amount.ts`); a total that differs is
   raised. Operators act with `saroh-billing:act` (end autopay the
   business's own way, re-check a refund, re-sync the customer, record a
-  refund, mark resolved), never by editing an invoice.
+  refund, issue an invoice Saroh held back, mark resolved), never by
+  editing an invoice. A Needs-action row that tells staff to do something
+  needs a tool that does it: an export invoice held back for unset
+  settings (`saroh_export_invoice_unset`) is issued from its row (`POST
+/admin/billing/actions/:id/issue-invoice`, `billing/issue-invoice.ts`),
+  which re-runs the path that refused it (`invoiceCheckoutChargeInTx` for a
+  plan paid by order, `applyBillCaptureInTx` for a Saroh bill) on
+  Razorpay's own word on the payment, resolves the row and writes the
+  ledger in one transaction; once per charge key.
 - A refused provider cancel is never taken as settled
   (`provider-cancel.job.ts`).
 - A checkout lapses at its start date (`checkoutExpiresAt`) and tells the
@@ -783,7 +791,8 @@ then Free. Its invoice is an export (`taxType` EXPORT): no tax, its own
 series (`SAROH_INVOICE_PREFIX_GLOBAL`), the LUT note from
 `SAROH_EXPORT_LUT`, the rupee base stored and not printed. A payment in
 another currency, a Global plan paid with an Indian card, or an export
-without its settings writes no invoice and raises Needs action. Commission
+without its settings writes no invoice and raises Needs action; the last
+is issued from its row once the settings are set (Issue the invoice). Commission
 skips invoices not in rupees.
 
 ## Commission on Saroh's payments — **Current** (DEC-169, admin console U21)

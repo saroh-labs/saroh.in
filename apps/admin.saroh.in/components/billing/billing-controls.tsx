@@ -7,6 +7,7 @@ import { useId } from "react";
 import { rupeesToPaise } from "@/lib/billing-action-words";
 import {
     endAutopayAction,
+    issueInvoiceAction,
     recheckRefundAction,
     recordRefundAction,
     resolveBillingActionAction,
@@ -49,6 +50,27 @@ export function ResolveAction({ id, label }: { id: string; label: string }) {
             reasonLabel="What was done (kept in the audit trail)"
             onSubmit={({ reason, idempotencyKey }) =>
                 resolveBillingActionAction({ id, reason, idempotencyKey })
+            }
+        />
+    );
+}
+
+/**
+ * Issue the invoice Saroh held back for a payment (1 Dec 2026): the API
+ * reads the payment from Razorpay again, writes and emails the invoice,
+ * and resolves the row; it says why when it still can't.
+ */
+export function IssueInvoice({ id, onDone }: { id: string; onDone?: OnDone }) {
+    return (
+        <OperatorDialog
+            trigger="Issue the invoice"
+            triggerVariant="outline"
+            title="Issue the invoice"
+            effect="Saroh checks the payment with Razorpay, writes the invoice it held back and emails it to the business, as it would have when they paid. This row is then resolved with your reason. Issuing it twice writes nothing new."
+            submitLabel="Issue the invoice"
+            reasonLabel="What was fixed (kept in the audit trail)"
+            onSubmit={({ reason, idempotencyKey }) =>
+                then(issueInvoiceAction({ id, reason, idempotencyKey }), onDone)
             }
         />
     );
