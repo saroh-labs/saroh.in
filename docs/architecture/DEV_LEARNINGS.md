@@ -7560,3 +7560,10 @@ object doesn't prove the read carries the field.
 - **Cause:** `period-bill` capped the coupon only at the line and never prorated it, unlike the launch offer; the older lifecycle writes never got `assertNotOwnBusiness` when the newer billing writes did.
 - **Fix:** the coupon takes only the months left to `endsOn`, prorated on a yearly in-year change; the guard is on every one of those writes.
 - **Rule:** any money or plan write in admin calls `assertNotOwnBusiness`; a discount on a CHANGE bill is bounded by what is left of its window. `backend-auth-and-access.md`, `backend-billing-and-classes.md`.
+## Global's Home card linked to a help page that 404s (1 Dec 2026)
+
+**Symptom**: on Global, Home's "The menu has moved" card linked to saroh.tech/help/where-things-are-in-the-menu, a 404. The card is also for people who knew the old menu, which Global never had.
+**Cause**: `helpArticleUrl` built every link as the edition's site plus `/help/<slug>`, but the slug list was India's (`apps/saroh.in/content/help`); saroh.tech publishes its own, smaller set. The `new-menu` moment was open to every business.
+**Fix**: `EDITION_HELP_SLUGS` in `lib/help/links.ts` lists each edition's slugs; `helpArticleUrl` returns null for one the edition lacks and callers fall back to the Help home or leave the row out. `new-menu` is for India's businesses made before 26 Nov 2026 (the API's membership list now carries `createdAt`). `links.test.ts` reads both sites' content and fails on a slug one doesn't publish.
+**Rule**: a help link is built per edition and checked against that edition's site. A new in-app help link goes through `helpArticleUrl`, never a typed `/help/...` URL.
+**Category**: frontend · `app.saroh.in`

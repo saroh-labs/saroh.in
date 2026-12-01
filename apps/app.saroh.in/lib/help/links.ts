@@ -1,4 +1,5 @@
-import { docsUrlOf } from "@saroh/edition";
+import type { Edition } from "@saroh/edition";
+import { docsUrlOf, siteUrlOf } from "@saroh/edition";
 import { SAROH_SITE_URL } from "@saroh/ui/lib/saroh-links";
 
 import { EDITION } from "@/lib/edition";
@@ -122,6 +123,28 @@ export const LINKED_HELP_ARTICLES = HELP_ARTICLES.filter(
 export type HelpArticle = (typeof HELP_ARTICLES)[number]["slug"];
 
 /**
+ * Which articles each edition's site publishes. Help is per edition: saroh.in
+ * has the articles above, saroh.tech its own smaller set
+ * (`apps/saroh.tech/content/help.ts`), so a slug is linked only where its
+ * site has it, or the link 404s. `links.test.ts` checks both lists against
+ * the sites' content.
+ */
+export const EDITION_HELP_SLUGS: Record<Edition, ReadonlySet<string>> = {
+    INDIA: new Set(HELP_ARTICLES.map((a) => a.slug)),
+    GLOBAL: new Set([
+        "create-your-business",
+        "add-your-first-product",
+        "add-sizes-and-options",
+        "count-and-move-stock",
+        "take-your-first-order",
+        "make-your-link-look-right-when-shared",
+        "connect-claude",
+        "connect-chatgpt",
+        "share-a-post",
+    ]),
+};
+
+/**
  * Where each old topic goes once Help has moved: the new article that
  * answers it, or null for the Help home where no one article does (those
  * old pages covered several jobs).
@@ -138,23 +161,38 @@ export const TOPIC_ARTICLE: Record<HelpTopic, HelpArticle | null> = {
 };
 
 /** The help home: the old site until Help moves, saroh.in/help after. */
-export function helpHomeUrl(now: Date = new Date()): string {
-    return helpHasMoved(now) ? `${MARKETING_URL}/help` : HELP_URL;
+export function helpHomeUrl(
+    now: Date = new Date(),
+    edition: Edition = EDITION,
+): string {
+    return helpHasMoved(now) ? `${siteUrlOf(edition)}/help` : HELP_URL;
 }
 
-/** A new article on saroh.in/help. Only meaningful once Help has moved. */
-export function helpArticleUrl(slug: HelpArticle): string {
-    return `${MARKETING_URL}/help/${slug}`;
+/**
+ * An article on this edition's /help, or null where its site has no such
+ * article: callers show no link (or the Help home) rather than a 404.
+ */
+export function helpArticleUrl(
+    slug: HelpArticle,
+    edition: Edition = EDITION,
+): string | null {
+    if (!EDITION_HELP_SLUGS[edition].has(slug)) return null;
+    return `${siteUrlOf(edition)}/help/${slug}`;
 }
 
 /**
  * `HelpTopic` only — deliberately not `HelpTopic | string`, which collapses to
  * `string` and throws away the whole point of naming the slugs.
  */
-export function helpUrl(topic: HelpTopic, now: Date = new Date()): string {
+export function helpUrl(
+    topic: HelpTopic,
+    now: Date = new Date(),
+    edition: Edition = EDITION,
+): string {
     if (!helpHasMoved(now)) return `${HELP_URL}/${topic}`;
     const article = TOPIC_ARTICLE[topic];
-    return article ? helpArticleUrl(article) : helpHomeUrl(now);
+    const url = article ? helpArticleUrl(article, edition) : null;
+    return url ?? helpHomeUrl(now, edition);
 }
 
 /** The edition's public API docs — a different audience and a different site. */

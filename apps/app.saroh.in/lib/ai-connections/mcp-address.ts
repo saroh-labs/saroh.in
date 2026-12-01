@@ -1,5 +1,5 @@
 import { env } from "@/env";
-import { MARKETING_URL } from "@/lib/help/links";
+import { helpArticleUrl, helpHomeUrl } from "@/lib/help/links";
 
 /**
  * The MCP server's address for this deployment (plan 2026-11-10-001, R1):
@@ -33,7 +33,8 @@ export const CONNECT_IN = {
 } as const;
 
 /** The help article that walks through every other app, one anchor each. */
-const OTHER_APPS_HELP = `${MARKETING_URL}/help/connect-other-ai-apps`;
+const OTHER_APPS_HELP =
+    helpArticleUrl("connect-other-ai-apps") ?? helpHomeUrl();
 
 export interface AiAppEntry {
     key: string;

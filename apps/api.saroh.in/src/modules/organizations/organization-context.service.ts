@@ -45,6 +45,8 @@ export interface UserOrganization {
      * listed: its people can't open it (#921).
      */
     lifecycleStatus: string;
+    /** When the business was made (ISO), so the app can tell who knew an older menu. */
+    createdAt: string;
     /** Which edition it runs under: each edition's app lists only its own. */
     edition: Edition;
     /** The one a Global business chose at setup; null otherwise. */
@@ -220,6 +222,7 @@ export class OrganizationContextService {
                         name: true,
                         slug: true,
                         lifecycleStatus: true,
+                        createdAt: true,
                         kind: true,
                         trade: true,
                         tradeOther: true,
@@ -304,6 +307,7 @@ export class OrganizationContextService {
                     ),
                 ],
                 lifecycleStatus: membership.organization.lifecycleStatus,
+                createdAt: membership.organization.createdAt.toISOString(),
                 edition: membership.organization.edition,
                 currency: membership.organization.currency,
                 kind: kindRead(membership.organization.kind),

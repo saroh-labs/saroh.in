@@ -157,11 +157,17 @@ function helpItems(now: Date): { key: string; label: string; href: string }[] {
         }));
     }
     return [
-        ...LINKED_HELP_ARTICLES.map((a) => ({
-            key: a.slug,
-            label: `Help: ${a.title.charAt(0).toLowerCase()}${a.title.slice(1)}`,
-            href: helpArticleUrl(a.slug),
-        })),
+        ...LINKED_HELP_ARTICLES.flatMap((a) => {
+            const href = helpArticleUrl(a.slug);
+            if (!href) return [];
+            return [
+                {
+                    key: a.slug,
+                    label: `Help: ${a.title.charAt(0).toLowerCase()}${a.title.slice(1)}`,
+                    href,
+                },
+            ];
+        }),
         { key: "all", label: "Help: all articles", href: helpHomeUrl(now) },
     ];
 }
