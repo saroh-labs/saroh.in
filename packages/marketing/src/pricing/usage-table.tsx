@@ -2,7 +2,12 @@ import { Fragment } from "react";
 
 import { Section } from "../sections/section";
 import { PlanTable } from "./plan-table";
-import type { PlanCardView, UsageView } from "./pricing-model";
+import type {
+    PacksView,
+    PlanCardView,
+    UsageCell,
+    UsageView,
+} from "./pricing-model";
 import { NOT_INCLUDED } from "./pricing-model";
 
 /**
@@ -29,8 +34,8 @@ export function UsageTable({
             titleId="usage-title"
             title={title}
             lead={lead}
-            size="sm"
-            className="grid scroll-mt-6 gap-[18px] pt-[110px]"
+            size="kit-h2"
+            className="grid scroll-mt-6 gap-6 pt-[72px] min-[760px]:pt-[120px]"
         >
             <PlanTable
                 label="Usage table"
@@ -50,7 +55,17 @@ export function UsageTable({
                     </>
                 )}
                 cell={(c) =>
-                    c === NOT_INCLUDED ? (
+                    typeof c !== "string" ? (
+                        <>
+                            {c.lead}
+                            <s className="text-muted-foreground">
+                                <span className="sr-only">Regular price </span>
+                                {c.was}
+                            </s>{" "}
+                            {c.now}
+                            {c.tail}
+                        </>
+                    ) : c === NOT_INCLUDED ? (
                         <Fragment>
                             <span aria-hidden className="text-mk-on-ink-muted">
                                 —
@@ -62,8 +77,92 @@ export function UsageTable({
                     )
                 }
             />
-            <ul className="m-0 grid list-disc gap-1.5 pl-5 text-mk-note text-muted-foreground marker:text-mk-on-ink-muted">
+            <ul className="m-0 -mt-2.5 grid list-disc gap-1.5 pl-5 text-mk-note text-muted-foreground marker:text-mk-on-ink-muted">
                 {usage.notes.map((n) => (
+                    <li key={n}>{n}</li>
+                ))}
+            </ul>
+        </Section>
+    );
+}
+
+/** A usage cell's words, the regular price struck before the offer's. */
+function UsageCellText({ c }: { c: UsageCell }) {
+    if (typeof c !== "string") {
+        return (
+            <>
+                {c.lead}
+                <span className="font-semibold text-foreground">
+                    {c.now}
+                </span>{" "}
+                <s className="text-muted-foreground">
+                    <span className="sr-only">Regular price </span>
+                    {c.was}
+                </s>
+                {c.tail}
+            </>
+        );
+    }
+    if (c === NOT_INCLUDED) {
+        return (
+            <>
+                <span aria-hidden className="text-mk-on-ink-muted">
+                    —
+                </span>
+                <span className="sr-only">{c}</span>
+            </>
+        );
+    }
+    return <>{c}</>;
+}
+
+/**
+ * "Past your allowance" as the PRP board draws it: "Packs, a month", one
+ * row per pack, a column per paid plan with something to add ("On Grow, a
+ * month + GST"), the offer price before the struck regular one, then its
+ * notes. Not drawn when nothing can be added.
+ */
+export function PacksTable({
+    packs,
+    title,
+}: {
+    packs: PacksView | null | undefined;
+    title: string;
+}) {
+    if (!packs) return null;
+    const cols: PlanCardView[] = packs.cols.map((c) => ({
+        id: c.id,
+        name: `On ${c.name}`,
+        tagline: "",
+        featured: c.featured,
+        price: packs.per,
+        per: "",
+        sub: "",
+        cta: { plan: c.id, planName: c.name, paid: true, cycle: "month" },
+        lead: "",
+        trial: "",
+        lines: [],
+    }));
+    return (
+        <Section
+            id="usage"
+            titleId="usage-title"
+            title={title}
+            lead={packs.lead}
+            size="kit-h2"
+            className="grid scroll-mt-6 gap-6 pt-[72px] min-[760px]:pt-[120px]"
+        >
+            <PlanTable
+                label="Packs, a month"
+                caption="Packs, a month"
+                corner="Pack"
+                plans={cols}
+                rows={packs.rows.map((r) => ({ kind: "line" as const, ...r }))}
+                head={(r) => r.label}
+                cell={(c) => <UsageCellText c={c} />}
+            />
+            <ul className="m-0 -mt-2.5 grid list-disc gap-1.5 pl-5 text-mk-note text-muted-foreground marker:text-mk-on-ink-muted">
+                {packs.notes.map((n) => (
                     <li key={n}>{n}</li>
                 ))}
             </ul>

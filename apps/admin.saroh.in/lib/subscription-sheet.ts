@@ -9,7 +9,7 @@
  */
 
 import type { SarohSubscriptionDetail } from "./billing-words";
-import { formatPaise, istDate } from "./billing-words";
+import { beforeTax, formatPaise, istDate } from "./billing-words";
 
 // ── Tabs ─────────────────────────────────────────────────────────────────
 
@@ -122,7 +122,7 @@ export function problemOf(detail: SarohSubscriptionDetail): Problem | null {
     if (owed) {
         const amount =
             owed.amountPaise !== null
-                ? `${formatPaise(owed.amountPaise)} `
+                ? `${formatPaise(owed.amountPaise, detail.money.currency)} `
                 : "";
         return {
             title: "A double charge is owed a refund",
@@ -163,7 +163,7 @@ export function failedCharges(events: SarohSubscriptionDetail["events"]): {
 
 // ── Summary facts ────────────────────────────────────────────────────────
 
-/** "₹999.00 a month before GST", or the custom price with its end. */
+/** "₹999.00 a month before GST" ("USD 70.00 a month" with no tax), or the custom price with its end. */
 export function priceLine(detail: SarohSubscriptionDetail): string {
     const { price, subscription } = detail;
     const per = subscription.billingCycle === "year" ? "a year" : "a month";
@@ -173,7 +173,7 @@ export function priceLine(detail: SarohSubscriptionDetail): string {
             : "";
         return `${formatPaise(price.customPaise, price.currency)} a month, custom${until} (list ${formatPaise(price.listPaise, price.currency)})`;
     }
-    return `${formatPaise(price.listPaise, price.currency)} ${per} before GST`;
+    return `${formatPaise(price.listPaise, price.currency)} ${per}${beforeTax(detail.money.tax)}`;
 }
 
 /** The autopay, and when it runs out. */

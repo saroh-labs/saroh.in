@@ -12,6 +12,7 @@ import { SettingsSectionError } from "@/components/settings/page/settings-sectio
 import { PageLoading } from "@/components/shared/page/page-loading";
 import { ReadOnlyNote } from "@/components/shared/states/read-only-note";
 import { whoCanChange } from "@/components/shared/states/who-can-change";
+import { useOrgIdOrNull } from "@/lib/query/org";
 import type { PlansScreen } from "@/lib/saroh-billing/queries";
 import { usePlansScreen } from "@/lib/saroh-billing/use-billing";
 
@@ -76,6 +77,7 @@ export function ChangePlanView({
     screen: PlansScreen | undefined;
     canChange: boolean;
 }) {
+    const orgId = useOrgIdOrNull();
     if (p?.kind === "denied") return <ChangePlanDenied canChange={canChange} />;
     return (
         <SettingsPanel header={<ChangePlanHeader canChange={canChange} />}>
@@ -91,10 +93,15 @@ export function ChangePlanView({
                         <CheckoutPending pending={p.pending} />
                     ) : null}
                     <PlanChooser
+                        // A fresh picker per business: details kept after
+                        // Escape (DEC-285) and a coupon never follow the
+                        // person into another business.
+                        key={orgId ?? "none"}
                         rows={p.rows}
                         yearly={p.yearly}
                         initialCycle={p.cycle}
                         currentPlan={p.currentPlan}
+                        offerRefused={p.offerRefused}
                         canChange={canChange}
                     />
                 </div>

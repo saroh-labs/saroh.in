@@ -10,7 +10,7 @@ import { NextResponse } from "next/server";
 import {
     defaultDestination,
     SIGNED_OUT_PAGES,
-    signedInDestination,
+    signedInLanding,
 } from "@/lib/return-to";
 
 import cspSources from "./csp-sources.cjs";
@@ -33,17 +33,14 @@ async function proxy(req: NextRequest) {
     );
 
     // Someone already signed in has no use for the sign-in pages: send them
-    // where their link was going, else to Saroh itself, whose front door
-    // sorts out setup, Home or which business. Validate against api (auth
-    // lives there now).
+    // where their link was going, else to the plan they picked on saroh.in,
+    // else to Saroh itself, whose front door sorts out setup, Home or which
+    // business. Validate against api (auth lives there now).
     if (isOnAuthRoute && sessionCookie) {
         const session = await getServerSession(req.headers);
         if (session?.user) {
             return NextResponse.redirect(
-                new URL(
-                    signedInDestination(nextUrl.searchParams.get("redirect")),
-                    req.url,
-                ),
+                new URL(signedInLanding(nextUrl.searchParams), req.url),
             );
         }
     }

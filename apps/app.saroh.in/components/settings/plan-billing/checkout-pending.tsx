@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 
 import { ViewerDate } from "@/components/shared/dates/viewer-date";
 import type { PendingCheckout } from "@/lib/saroh-billing/plan-view";
+import type { WindowReturn } from "@/lib/saroh-billing/razorpay-window";
 import { openRazorpayWindow } from "@/lib/saroh-billing/razorpay-window";
 
 import { runAction } from "@/lib/api/run-action";
@@ -21,8 +22,19 @@ import { useCheckoutConfirm } from "./use-checkout-confirm";
  * hasn't brought yet still moves the plan. It never offers to start again
  * (a second mandate): "Continue payment" reopens the same one.
  */
+/** A pack's payment declined: nothing to choose again (as the Add-ons card says it). */
+const PACKS_FAILED = {
+    lead: "The payment for your packs didn't go through, so nothing changed.",
+    detail: "Add them again to try once more.",
+};
+
 export function CheckoutPending({ pending }: { pending: PendingCheckout }) {
-    const { phase, confirm } = useCheckoutConfirm(pending.planName);
+    // Packs for the plan it's on are never "a move to" it.
+    const what = pending.addons ? "your packs" : pending.planName;
+    const { phase, confirm } = useCheckoutConfirm(
+        what,
+        pending.addons ? PACKS_FAILED : undefined,
+    );
     const [opening, setOpening] = useState(false);
 
     useEffect(() => {
@@ -34,12 +46,20 @@ export function CheckoutPending({ pending }: { pending: PendingCheckout }) {
     async function resume() {
         const handoff = pending.handoff;
         if (!handoff) return;
+        let returned: WindowReturn | undefined;
         const outcome = await runAction(
-            () => openRazorpayWindow(handoff, pending.planName),
+            () =>
+                openRazorpayWindow(
+                    handoff,
+                    pending.addons ? "Packs" : pending.planName,
+                    (r) => {
+                        returned = r;
+                    },
+                ),
             { setBusy: setOpening },
         );
         if (!outcome) return;
-        if (outcome === "paid") await confirm(8);
+        if (outcome === "paid") await confirm(8, undefined, returned);
         else if (outcome === "unavailable") {
             showError(
                 "Razorpay's payment window couldn't open.",
@@ -66,16 +86,16 @@ export function CheckoutPending({ pending }: { pending: PendingCheckout }) {
                     )}
                     {checking ? (
                         <span>
-                            Checking your payment for {pending.planName} with
-                            Razorpay…
+                            Checking your payment for {what} with Razorpay…
                         </span>
                     ) : (
                         <span>
-                            Your move to {pending.planName} is waiting for its
-                            payment. If you&apos;ve just paid, it can take a
-                            minute to reach us, and you don&apos;t need to pay
-                            again. It lapses on{" "}
-                            <ViewerDate iso={pending.expiresAt} />.
+                            {pending.addons
+                                ? "Your packs are waiting for their payment."
+                                : `Your move to ${pending.planName} is waiting for its payment.`}{" "}
+                            If you&apos;ve just paid, it can take a minute to
+                            reach us, and you don&apos;t need to pay again. It
+                            lapses on <ViewerDate iso={pending.expiresAt} />.
                         </span>
                     )}
                 </p>

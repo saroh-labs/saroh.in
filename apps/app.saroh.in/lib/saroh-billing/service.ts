@@ -20,6 +20,7 @@ import type {
     SarohInvoice,
 } from "./plan-view";
 import { plansShown } from "./plans-shown";
+import type { NextBills } from "./token-view";
 
 /**
  * What Saroh charges this business, read from api.saroh.in (S7-005, plans
@@ -43,6 +44,15 @@ async function orgRead<T>(path: string, empty: T): Promise<Read<T>> {
 export type SarohSubscriptionRead =
     | { status: "ok"; subscription: SarohSubscription | null }
     | { status: "denied" };
+
+/**
+ * Saroh's own bills (billing map U8, U11): the next bill per stream and the
+ * token autopay uses. The owner's (`billing:manage`): anyone else is
+ * `denied`. A business off the token path answers `collection` and no bill.
+ */
+export function getNextBill(): Promise<Read<NextBills | null>> {
+    return orgRead<NextBills | null>("/billing/next-bill", null);
+}
 
 /**
  * This business's subscription, or null when it has none. `billing:read`

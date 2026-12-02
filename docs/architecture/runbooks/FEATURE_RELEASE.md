@@ -125,6 +125,35 @@ One commit on the batch branch, for one feature, after the owner's go:
 Roll back by removing the switch from production vars and redeploying
 `web`; the API flag goes off in the admin console.
 
+### Token billing's switch day (billing map U14)
+
+Three switches on the same day, never one without the others, because the
+pricing page and the legal pages must not claim what the old billing path
+can't honour:
+
+1. admin.saroh.in › Flags: `SAROH_BILLING_TOKENS` on.
+2. admin.saroh.in › Flags: `SAROH_BILLING_TOKEN_CHARGES` on.
+3. saroh.in: `"NEXT_PUBLIC_CLAIM_TOKEN_BILLING": "on"` in
+   `env.production.vars` of `apps/saroh.in/wrangler.jsonc`, with the new
+   pricing page's switch (#1505), and in the same release commit the legal
+   pages' token-billing "Last updated" day (`TOKEN_BILLING_TERMS_DAY`,
+   `apps/saroh.in/content/resources.ts`) moved to the switch day; then
+   `deploy-frontends` with app `web`, environment `production`.
+
+Rolling back turns all three off together.
+
+The launch offer rides on step 1: `GET /public/pricing` serves
+`catalog.offer` only while `SAROH_BILLING_TOKENS` is on for everyone and
+its last sign-up day (IST) hasn't passed, because the old path charges
+list price (review #1, #7). saroh.in and saroh.tech read the catalogue
+when they are built, so:
+
+- the `web` deploy in step 3 is what puts the offer on saroh.in; deploy
+  `tech` the same day if saroh.tech's catalogue has one;
+- **the day after the offer's last sign-up day**, deploy `web` and `tech`
+  to production again, or both keep showing an offer checkout no longer
+  gives. The app's plan pages read the API and drop it on their own.
+
 ## 3. The docs site and /developers
 
 1. Deploy docs.saroh.in: `deploy-frontends` with app `docs`, environment

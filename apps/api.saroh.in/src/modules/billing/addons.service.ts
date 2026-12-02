@@ -48,6 +48,13 @@ import {
 } from "./offers";
 import type { CheckoutHandoff } from "./providers/billing-provider.port";
 import { assertSarohKeeps, assertSarohSells } from "./saroh-bills";
+import { collectionOf } from "./tokens/collection";
+import type {
+    AutopayChoice,
+    TokenQuoteView,
+} from "./tokens/token-checkout-rules";
+import { TokenCheckoutService } from "./tokens/token-checkout.service";
+import { grantAddonInTx, takeBackAddonInTx } from "./tokens/token-moves";
 
 /** One add-on as Settings › Plan shows it. */
 export interface AddonView {
@@ -82,6 +89,11 @@ export interface AddonPayment {
     providerOrderId: string;
     /** What opens the provider's window; null when it has none. */
     handoff: CheckoutHandoff | null;
+    /**
+     * Saroh's own bills (U11): the bill this purchase froze, so the page
+     * shows it line by line (credit, new cycle, next bill) before paying.
+     */
+    quote?: TokenQuoteView;
 }
 
 interface MonthPurchase {
@@ -112,6 +124,7 @@ const SUB_SELECT = {
     status: true,
     provider: true,
     providerSubscriptionId: true,
+    collection: true,
     currentPeriodEnd: true,
     pendingPlanId: true,
     pendingFrom: true,
@@ -157,7 +170,22 @@ export class AddonsService {
     constructor(
         @Optional() private readonly audit?: AuditService,
         @Optional() private readonly checkout?: CheckoutService,
+        @Optional() private readonly tokens?: TokenCheckoutService,
     ) {}
+
+    /**
+     * Switch point 3 (billing map U7): a business on Saroh's own bills
+     * changes its add-ons through `TokenCheckoutService` and
+     * `token-moves.ts`, before any of the old path's transaction.
+     */
+    private async onTokens(organizationId: string): Promise<boolean> {
+        if (!this.tokens) return false;
+        const sub = await prisma.subscription.findUnique({
+            where: { organizationId },
+            select: { collection: true, providerSubscriptionId: true },
+        });
+        return collectionOf(sub) === "TOKENS";
+    }
 
     async list(
         ctx: OrganizationContext,
@@ -177,8 +205,36 @@ export class AddonsService {
         addonId: string,
         quantity: number,
         now: Date = new Date(),
+        /** How a token checkout pays for more (U7); the old path ignores it. */
+        autopay?: AutopayChoice,
     ): Promise<AddonsView> {
         authorize(ctx, "billing:manage");
+        if (this.tokens && (await this.onTokens(ctx.organizationId))) {
+            // Taking one off is upkeep; adding one is a purchase (stage 9).
+            await (quantity > 0 ? assertSarohSells : assertSarohKeeps)(
+                ctx,
+                now,
+            );
+            const made = await this.tokens.setAddon(
+                ctx,
+                addonId,
+                quantity,
+                autopay,
+                now,
+            );
+            const orderId = made?.handoff?.orderId;
+            return {
+                ...(await this.list(ctx, now)),
+                payment:
+                    made?.handoff && orderId
+                        ? {
+                              providerOrderId: orderId,
+                              handoff: made.handoff,
+                              quote: made.quote,
+                          }
+                        : null,
+            };
+        }
         const payment = await this.change(ctx, addonId, () => quantity, now);
         return { ...(await this.list(ctx, now)), payment };
     }
@@ -203,6 +259,9 @@ export class AddonsService {
     ): Promise<{ addonId: string }> {
         if (!Number.isInteger(more) || more < 1) {
             throw new BadRequestException("Add at least one.");
+        }
+        if (await this.onTokens(organizationId)) {
+            return this.grantOnTokens(organizationId, kind, more, now, inTx);
         }
         const sub = await prisma.subscription.findUnique({
             where: { organizationId },
@@ -261,12 +320,62 @@ export class AddonsService {
         if (!Number.isInteger(less) || less < 1) {
             throw new BadRequestException("Take off at least one.");
         }
+        if (await this.onTokens(organizationId)) {
+            await prisma.$transaction((tx) =>
+                takeBackAddonInTx(tx, organizationId, addonId, less, now),
+            );
+            return;
+        }
         await this.change(
             { organizationId, userId: staffUserId, role: "OWNER" },
             addonId,
             (held) => Math.max(0, held - less),
             now,
         );
+    }
+
+    /**
+     * Ask AI's packs on tokens (DEC-220): on a monthly plan held now with
+     * no bill, and billed from the next renewal like the packs held (the
+     * open renewal bill is frozen again with them). A yearly plan has no
+     * monthly bill to carry them yet.
+     */
+    private async grantOnTokens(
+        organizationId: string,
+        kind: string,
+        more: number,
+        now: Date,
+        inTx?: (tx: Prisma.TransactionClient, addonId: string) => Promise<void>,
+    ): Promise<{ addonId: string }> {
+        const sub = await prisma.subscription.findUnique({
+            where: { organizationId },
+            select: SUB_SELECT,
+        });
+        const catalog = sub
+            ? await catalogueOfVersion(prisma, sub.plan.version)
+            : null;
+        const planId = sub ? catalogPlanIdForKey(sub.plan.key) : null;
+        const addon =
+            catalog && planId
+                ? catalog.addons.find(
+                      (a) => a.kind === kind && addonOfferedOn(a, planId),
+                  )
+                : undefined;
+        if (!sub || !addon) {
+            throw new ConflictException(
+                "This business's plan has no add-on for that.",
+            );
+        }
+        if (sub.billingCycle === "year") {
+            throw new ConflictException(
+                "This business pays for its year in one payment, so Saroh can't add this for it yet.",
+            );
+        }
+        await prisma.$transaction(async (tx) => {
+            await grantAddonInTx(tx, organizationId, addon.id, more, now);
+            await inTx?.(tx, addon.id);
+        });
+        return { addonId: addon.id };
     }
 
     /** {@link set}'s change, once the caller may make it; any payment to start. */

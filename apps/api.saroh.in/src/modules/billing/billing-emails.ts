@@ -44,13 +44,28 @@ function wrap(
     paragraphs: string[],
     action?: EmailAction,
 ): string {
-    const button = action
-        ? `  <p><a href="${esc(action.href)}" style="display:inline-block;padding:10px 16px;background:#111;color:#fff;border-radius:6px;text-decoration:none">${esc(action.label)}</a></p>\n`
-        : "";
+    return wrapEmail(heading, paragraphs, action ? [action] : []);
+}
+
+/** The billing mail's frame: a heading, paragraphs and each action as a button. */
+export function wrapEmail(
+    heading: string,
+    paragraphs: string[],
+    actions: EmailAction[] = [],
+    /** A small line under the buttons (the pay link's "Anyone with this link…"). */
+    note?: string,
+): string {
+    const small = "color:#666;font-size:12px";
+    const button = actions
+        .map(
+            (action) =>
+                `  <p><a href="${esc(action.href)}" style="display:inline-block;padding:10px 16px;background:#111;color:#fff;border-radius:6px;text-decoration:none">${esc(action.label)}</a></p>\n`,
+        )
+        .join("");
     return `<div style="font-family:sans-serif;max-width:480px;margin:0 auto">
   <h2>${esc(heading)}</h2>
 ${paragraphs.map((p) => `  <p>${esc(p)}</p>`).join("\n")}
-${button}  <p style="color:#666;font-size:12px">You're getting this because you look after billing for your business on Saroh.</p>
+${button}${note ? `  <p style="${small}">${esc(note)}</p>\n` : ""}  <p style="${small}">You're getting this because you look after billing for your business on Saroh.</p>
 </div>`;
 }
 
@@ -216,12 +231,21 @@ export function paymentFailedEmail(input: {
 export function doubleChargeRefundedEmail(input: {
     businessName: string;
     amount: string | null;
+    /** A Saroh bill paid after it was replaced or closed (billing map U9). */
+    reason?: "SAME_PERIOD" | "BILL_REPLACED" | "BILL_ENDED";
 }): RenderedEmail {
     const what = input.amount ? `the ${input.amount}` : "the payment";
+    const amount = input.amount ?? "the payment";
+    const first =
+        input.reason === "BILL_REPLACED"
+            ? `${input.businessName} paid a bill that had already been replaced by your plan change, so we've refunded ${amount} in full. Your plan is as you changed it.`
+            : input.reason === "BILL_ENDED"
+              ? `${input.businessName} paid a bill after it had closed, so we've refunded ${amount} in full. Nothing else changes.`
+              : `${input.businessName} was charged twice for the same period of its Saroh plan, so we've refunded ${what} in full. Nothing else changes: your plan stays as it is.`;
     return {
         subject: `We've refunded a payment for ${input.businessName}`,
         html: wrap("We've refunded a payment", [
-            `${input.businessName} was charged twice for the same period of its Saroh plan, so we've refunded ${what} in full. Nothing else changes: your plan stays as it is.`,
+            first,
             "The money goes back to the card, bank account or UPI app it came from, usually within 5 to 7 working days. If it hasn't arrived by then, reply to this email and we'll look into it.",
         ]),
     };
@@ -242,7 +266,7 @@ export function autopayEndedEmail(input: {
         html: wrap("Your autopay has been stopped", [
             `We've stopped the autopay for ${input.businessName}'s ${input.planName} plan. Nothing more will be charged.`,
             `${input.businessName} keeps ${input.planName} until ${input.endsOn}, which is already paid for, and then moves to the Free plan. Everything you made is kept.`,
-            "If you didn't ask for this, reply to this email. You can choose a plan again in Settings › Plan whenever you're ready.",
+            "If you didn't ask for this, reply to this email. You can choose a plan again in Settings › Plan and billing whenever you're ready.",
         ]),
     };
 }
@@ -262,7 +286,7 @@ export function trialEndingEmail(input: {
         subject: `${input.businessName}'s ${input.planName} trial ends on ${input.endsOn}`,
         html: wrap("Your trial is ending", [
             `${input.businessName}'s ${input.planName} trial ends on ${input.endsOn}. We'll charge ${input.total} then, and you'll get an invoice.`,
-            "To stay on Free instead, change your plan in Settings › Plan before then.",
+            "To stay on Free instead, change your plan in Settings › Plan and billing before then.",
         ]),
     };
 }
@@ -281,7 +305,7 @@ export function firstMonthEndingEmail(input: {
         subject: `${input.businessName}'s first month on ${input.planName} ends on ${input.endsOn}`,
         html: wrap("Your first month is ending", [
             `${input.businessName}'s first month on the ${input.planName} plan ends on ${input.endsOn}. From then, your autopay pays ${input.total} a month, GST included, and you'll get an invoice for each payment.`,
-            "To move to Free instead, change your plan in Settings › Plan before then. Nothing more is charged.",
+            "To move to Free instead, change your plan in Settings › Plan and billing before then. Nothing more is charged.",
         ]),
     };
 }
@@ -333,7 +357,7 @@ export function planEndingEmail(input: {
             `${input.businessName} is on the ${input.planName} plan until ${input.endsOn}. After that it moves to the ${input.nextPlanName} plan.`,
             ...pausesParagraphs(input.pauses),
             ...domainParagraphs(input.domain),
-            `Everything you made is kept. To stay on ${input.planName}, choose a plan in Settings › Plan before then.`,
+            `Everything you made is kept. To stay on ${input.planName}, choose a plan in Settings › Plan and billing before then.`,
         ]),
     };
 }
@@ -348,7 +372,7 @@ export function planEndingNotice(input: {
 }): { title: string; body: string } {
     return {
         title: `Your ${input.planName} plan ends on ${input.endsOn}`,
-        body: `After that, your business moves to the ${input.nextPlanName} plan.${pausesSentence(input.pauses)}${domainSentence(input.domain)} Everything you made is kept. To stay on ${input.planName}, choose a plan in Settings › Plan.`,
+        body: `After that, your business moves to the ${input.nextPlanName} plan.${pausesSentence(input.pauses)}${domainSentence(input.domain)} Everything you made is kept. To stay on ${input.planName}, choose a plan in Settings › Plan and billing.`,
     };
 }
 
@@ -515,6 +539,29 @@ export function priceChangeEmail(input: PriceChangeWords): RenderedEmail {
             ],
             { label: "Approve the new amount", href: input.url },
         ),
+    };
+}
+
+/**
+ * A custom price agreed with Saroh rises, for a business on Saroh's own
+ * bills (billing map U10): told at least 30 days ahead. `price` is the
+ * monthly amount in words ("₹1,800 + GST", "$18").
+ */
+export function customPriceChangeEmail(input: {
+    planName: string;
+    changesOn: string;
+    price: string;
+    aboveToken: boolean;
+}): RenderedEmail {
+    const lead = `From ${input.changesOn} your ${input.planName} plan is ${input.price} a month, as agreed with Saroh.`;
+    const then = input.aboveToken
+        ? "This is above your autopay limit, so we'll ask you to approve a higher limit, or you can pay each bill by link."
+        : "Autopay pays it as usual.";
+    return {
+        subject: `Your Saroh price changes on ${input.changesOn}`,
+        html: wrap(`Your Saroh price changes on ${input.changesOn}`, [
+            `${lead} ${then}`,
+        ]),
     };
 }
 

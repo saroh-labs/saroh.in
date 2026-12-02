@@ -638,7 +638,7 @@ removed and the row says the decision is still open.
   other message to its customers (DEC-011). With no provider connected, no
   invitation is sent, and the workspace says to connect one in Settings →
   Providers.
-- **D12. Social handles** — **decided (owner, 2026-10-03):** instagram.com/sarohlabs, x.com/sarohlabs, youtube.com/@SarohLabs, linkedin.com/company/saroh and the public repo github.com/saroh-labs/saroh.in, in `content/social.ts`.
+- **D12. Social handles** — **decided (owner, 2026-10-03):** instagram.com/sarohlabs, x.com/sarohlabs, youtube.com/@SarohLabs, linkedin.com/company/saroh and the public repo github.com/saroh-labs/saroh, in `content/social.ts`.
 - **D13. Hindi.** _Decided:_ multilingual content, to be built. Chip and
   question removed until it exists.
 - **D14. Demo businesses.** _Decided and done:_ every caption, "who" line

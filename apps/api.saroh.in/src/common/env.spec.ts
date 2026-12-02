@@ -101,12 +101,41 @@ describe("the API's environment", () => {
         ).toEqual([]);
     });
 
+    // Billing map U13: the dev tools switch and the test-mode keys.
+    it("parses the dev tools switch and the test-mode keys, never required", () => {
+        expect(
+            missing({
+                ...DEPLOYED,
+                SAROH_BILLING_DEV_TOOLS: "on",
+                SAROH_RAZORPAY_TEST_KEY_ID: "rzp_test_sample",
+                SAROH_RAZORPAY_TEST_KEY_SECRET: "sample",
+                SAROH_RAZORPAY_TEST_WEBHOOK_SECRET: "sample",
+            }),
+        ).toEqual([]);
+        expect(
+            missing({ ...DEPLOYED, SAROH_BILLING_DEV_TOOLS: "off" }),
+        ).toEqual([]);
+        expect(missing(DEPLOYED)).toEqual([]);
+        expect(missing({ ...BASE, SAROH_BILLING_DEV_TOOLS: "yes" })).toEqual([
+            "SAROH_BILLING_DEV_TOOLS",
+        ]);
+    });
+
     it("refuses the Stripe fake in production", () => {
         expect(missing({ ...DEPLOYED, STRIPE_FAKE: "1" })).toEqual([
             "STRIPE_FAKE",
         ]);
         expect(
             missing({ ...BASE, NODE_ENV: "test", STRIPE_FAKE: "1" }),
+        ).toEqual([]);
+    });
+
+    it("refuses the fake Saroh token provider in production", () => {
+        expect(missing({ ...DEPLOYED, SAROH_TOKENS_FAKE: "1" })).toEqual([
+            "SAROH_TOKENS_FAKE",
+        ]);
+        expect(
+            missing({ ...BASE, NODE_ENV: "test", SAROH_TOKENS_FAKE: "1" }),
         ).toEqual([]);
     });
 

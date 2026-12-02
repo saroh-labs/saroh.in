@@ -15,7 +15,7 @@ import {
 import type { PlansTab } from "@/lib/pricing-draft";
 import type { AdminPlanCount, Impact } from "@/lib/pricing-types";
 
-import { planMoney } from "@/lib/plan-money";
+import { planMoney, planTaxed } from "@/lib/plan-money";
 import type { PlansFocus } from "../plans-nav";
 import { removeModule, removePlan } from "../plans/structure-edits";
 
@@ -403,6 +403,48 @@ function offerChanges(live: Catalog, draft: Catalog): DraftChange[] {
             },
         });
     }
+    if (
+        !sameValue(
+            live.autopay.stepsPaise ?? [],
+            draft.autopay.stepsPaise ?? [],
+        )
+    ) {
+        out.push({
+            key: "autopay-steps",
+            plan: null,
+            reaches: "all",
+            what: "Autopay steps changed",
+            edit: offers,
+            undo: (d) => {
+                if (live.autopay.stepsPaise)
+                    d.autopay.stepsPaise = [...live.autopay.stepsPaise];
+                else delete d.autopay.stepsPaise;
+            },
+        });
+    }
+    const oa = live.offer;
+    const ob = draft.offer;
+    if (oa || ob) {
+        const what = !oa
+            ? `Launch offer on: ${ob?.id ?? ""}`
+            : !ob
+              ? "Launch offer off"
+              : sameValue(oa, ob)
+                ? null
+                : `Launch offer changed: ${ob.id}`;
+        if (what)
+            out.push({
+                key: "offer",
+                plan: null,
+                reaches: "page",
+                what,
+                edit: offers,
+                undo: (d) => {
+                    if (oa) d.offer = clone(oa);
+                    else delete d.offer;
+                },
+            });
+    }
     if (live.gst.show !== draft.gst.show) {
         out.push({
             key: "gst",
@@ -418,12 +460,51 @@ function offerChanges(live: Catalog, draft: Catalog): DraftChange[] {
     for (const p of draft.plans) {
         const o = planById(live, p.id);
         if (!o) continue;
-        const ta = o.trial ?? { on: false, days: 0 };
-        const tb = p.trial ?? { on: false, days: 0 };
         const trial = (fn: (now: Plan) => void) => (d: Catalog) => {
             const now = planById(d, p.id);
             if (now) fn(now);
         };
+        const sale = (key: string, what: string, fn: (now: Plan) => void) =>
+            out.push({
+                key: `${key}:${p.id}`,
+                plan: p.name,
+                reaches: [p.id],
+                what,
+                edit: offers,
+                undo: trial(fn),
+            });
+        // A draft saved before U3 has no mark: read as false, as the schema does.
+        if (!!o.hidden !== !!p.hidden) {
+            sale(
+                "hidden",
+                p.hidden
+                    ? `${p.name} hidden: not shown or sold to new businesses`
+                    : `${p.name} shown again`,
+                (now) => {
+                    now.hidden = o.hidden;
+                },
+            );
+        }
+        if (!!o.yearlyOff !== !!p.yearlyOff) {
+            sale(
+                "yearly-off",
+                p.yearlyOff
+                    ? `${p.name}: no yearly price`
+                    : `${p.name}: yearly price back`,
+                (now) => {
+                    now.yearlyOff = o.yearlyOff;
+                },
+            );
+        }
+        if (o.autopayStepPaise !== p.autopayStepPaise) {
+            sale("step", `${p.name}: autopay step changed`, (now) => {
+                if (o.autopayStepPaise === undefined)
+                    delete now.autopayStepPaise;
+                else now.autopayStepPaise = o.autopayStepPaise;
+            });
+        }
+        const ta = o.trial ?? { on: false, days: 0 };
+        const tb = p.trial ?? { on: false, days: 0 };
         if (ta.on !== tb.on || (tb.on && ta.days !== tb.days)) {
             out.push({
                 key: `trial:${p.id}`,
@@ -457,7 +538,7 @@ function offerChanges(live: Catalog, draft: Catalog): DraftChange[] {
                 reaches: [p.id],
                 what:
                     fb > 0
-                        ? `${p.name}: first ${tb.days} days cost ${planMoney(fb)} + GST`
+                        ? `${p.name}: first ${tb.days} days cost ${planMoney(fb)}${planTaxed() ? " + GST" : ""}`
                         : `${p.name}: first ${tb.days} days free`,
                 edit: offers,
                 undo: trial((now) => {

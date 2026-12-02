@@ -24,6 +24,25 @@ export function LifecycleBadge({ status }: { status: LifecycleStatus }) {
 }
 
 /**
+ * A demo (DEC-284): a showcase business the team works in, or a public
+ * demo (DEC-188). Shown wherever a business is listed or opened, so its
+ * numbers are never read as a real business's.
+ */
+export function DemoBadge({ kind }: { kind: "showcase" | "public" }) {
+    return (
+        <Badge variant="info" title={DEMO_WORDS[kind]}>
+            Demo
+        </Badge>
+    );
+}
+
+/** Which demo it is, in words. */
+export const DEMO_WORDS: Record<"showcase" | "public", string> = {
+    showcase: "Showcase business",
+    public: "Public demo",
+};
+
+/**
  * On legal hold (DEC-122): shown beside the state wherever a business is
  * listed or opened, so nobody acts on one without seeing it.
  */

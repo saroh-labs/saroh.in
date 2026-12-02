@@ -2,6 +2,7 @@ import { Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { liveCatalogueVersion, prisma } from "@saroh/database";
 import type { AccessState, Catalog, LimitPeriod } from "@saroh/pricing-catalog";
 import {
+    catalogMoney,
     MODULE_MAP,
     resolveAllAccess,
     validateCatalog,
@@ -160,6 +161,9 @@ export interface OrganizationCatalogue {
     /** What it pays a month before GST, and its plan's own price (paise). */
     pricePaise: number;
     planPricePaise: number;
+    /** The catalogue's money: its currency, and GST on it or none. */
+    currency: "INR" | "USD";
+    tax: "gst" | "none";
     planOverride: {
         id: string;
         planKey: string;
@@ -703,6 +707,7 @@ export class AdminOrganizationViewService {
                 planPricePaise:
                     catalog.plans.find((p) => p.id === access.planId)
                         ?.pricePaise ?? 0,
+                ...catalogMoney(catalog),
                 planOverride: access.planOverride,
                 pendingMove: access.pendingMove,
                 plans: catalog.plans.map((p) => ({ id: p.id, name: p.name })),

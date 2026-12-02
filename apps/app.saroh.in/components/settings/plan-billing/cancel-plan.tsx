@@ -7,15 +7,26 @@ import { useRef, useState } from "react";
 
 import { ViewerDate } from "@/components/shared/dates/viewer-date";
 import { runAction } from "@/lib/api/run-action";
-import { formatDate, viewerTimeZone } from "@/lib/format/datetime";
+import {
+    formatDate,
+    formatDay,
+    localDateKey,
+    viewerTimeZone,
+} from "@/lib/format/datetime";
 import { afterSettingsSave } from "@/lib/query/invalidate";
 import {
     changePlanAction,
     quoteChangeAction,
 } from "@/lib/saroh-billing/billing-actions";
+import { tokenDoneWords } from "@/lib/saroh-billing/plan-checkout";
 import type { CancelOffer } from "@/lib/saroh-billing/plan-view";
 import type { CancelWords } from "@/lib/saroh-billing/quote-words";
 import { cancelWords } from "@/lib/saroh-billing/quote-words";
+import {
+    isTokenQuote,
+    tokenQuoteSummary,
+} from "@/lib/saroh-billing/quote-words-tokens";
+import { BILL_ZONE } from "@/lib/saroh-billing/token-view";
 import { asOrg, useSettingsSave } from "@/lib/settings/use-settings";
 import { ConfirmDialog } from "@saroh/ui/confirm-dialog";
 
@@ -38,6 +49,11 @@ export function CancelPlan({ offer }: { offer: CancelOffer }) {
     const trigger = useRef<HTMLButtonElement>(null);
     const [quoting, setQuoting] = useState(false);
     const [words, setWords] = useState<CancelWords | null>(null);
+    // Board 12: what pauses is a list under the words, as Change plan draws it.
+    const [pauses, setPauses] = useState<{
+        on: string;
+        items: string[];
+    } | null>(null);
 
     async function ask() {
         const res = await runAction(
@@ -53,6 +69,24 @@ export function CancelPlan({ offer }: { offer: CancelOffer }) {
             showError(NOT_CANCELLED);
             return;
         }
+        if (isTokenQuote(res.data)) {
+            // Saroh's own bills (U11, board 12): its words and what pauses.
+            const said = tokenQuoteSummary(res.data, {
+                currentPlan: offer.planName,
+                today: localDateKey(new Date(), BILL_ZONE),
+            });
+            setWords({
+                title: "Choose Free",
+                lead: [said.lead, ...said.notes].filter(Boolean).join(" "),
+                iso: null,
+                tail: "",
+                confirm: "Choose Free",
+                keep: `Keep ${offer.planName}`,
+            });
+            setPauses(said.pauses ?? null);
+            return;
+        }
+        setPauses(null);
         setWords(
             cancelWords(res.data, {
                 planName: offer.planName,
@@ -72,6 +106,13 @@ export function CancelPlan({ offer }: { offer: CancelOffer }) {
         );
         if (!res) return { ok: false, error: undefined };
         if (!res.ok) return { ok: false, error: res.error };
+        if (res.data.kind === "TOKENS") {
+            afterSettingsSave();
+            showSuccess(
+                `Free chosen. ${tokenDoneWords(res.data.result, offer.freePlanName, formatDay)}`,
+            );
+            return { ok: true };
+        }
         if (res.data.kind !== "TO_FREE") {
             return { ok: false, error: NOT_CANCELLED };
         }
@@ -121,7 +162,21 @@ export function CancelPlan({ offer }: { offer: CancelOffer }) {
                 icon={CalendarX2}
                 returnFocusTo={trigger}
                 onConfirm={cancel}
-            />
+            >
+                {words && pauses ? (
+                    // The same box as `token-quote-body.tsx`'s.
+                    <div className="rounded-lg bg-muted px-3.5 py-3 text-[13px]">
+                        <p className="m-0 font-semibold">
+                            These pause on {pauses.on}:
+                        </p>
+                        <ul className="m-0 mt-1 list-disc pl-5">
+                            {pauses.items.map((item) => (
+                                <li key={item}>{item}</li>
+                            ))}
+                        </ul>
+                    </div>
+                ) : null}
+            </ConfirmDialog>
         </>
     );
 }

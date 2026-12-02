@@ -184,6 +184,13 @@ The sheet and the dialog share one set of rules
   way and has a close button (DEC-281); never build one on `AlertDialog`.
   Cancel, Escape and the close button are decisions: they drop the draft
   unasked. There is no "You have changes that are not saved" prompt.
+  **One exception (owner, 2 Dec 2026, DEC-285):** the Change plan checkout
+  (`change-plan-dialog.tsx`). Escape still closes it, but the page holds
+  the details typed for Saroh's invoice and the next opening in the same
+  visit starts with them. Cancel and the close button still drop them.
+  They are held per business (the picker is keyed by the open business),
+  and they are quoted with and sent only once their fields have been
+  drawn in that checkout.
 - **Keyboard.** It starts in the first field and goes back to what opened
   it (`trigger`, else whatever had focus or was last pressed, else
   `returnFocusTo`).

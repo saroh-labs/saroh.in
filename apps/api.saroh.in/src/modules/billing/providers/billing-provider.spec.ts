@@ -9,7 +9,11 @@ import { NotFoundException } from "@nestjs/common";
 import { BillingProviderError } from "./billing-provider.port";
 import { CashfreeBillingProvider } from "./cashfree.provider";
 import { FakeBillingProvider } from "./fake.provider";
-import { DefaultBillingProviderFactory } from "./provider.factory";
+import {
+    DefaultBillingProviderFactory,
+    defaultProviders,
+} from "./provider.factory";
+import { SarohRazorpayTokens } from "./razorpay-tokens";
 import { RazorpayBillingProvider, retryAfterMs } from "./razorpay.provider";
 
 /** Wrap `process.env` in a proxy that records every string key read. */
@@ -191,6 +195,24 @@ describe("DefaultBillingProviderFactory", () => {
     it("404s an unknown provider", () => {
         const factory = new DefaultBillingProviderFactory();
         expect(() => factory.get("stripe")).toThrow(NotFoundException);
+    });
+
+    it("with the flags service, Razorpay bills by token and Cashfree doesn't (billing map U6)", () => {
+        const flags = { isEnabled: jest.fn() };
+        // The real adapter, whatever SAROH_TOKENS_FAKE this run has.
+        const factory = new DefaultBillingProviderFactory(
+            defaultProviders(flags, () => false),
+        );
+        expect(factory.get("RAZORPAY").tokens).toBeInstanceOf(
+            SarohRazorpayTokens,
+        );
+        expect(factory.get("CASHFREE").tokens).toBeUndefined();
+        expect(
+            new DefaultBillingProviderFactory(
+                defaultProviders(undefined, () => false),
+            ).get("RAZORPAY").tokens,
+        ).toBeUndefined();
+        expect(flags.isEnabled).not.toHaveBeenCalled();
     });
 });
 

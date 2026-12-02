@@ -111,6 +111,14 @@ a note saying so.
   are never emailed from Saroh's address: with no provider of its own, they
   are not emailed (DEC-086 reversed; its code removed in #1134, and
   `no-saroh-customer-mail.spec.ts` keeps it out).
+- **Current** — **Saroh's own email never goes to a reserved or test name**
+  (example.com/.org/.net, `*.example`, `*.test`, `*.invalid`, `*.localhost`;
+  RFC 2606, 6761). `send` in `common/email.ts`, the one point every Saroh
+  mail leaves through, drops such recipients with one info line
+  (`email_reserved_recipients_dropped`: count and domains, never an address)
+  and, with nobody left, returns `"skipped"` without throwing, so nothing
+  retries it. Seeded people use these names (DEC-284); a send there would
+  only bounce and cost SES reputation (`common/reserved-email.ts`).
 - **Current** — **Settings → Providers is one row per provider, connected
   first** (DEC-036): a disconnected one stays listed as theirs, only what the
   API can connect is offered, and a row shows only what the API sends as
@@ -531,6 +539,29 @@ t=…,v1=…`, each `v1` the hex HMAC-SHA256 of `<t>.<raw body>` keyed by the
 - **Adopted** — **No fallback that can produce a plausible wrong answer.** When a
   wrong result is costly, fail loudly. Not audited across adapters.
 
+## Saroh billing on tokens: webhooks (billing map U9) — **Current**
+
+- The billing webhook verifies the signature first; a refusal logs
+  `billing_webhook_signature_failed provider=… reason=bad|missing_secret`
+  (no header value, no body) and counts it in 15-minute buckets
+  (`billing-webhook-health.ts`) before the 401.
+- Before any checkout or subscription lookup, `tokenRouteInTx`
+  (`billing/tokens/token-events.ts`) routes an event to a Saroh token (by
+  its id), a charge (by its order), a ₹1 check (by its setup order) or a
+  token-path invoice (a refund's or dispute's payment), with no lock; the
+  inbox row is then written under that business. Notes (`saroh_bill`,
+  `saroh_mandate`) are a cross-check only: notes naming another bill or
+  business are `saroh_bill_order_mismatch`, nothing applied. Anything
+  unrouted takes the old path unchanged, and every new event reads
+  IGNORED there.
+- Money moves once through `applyBillCaptureInTx`, whichever of confirm,
+  webhook, LOOK or reconcile comes first. Token events apply once and in
+  order (`providerEventAt`); the old token is cancelled only after the new
+  one's `token.confirmed`. A lock wait run out in the token branch is a 503,
+  so Razorpay retries it and the rolled-back inbox row is no duplicate.
+- Neither `SAROH_BILLING_TOKENS` nor `SAROH_BILLING_TOKEN_CHARGES` is read:
+  events follow the rows.
+
 ## Saroh billing on Razorpay Subscriptions (U15) — **Current**, unverified
 
 Saroh charging a business for its plan goes through `BillingProvider`
@@ -924,7 +955,13 @@ default-src 'none'; img-src 'self'; media-src 'self'; sandbox` and
   The values live in `MEDIA_HEADERS` (`scripts/check-media-headers.mjs`);
   change both together. The deploy-api workflow's `media-headers` job checks
   the target's domains live after each rollout (`pnpm check:media-headers`
-  checks all three by hand).
+  checks all three by hand). Bot Fight Mode is on for saroh.tech, and on
+  the Free plan nothing can let a CI runner past it, so a Cloudflare challenge
+  (a 403 carrying `cf-mitigated: challenge`, never the header alone) is a
+  warning on the run, not a failure, as long as another domain in the same
+  run was verified. A run where every domain was challenged checked nothing
+  and fails. Run `pnpm check:media-headers` from a laptop at each release
+  for a domain the run warned about.
 
 ## Razorpay recurring payments (D11 spike) — **Current**
 

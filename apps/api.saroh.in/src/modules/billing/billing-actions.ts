@@ -42,6 +42,33 @@ export const BILLING_ACTION_CODES = [
     // per coupon and Offer.
     "billing_coupon_offer_refused",
     "billing_coupon_offer_mismatch",
+    // Saroh's own bills (billing map U4): a capture whose amount or currency
+    // isn't the frozen bill's (the bill stays open, no invoice), and a bill
+    // invoiced, or a credit dropped, after the payer's GSTIN or state moved.
+    "saroh_bill_amount_mismatch",
+    "saroh_bill_supply_changed",
+    // Saroh's renewals (billing map U8): a debit Razorpay never answered,
+    // and a year-end merged bill collected without its packs' credit.
+    "saroh_charge_outcome_unknown",
+    "saroh_merge_credit_missed",
+    // Review fixes (30 Nov): a renewal step's job lost and queued again, and
+    // a paid bill whose follow-up (the autopay rules) failed after capture.
+    "saroh_charge_step_requeued",
+    "saroh_after_capture_failed",
+    // Saroh's webhooks and tokens (billing map U9): notes naming another
+    // bill, an old token Razorpay won't cancel, a dispute lost in part.
+    "saroh_bill_order_mismatch",
+    "saroh_token_cancel_stuck",
+    "saroh_token_cancel_given_up",
+    "saroh_dispute_lost_partial",
+    // Saroh's daily money check (billing map U14): money taken with no
+    // invoice, an invoice with no money, a renewal with no bill, two
+    // current tokens, and a gap in an invoice series.
+    "saroh_captured_without_invoice",
+    "saroh_invoice_without_capture",
+    "saroh_renewal_missing",
+    "saroh_two_current_tokens",
+    "saroh_invoice_series_gap",
 ] as const;
 
 export type BillingActionCode = (typeof BILLING_ACTION_CODES)[number];

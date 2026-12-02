@@ -725,7 +725,15 @@ Rules and edge cases in `PRICING_ROLLOUT.md` › "During the first month".
   (`providerAmountPaise`, `invoice-amount.ts`); a total that differs is
   raised. Operators act with `saroh-billing:act` (end autopay the
   business's own way, re-check a refund, re-sync the customer, record a
-  refund, mark resolved), never by editing an invoice.
+  refund, issue an invoice Saroh held back, mark resolved), never by
+  editing an invoice. A Needs-action row that tells staff to do something
+  needs a tool that does it: an export invoice held back for unset
+  settings (`saroh_export_invoice_unset`) is issued from its row (`POST
+/admin/billing/actions/:id/issue-invoice`, `billing/issue-invoice.ts`),
+  which re-runs the path that refused it (`invoiceCheckoutChargeInTx` for a
+  plan paid by order, `applyBillCaptureInTx` for a Saroh bill) on
+  Razorpay's own word on the payment, resolves the row and writes the
+  ledger in one transaction; once per charge key.
 - A refused provider cancel is never taken as settled
   (`provider-cancel.job.ts`).
 - A checkout lapses at its start date (`checkoutExpiresAt`) and tells the
@@ -783,7 +791,8 @@ then Free. Its invoice is an export (`taxType` EXPORT): no tax, its own
 series (`SAROH_INVOICE_PREFIX_GLOBAL`), the LUT note from
 `SAROH_EXPORT_LUT`, the rupee base stored and not printed. A payment in
 another currency, a Global plan paid with an Indian card, or an export
-without its settings writes no invoice and raises Needs action. Commission
+without its settings writes no invoice and raises Needs action; the last
+is issued from its row once the settings are set (Issue the invoice). Commission
 skips invoices not in rupees.
 
 ## Commission on Saroh's payments — **Current** (DEC-169, admin console U21)
@@ -2085,3 +2094,40 @@ options, items, more }` and a sentence with the count, the first
   Payments), and checks its own sums in SQL (`docs/architecture/LOCAL_DEV.md`).
   Rye & Co. and Pulse carry every state the rebuilt invoice screens draw
   ("Payments on an invoice are a ledger" → Demo data, #1129).
+
+## Saroh billing by tokens: behaviour and support — **Current** (billing map U14)
+
+Saroh works out every bill and Razorpay only collects it. A paid cycle is
+paid at its start; monthly plans in India renew by autopay (UPI or card, a
+token approved once up to a monthly limit) or by a bill to pay with a
+single-bill link; yearly plans, Global plans and any bill above the limit
+or with autopay off are paid by link. A change mid-cycle is paid at once
+with a credit for the unused days and starts a new cycle; a removal or a
+move down applies at the cycle's end. An unpaid bill gives 7 days, then the
+plan moves to Free. `SAROH_BILLING_TOKEN_CHARGES` off makes every renewal a
+bill to pay. Health's billing rows and the daily money check watch it
+(`devops-observability.md` → Saroh billing by tokens).
+
+**Support.** Start from Admin › Businesses › the business › Billing, then
+Razorpay's dashboard by the order id shown there. Never ask for card or UPI
+details.
+
+- **"I was charged twice."** In order: the small autopay check, refunded
+  automatically (show the refund id); a change made while a renewal bill
+  was open, refunded with its own audit row and email; a UPI "pending" that
+  failed and was then paid by link (nothing was taken twice); two captures
+  on one bill (the double-charge claim; if
+  `billing_double_charge_refund_given_up`, refund by hand, then "Check the
+  refund again").
+- **"Autopay failed."** Read the token's status and the last charge's
+  reason. Paused or cancelled in the UPI app: Pay now (or Send pay link),
+  then Set up autopay. Above the limit: pay by link, then Set up autopay at
+  the higher limit. Card expired: Set up autopay. Notice failed: the bill
+  and its link. Declined: Pay now. The plan keeps working until the due
+  date, and paying keeps the renewal date. Many at once: the
+  `saroh-autopay` row, then an incident.
+- **"I can't see my invoice."** A bill to pay isn't an invoice until it is
+  paid. Captured with no invoice: `saroh_captured_without_invoice`, then
+  "Check again", never an invoice by hand. No email: the `billing.email`
+  job and who holds `billing:manage`. The PDF must read token invoices;
+  escalate if only they fail. The invoice equals the frozen bill.

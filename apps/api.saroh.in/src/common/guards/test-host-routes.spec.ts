@@ -87,6 +87,9 @@ const REFUSED = [
     "POST public/sites/:siteId/stock-watch/:token/stop",
     "POST public/invoices/:token/payment-intent",
     "POST public/invoices/:token/autopay",
+    // A Saroh bill's pay link (billing map U8): an order, and its capture.
+    "POST public/billing/pay/:token/order",
+    "POST public/billing/pay/:token/confirm",
     // Bookings, holds and waitlists.
     "POST public/site-accounts/bookings",
     "POST public/services/:serviceId/book",

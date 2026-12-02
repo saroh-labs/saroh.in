@@ -7,6 +7,7 @@ import type { SarohSubscription } from "./plan";
 import type {
     CheckoutsView,
     Cycle,
+    OfferStrike,
     PickerRow,
     RowQuote,
     WaitingMove,
@@ -18,13 +19,16 @@ import {
     waitingMove,
     yearlyOffer,
 } from "./plan-view";
+import { isTokenQuote, offerStrike } from "./quote-words-tokens";
 import {
     getBillingAccess,
     getCheckouts,
+    getNextBill,
     getSarohSubscription,
     livePricing,
     quotePlan,
 } from "./service";
+import type { NextBills } from "./token-view";
 
 /**
  * What both screens of Settings › Plan and billing read first: the page
@@ -71,6 +75,8 @@ export interface PlanCards {
     currentPlan: string;
     /** A change already made that waits for its date. */
     waiting: WaitingMove | null;
+    /** Why no launch offer shows on the cards (R36), in the API's words. */
+    offerRefused: string | null;
 }
 
 /**
@@ -106,6 +112,12 @@ export async function readPlanCards(
         month: new Map(),
         year: new Map(),
     };
+    const strikes: Record<Cycle, Map<string, OfferStrike>> = {
+        month: new Map(),
+        year: new Map(),
+    };
+    const months = catalog?.offer?.months ?? null;
+    let offerRefused: string | null = null;
     for (const { planId, cycle, quote } of await Promise.all(
         asked.map(async (a) => ({
             ...a,
@@ -113,6 +125,10 @@ export async function readPlanCards(
         })),
     )) {
         if (quote) quotes[cycle].set(planId, quote);
+        if (isTokenQuote(quote)) offerRefused ??= quote.offer.refusal ?? null;
+        // Saroh's own bills only: the old path's quote is never a token quote.
+        const strike = offerStrike(quote, { months });
+        if (strike) strikes[cycle].set(planId, strike);
     }
     const trials = new Set(
         Array.from(quotes.month).flatMap(([id, q]) =>
@@ -140,6 +156,7 @@ export async function readPlanCards(
                       trials,
                       given,
                       quotes: quotes[cycle],
+                      strikes: strikes[cycle],
                       waiting,
                   }),
               ]),
@@ -154,5 +171,23 @@ export async function readPlanCards(
                 ? (access.plan?.name ?? "Free")
                 : (subscription?.plan.name ?? "Free"),
         waiting,
+        offerRefused,
     };
+}
+
+/**
+ * Saroh's own bills (billing map U11): the next bill, line by line, and the
+ * token autopay uses, for a business on the token path; null off it, or for
+ * a role that can't manage billing (the API refuses it). A failed read
+ * throws: the page says it couldn't be read, never that there is no bill.
+ */
+export async function nextBill(
+    subscription: SarohSubscription | null,
+): Promise<NextBills | null> {
+    if (subscription?.collection !== "TOKENS") return null;
+    const read = await getNextBill();
+    if (read.status === "denied" || read.data?.collection !== "TOKENS") {
+        return null;
+    }
+    return read.data;
 }

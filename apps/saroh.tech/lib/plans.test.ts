@@ -1,6 +1,8 @@
 import type { CatalogInput } from "@saroh/pricing-catalog";
-import { parseCatalog } from "@saroh/pricing-catalog";
+import { indiaOnlyWord, parseCatalog } from "@saroh/pricing-catalog";
 import { describe, expect, it, vi } from "vitest";
+
+import { findClaims } from "../scripts/claims.mjs";
 
 import { faqs, PAY_CARD_ONLINE } from "@/content/faq";
 import { FREE_PLAN_LINE } from "@/content/home";
@@ -225,6 +227,42 @@ describe("reading the catalogue at build", () => {
         }
         warn.mockRestore();
     });
+
+    it("a deploy's build tries again, then fails rather than go live without pricing", async () => {
+        vi.stubEnv("CF_DEPLOY", "1");
+        vi.stubEnv("NEXT_PHASE", "phase-production-build");
+        vi.useFakeTimers();
+        const warn = vi.spyOn(console, "warn").mockReturnValue(undefined);
+        try {
+            const down = vi.fn(() =>
+                Promise.reject(new Error("down")),
+            ) as unknown as typeof fetch;
+            const read = readCatalog("https://api.test", down);
+            const failed = expect(read).rejects.toThrow("down");
+            await vi.runAllTimersAsync();
+            await failed;
+            expect(down).toHaveBeenCalledTimes(5);
+            // Nothing published is no fallback either.
+            const none = readCatalog("https://api.test", answer(404, {}));
+            const refused = expect(none).rejects.toThrow("404");
+            await vi.runAllTimersAsync();
+            await refused;
+            // A read that comes back during the retries is used.
+            const flaky = vi
+                .fn()
+                .mockRejectedValueOnce(new Error("restarting"))
+                .mockResolvedValue(
+                    new Response(JSON.stringify({ catalog: fakeInput() })),
+                ) as unknown as typeof fetch;
+            const later = readCatalog("https://api.test", flaky);
+            await vi.runAllTimersAsync();
+            expect(await later).not.toBeNull();
+        } finally {
+            warn.mockRestore();
+            vi.useRealTimers();
+            vi.unstubAllEnvs();
+        }
+    });
 });
 
 describe("the pricing page's plans, with no catalogue", () => {
@@ -307,6 +345,58 @@ describe("Global's paid plans, at their prices (owner, 15 Nov 2026: shown before
             yearly: { on: false, paid: 10 },
         });
 
+    it("the offer banner: Global's own line and last day, never an India-only word", () => {
+        const c = parseCatalog({
+            ...fakeInput(),
+            currency: "USD",
+            tax: "none",
+            yearly: { on: true, paid: 10 },
+            offer: {
+                id: "sample-global",
+                // Plan B's offer is its regular price: it isn't named.
+                plans: {
+                    grow: { monthlyPaise: 11_100 },
+                    pro: { monthlyPaise: 11_100 },
+                },
+                addonPercentOff: 0,
+                months: 4,
+                lastSignupDay: "2030-12-31",
+            },
+        });
+        for (const yearly of [false, true]) {
+            const view = pricingModel(c, true).views[
+                yearly ? "year-excl" : "month-excl"
+            ];
+            expect(view.notice).toEqual({
+                title: "50% off Plan C for your first 4 months",
+                body: "Sign up by 31 Dec 2030. Once per person.",
+            });
+            expect(indiaOnlyWord(JSON.stringify(view.notice))).toBeNull();
+        }
+    });
+
+    it("draws no launch offer on a Coming soon card (review #1)", () => {
+        const c = parseCatalog({
+            ...fakeInput(),
+            currency: "USD",
+            tax: "none",
+            yearly: { on: true, paid: 10 },
+            offer: {
+                id: "sample-global",
+                plans: { pro: { monthlyPaise: 11_100 } },
+                addonPercentOff: 0,
+                months: 4,
+                lastSignupDay: "2030-12-31",
+            },
+        });
+        for (const key of ["month-excl", "year-excl"] as const) {
+            const view = pricingModel(c, false).views[key];
+            expect(view.notice).toBeFalsy();
+            expect(view.plans.some((p) => p.was !== undefined)).toBe(false);
+        }
+        expect(pricingModel(c, true).views["month-excl"].notice).toBeTruthy();
+    });
+
     it("shows Plan B and Plan C at their dollar prices, with no tax", () => {
         const model = pricingModel(usd());
         const all = JSON.stringify(model.views["month-excl"]);
@@ -317,6 +407,51 @@ describe("Global's paid plans, at their prices (owner, 15 Nov 2026: shown before
         expect(all).not.toMatch(/₹/);
         expect(all).not.toMatch(/\+ GST|incl\. GST/);
         expect(model.tax.toggle).toBe(false);
+    });
+
+    it("every catalogue text /pricing prints passes this site's claim rules (30 Nov 2026: Stripe, who can change); harmless words stay", () => {
+        const input = fakeInput();
+        input.currency = "USD";
+        input.tax = "none";
+        const bad =
+            "Paid into your own Stripe account. People who can change things.";
+        input.plans[1].tagline = bad;
+        input.plans[1].cta = "Pay by UPI";
+        input.groups.push({ id: "bad", name: "Your team and permissions" });
+        input.modules[0].what = "Things you sell.";
+        input.modules[1].what = bad;
+        input.modules[1].menu = "Stripe";
+        input.modules[6].cells = {
+            grow: {
+                inc: true,
+                text: "Stripe",
+                card: "Card payments through Stripe",
+            },
+        };
+        input.modules.push(
+            {
+                id: "integrations",
+                name: "Stripe and email",
+                group: "one",
+                cells: { grow: { inc: true, text: "Included" } },
+            },
+            {
+                id: "members",
+                name: "Members",
+                group: "bad",
+                cells: { grow: { inc: true, text: "3" } },
+            },
+        );
+        input.addons = (input.addons ?? []).map((a) => ({
+            ...a,
+            name: "Razorpay packs",
+        }));
+        const model = pricingModel(parseCatalog(input));
+        const printed = JSON.stringify(model);
+        expect(findClaims("/pricing", printed)).toEqual([]);
+        expect(printed).toContain("Things you sell.");
+        expect(printed).toContain("Storage");
+        expect(model.placeholder).toBe(false);
     });
 
     it("leaves out rows and words that only mean something in India (owner, 8 Nov 2026)", () => {
@@ -453,5 +588,12 @@ describe("paidPlansOn: the API's offered, and off with no answer", () => {
         expect(await paidPlansOn({ offered: true })).toBe(true);
         expect(await paidPlansOn({ offered: false })).toBe(false);
         expect(await paidPlansOn(null)).toBe(false);
+    });
+});
+
+describe("the usage notes under the plans", () => {
+    it("say a monthly limit restarts on the 1st on Free only (a paid plan's month follows its cycle)", () => {
+        const reset = PRICING.usageNotes.find((n) => n.includes("the 1st"));
+        expect(reset).toMatch(/^On Free, /);
     });
 });

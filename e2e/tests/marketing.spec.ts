@@ -580,9 +580,7 @@ test.describe("pricing", () => {
         const plans = page.getByRole("region", { name: "Plans" });
         await expect(plans.locator("[data-plan]").first()).toBeVisible();
         const billing = plans.getByRole("radiogroup", { name: "Billing" });
-        const gst = plans.getByRole("checkbox", {
-            name: "Show prices with GST",
-        });
+        const gst = plans.getByRole("radiogroup", { name: "Show prices" });
 
         if ((await billing.count()) === 0 && (await gst.count()) === 0) {
             // No catalogue on this stack: names and the placeholder only.
@@ -605,14 +603,56 @@ test.describe("pricing", () => {
             await expect(monthly).toBeFocused();
         }
         if (await gst.count()) {
-            const was = await gst.isChecked();
-            await gst.click();
-            await expect(gst).toBeChecked({ checked: !was });
-            await page.keyboard.press("Space");
-            await expect(gst).toBeChecked({ checked: was });
+            const before = gst.getByRole("radio").first();
+            const withGst = gst.getByRole("radio").last();
+            await withGst.click();
+            await expect(withGst).toHaveAttribute("aria-checked", "true");
+            await page.keyboard.press("ArrowLeft");
+            await expect(before).toHaveAttribute("aria-checked", "true");
         }
         await expect(plans.locator("[data-plan]").first()).toBeVisible();
     });
+});
+
+/**
+ * The launch offer is served only while checkout charges it (review P0,
+ * `CatalogueService.visitorCatalog`): `SAROH_BILLING_TOKENS` on for
+ * everyone and its last sign-up day not passed. The seeded catalogue has an
+ * offer, but the switch is off on this stack (admin-plans' coupon spec turns
+ * it on alone, `@serial`, and back off), so this proves the "off" side:
+ * `GET /public/pricing` carries no offer and, once Pricing is published, the
+ * page shows no offer note. The "on" side (offer on the
+ * cards, the calculator and the FAQ) is covered by public-pricing.db.spec.ts
+ * and the pricing-view, calculator and pricing-faq unit tests. No price is
+ * written here.
+ */
+test("pricing: no launch offer while token billing is off", async ({
+    request,
+}) => {
+    // The seeded stack always publishes its sample catalogue.
+    const res = await request.get(`${urls.API_URL}/public/pricing`);
+    expect(res.ok(), await res.text()).toBe(true);
+    const { catalog } = (await res.json()) as { catalog: { offer?: unknown } };
+    expect(catalog.offer).toBeUndefined();
+});
+
+test("pricing: a card per plan the catalogue returns, and no offer note", async ({
+    page,
+    request,
+}) => {
+    test.skip(!OPEN, "Pricing is published when the launch switch opens");
+    const res = await request.get(`${urls.API_URL}/public/pricing`);
+    test.skip(!res.ok(), "no published catalogue on this stack");
+    const { catalog } = (await res.json()) as {
+        catalog: { plans: { id: string; retired?: boolean }[] };
+    };
+    await page.goto(`${WEB}/pricing`);
+    const plans = page.getByRole("region", { name: "Plans" });
+    const shown = catalog.plans.filter((p) => !p.retired);
+    await expect(
+        plans.locator("[data-plan]").filter({ visible: true }),
+    ).toHaveCount(shown.length);
+    await expect(page.getByText(/Once per person and GSTIN\./)).toHaveCount(0);
 });
 
 test.describe("links, redirects and the sitemap", () => {

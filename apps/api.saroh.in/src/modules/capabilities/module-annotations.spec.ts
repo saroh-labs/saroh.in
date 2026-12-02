@@ -205,6 +205,9 @@ const NEVER: Record<string, string> = {
         "the caller's own billing profiles, no business (DEC-167)",
     "billing/business-billing-profile.controller.ts":
         "who Saroh bills for the business: billing, not a capability module",
+    // Billing map U8: Saroh's own next bill, its bills, Pay now and autopay.
+    "billing/tokens/bills.controller.ts":
+        "Saroh's own bills to the business: billing, not a capability module",
     "waitlist/launch-offer.controller.ts":
         "taking an opening-day invite's plan offer at onboarding — billing, not a capability module",
     "waitlist/paid-plans.controller.ts":
@@ -418,6 +421,13 @@ const NEVER: Record<string, string> = {
         "staff control plane (Saroh's own billing), not a tenant surface",
     "admin/admin-billing-controls.controller.ts":
         "staff control plane (Saroh's billing queue and controls), not a tenant surface",
+    // Billing map U13: admin's "Run renewal now (dev)", never in production.
+    "admin/dev-renewal.controller.ts":
+        "staff control plane (a dev renewal run), not a tenant surface",
+    // Billing map U8, R35: a Saroh bill's public pay link, paid by anyone
+    // holding it, with no account and whatever the business has switched on.
+    "billing/tokens/public-pay.controller.ts":
+        "a Saroh bill's public payment link, not a tenant surface",
     // Admin plan U24: a staff invite's preview and accept, for someone who
     // is not staff yet and may belong to no business.
     "staff-invites/staff-invites.controller.ts":

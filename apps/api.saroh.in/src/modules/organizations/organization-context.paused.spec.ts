@@ -157,6 +157,7 @@ describe("OrganizationContextService.listForUser — the chooser's Paused (#800)
             id,
             name: id,
             slug: id,
+            createdAt: new Date("2026-11-01T00:00:00Z"),
             lifecycleStatus: "ACTIVE",
             kind: "BUSINESS",
             businessProfile: null,

@@ -1396,8 +1396,9 @@ describe("SitesService public read (drafts never leak)", () => {
                 currentPublication: {
                     select: { snapshot: true, publishedAt: true },
                 },
-                // Whether it is a demo (DEC-188): `demo: true` only then.
-                organization: { select: { isDemo: true } },
+                // Whether it is a demo (DEC-188): `demo: true` only then;
+                // a showcase (DEC-284): `noindex: true` only then.
+                organization: { select: { isDemo: true, isShowcase: true } },
             },
         });
         // No module pages: nothing is added to the read (G15). No icon of
@@ -1428,6 +1429,22 @@ describe("SitesService public read (drafts never leak)", () => {
         });
         const result = await service.getPublicationBySubdomain("demo-salon");
         expect(result).toMatchObject({ demo: true });
+    });
+
+    it("says noindex: true for a showcase business's site (DEC-284)", async () => {
+        siteFindFirst.mockResolvedValue({
+            id: "site_1",
+            organizationId: "org_1",
+            subdomain: "ryeandco",
+            currentPublication: {
+                snapshot: { pages: [] },
+                publishedAt: new Date("2026-10-24T00:00:00.000Z"),
+            },
+            organization: { isDemo: false, isShowcase: true },
+        });
+        const result = await service.getPublicationBySubdomain("ryeandco");
+        expect(result).toMatchObject({ noindex: true });
+        expect(result).not.toHaveProperty("demo");
     });
 
     it("404s a site that has never published (currentPublication null)", async () => {

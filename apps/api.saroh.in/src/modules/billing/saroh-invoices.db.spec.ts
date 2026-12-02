@@ -39,7 +39,14 @@ import {
 } from "@saroh/database";
 import { gstPaise, planRows, withGstPaise } from "@saroh/pricing-catalog";
 
+import { sampleIndiaCatalog } from "../../../test/fixtures/bill-catalog";
 import { fakeCatalog } from "../../../test/fixtures/pricing-catalog";
+import {
+    installCatalogue,
+    storeBill,
+    tokenBusiness,
+} from "../../../test/fixtures/token-bills";
+import { isRlsTestMode } from "../../../test/rls-mode";
 import type { SarohBillingEmail } from "../../common/email";
 import type { OrganizationContext } from "../../common/types/organization-context";
 import { gstinCheckChar } from "../invoices/gst-states";
@@ -47,6 +54,7 @@ import { BILLING_EMAIL_TYPE, BillingEmailHandler } from "./billing-email.job";
 import { BillingWebhookService } from "./billing-webhook.service";
 import { CheckoutService } from "./checkout.service";
 import { closeOverduePayments } from "./payment-due";
+import { periodBill } from "./period-bill";
 import { PlansService } from "./plans.service";
 import type { BillingEventPhase } from "./providers/billing-provider.port";
 import {
@@ -54,8 +62,15 @@ import {
     FakeBillingProviderFactory,
 } from "./providers/fake.provider";
 import { sarohInvoicePaper } from "./saroh-invoice-paper";
+import type { SarohInvoiceSource } from "./saroh-invoice-terms";
+import { taxSarohBill } from "./saroh-invoice-terms";
 import { SarohInvoicesService } from "./saroh-invoices.service";
 import type { SarohSeller } from "./saroh-seller";
+import {
+    paymentPayload,
+    SarohWebhookFake,
+    signedFakeWebhook,
+} from "./tokens/fake-webhooks";
 
 const SECRET = "whsec_fake_platform_secret";
 const DAY = 24 * 60 * 60 * 1000;
@@ -941,5 +956,401 @@ describe("reading them", () => {
         await expect(
             invoices.list({ ...ctx, role: "MEMBER" }),
         ).rejects.toMatchObject({ status: 403 });
+    });
+});
+
+/**
+ * U17: a credit line, written straight through Prisma as U4 will write it.
+ * The CHECKs exist only where the migrations ran, so the refusals run under
+ * TEST_RLS=on; the writes that must pass run in both modes.
+ */
+describe("credit lines (U17)", () => {
+    const describeRls = isRlsTestMode() ? describe : describe.skip;
+    let n = 0;
+
+    /** An invoice for `bill`'s totals, with its lines, as a raw write. */
+    async function write(
+        organizationId: string,
+        bill: ReturnType<typeof taxSarohBill>,
+        over: {
+            source?: SarohInvoiceSource | "BARTER";
+            totals?: Partial<ReturnType<typeof taxSarohBill>["totals"]>;
+            line?: Record<string, unknown>;
+        } = {},
+    ) {
+        n += 1;
+        const invoice = await prisma.sarohInvoice.create({
+            data: {
+                organizationId,
+                number: `TST/${tag.slice(-6)}/C${n}`,
+                series: `TST/${tag}`,
+                chargeKey: `credit-spec:${tag}:${n}`,
+                source: over.source ?? "CHANGE",
+                provider: "RAZORPAY",
+                providerEventId: `evt_credit_${tag}_${n}`,
+                planName: "Plan B",
+                cycle: "month",
+                issuedAt: new Date(Date.UTC(2030, 5, 16, 6)),
+                sellerName: "Saroh",
+                sellerLegalName: SELLER.legalName,
+                sellerGstin: SELLER.gstin,
+                sellerState: SELLER.state,
+                billToName: "Test Bakery",
+                placeOfSupply: "29",
+                taxType: "INTRA",
+                ...bill.totals,
+                ...over.totals,
+            },
+        });
+        for (const [position, { ref: _ref, ...line }] of bill.lines.entries()) {
+            await prisma.sarohInvoiceLine.create({
+                data: {
+                    invoiceId: invoice.id,
+                    organizationId,
+                    position,
+                    ...line,
+                    ...(position === bill.lines.length - 1 ? over.line : {}),
+                },
+            });
+        }
+        return prisma.sarohInvoice.findUniqueOrThrow({
+            where: { id: invoice.id },
+            include: { lines: true },
+        });
+    }
+
+    const plan = { kind: "CHARGE", ref: "plan", sac: "999999" } as const;
+    const charged = () =>
+        taxSarohBill(
+            [
+                {
+                    ...plan,
+                    description: "Plan B plan, monthly",
+                    unitPaise: 16650,
+                },
+            ],
+            "INTRA",
+        );
+    const credited = (creditedInvoiceId: string, number: string) =>
+        taxSarohBill(
+            [
+                {
+                    ...plan,
+                    description: "Plan C plan, monthly",
+                    unitPaise: 16650,
+                },
+                {
+                    kind: "CREDIT",
+                    ref: "credit",
+                    description: `Credit for unused days, 16 Jun to 30 Jun (invoice ${number})`,
+                    sac: "999999",
+                    unitPaise: 4163,
+                    creditedInvoiceId,
+                },
+            ],
+            "INTRA",
+        );
+
+    async function org() {
+        n += 1;
+        return (
+            await prisma.organization.create({
+                data: { name: `Credit Shop ${n}`, slug: `scred-${n}-${tag}` },
+            })
+        ).id;
+    }
+
+    it("writes an invoice with a CREDIT line, and its paper prints the minus line and the invoice it credits", async () => {
+        const id = await org();
+        const earlier = await write(id, charged(), { source: "NEW" });
+        const invoice = await write(id, credited(earlier.id, earlier.number));
+        expect(invoice).toMatchObject({
+            source: "CHANGE",
+            creditPaise: 4163,
+            taxablePaise: 12487,
+            taxPaise: 2248,
+            totalPaise: 14735,
+        });
+        const line = invoice.lines.find((l) => l.kind === "CREDIT")!;
+        expect(line).toMatchObject({
+            creditedInvoiceId: earlier.id,
+            unitPaise: -4163,
+            taxPaise: -749,
+        });
+        expect(earlier.lines[0]!.kind).toBe("CHARGE");
+
+        const view = sarohInvoicePaper(invoice);
+        const printed = view.lines[1]!;
+        expect(printed.description).toContain(earlier.number);
+        expect(printed.rate).toBe("−₹41.63");
+        expect(printed.amount).toBe("−₹41.63");
+        expect(view.sums).toContainEqual(["Credit", "−₹41.63"]);
+        expect(view.sums.map(([k]) => k).slice(0, 2)).toEqual([
+            "Credit",
+            "Taxable value",
+        ]);
+        expect(view.total).toBe("₹147.35");
+        // The invoice without a credit prints no Credit row.
+        expect(sarohInvoicePaper(earlier).sums.map(([k]) => k)).not.toContain(
+            "Credit",
+        );
+    });
+
+    it.each(["CHANGE", "ADDON_CYCLE"] as const)(
+        "takes source %s",
+        async (source) => {
+            await expect(
+                write(await org(), charged(), { source }),
+            ).resolves.toMatchObject({ source, creditPaise: 0 });
+        },
+    );
+
+    describeRls("the CHECKs", () => {
+        it("refuses a CREDIT line with a positive amount", async () => {
+            const id = await org();
+            const earlier = await write(id, charged(), { source: "NEW" });
+            await expect(
+                write(id, credited(earlier.id, earlier.number), {
+                    line: {
+                        unitPaise: 4163,
+                        taxablePaise: 4163,
+                        amountPaise: 4163 - 749,
+                    },
+                }),
+            ).rejects.toThrow(/SarohInvoiceLine_amounts_whole/);
+        });
+
+        it("refuses a credited invoice on a line that is not a CREDIT", async () => {
+            const id = await org();
+            const earlier = await write(id, charged(), { source: "NEW" });
+            await expect(
+                write(id, charged(), {
+                    line: { creditedInvoiceId: earlier.id },
+                }),
+            ).rejects.toThrow(/SarohInvoiceLine_credit_ref/);
+        });
+
+        it("refuses an invoice whose taxable value ignores its credit", async () => {
+            const id = await org();
+            const bill = credited("inv_x", "TST/00-01/0001");
+            await expect(
+                write(id, bill, { totals: { creditPaise: 0 } }),
+            ).rejects.toThrow(/SarohInvoice_sums/);
+        });
+
+        it("refuses an unknown source", async () => {
+            await expect(
+                write(await org(), charged(), { source: "BARTER" }),
+            ).rejects.toThrow(/SarohInvoice_source_known/);
+        });
+
+        it("the migration validated every check against the rows already there", async () => {
+            const rows = await prisma.$queryRaw<
+                { conname: string; convalidated: boolean }[]
+            >`SELECT conname, convalidated FROM pg_constraint
+              WHERE conname IN ('SarohInvoiceLine_kind_known',
+                'SarohInvoiceLine_amounts_whole', 'SarohInvoiceLine_credit_ref',
+                'SarohInvoice_credit_whole', 'SarohInvoice_sums',
+                'SarohInvoice_source_known')`;
+            expect(rows).toHaveLength(6);
+            expect(rows.every((r) => r.convalidated)).toBe(true);
+        });
+    });
+});
+
+describe("a Saroh bill's invoice (billing map U4)", () => {
+    async function paidBill(over: { gstState?: string } = {}) {
+        const rows = await installCatalogue(50);
+        const planRowId = rows.get("b:month")!;
+        const b = await tokenBusiness({ planRowId, gstState: "29" });
+        const pb = periodBill({
+            kind: "CHANGE",
+            stream: "PLAN",
+            edition: "INDIA",
+            catalog: sampleIndiaCatalog(),
+            catalogueVersion: 50,
+            planId: "b",
+            cycle: "month",
+            priceOverridePaise: null,
+            addons: [{ addonId: "more-things", quantity: 1 }],
+            offer: { offerId: "sample-launch", endsOn: "2030-08-01" },
+            coupon: null,
+            cycleStart: "2030-06-16",
+            anchorDay: 16,
+            credited: {
+                billId: "bill-june",
+                invoiceId: "inv-june",
+                invoiceNumber: "TST/30-31/0001",
+                stream: "PLAN",
+                cycle: "month",
+                cycleStart: "2030-06-01",
+                cycleEnd: "2030-07-01",
+                creditBasis: {
+                    lines: [{ ref: "plan", taxablePaise: 8_325 }],
+                    totalPaise: 8_325,
+                },
+                supply: {
+                    taxType: "INTRA",
+                    placeOfSupply: "29",
+                    billToState: "29",
+                    billToGstin: null,
+                },
+            },
+            adjustments: [],
+            supply: {
+                taxType: "INTRA",
+                placeOfSupply: "29",
+                billToState: "29",
+                billToGstin: null,
+            },
+            sac: SELLER.sac,
+            names: { plan: "Plan B", addons: { "more-things": "More things" } },
+        });
+        // The credited bill, so the CHANGE's CHECK holds.
+        const june = await storeBill(
+            b,
+            planRowId,
+            { ...pb, kind: "FIRST" },
+            { status: "PAID", paidAt: new Date(), invoiceId: "inv-june" },
+        );
+        const bill = await storeBill(b, planRowId, pb, {
+            creditedBillId: june.id,
+        });
+        if (over.gstState) {
+            await prisma.billingProfile.update({
+                where: { id: b.billingProfileId },
+                data: { gstState: over.gstState },
+            });
+        }
+        return { b, bill, pb };
+    }
+
+    const issue = (billId: string) =>
+        prisma.$transaction((tx) =>
+            invoices.invoiceFromBillInTx(tx, billId, {
+                providerPaymentId: "pay_u4_1",
+                providerAmountPaise: 7_832,
+                paidAt: new Date("2030-06-16T06:00:00Z"),
+            }),
+        );
+
+    it("writes exactly the frozen lines and totals, and marks the bill paid", async () => {
+        const { bill, pb } = await paidBill();
+        const id = await issue(bill.id);
+        const invoice = await prisma.sarohInvoice.findUniqueOrThrow({
+            where: { id: id! },
+            include: { lines: { orderBy: { position: "asc" } } },
+        });
+        expect(invoice).toMatchObject({
+            billId: bill.id,
+            chargeKey: `bill:${bill.id}`,
+            source: "CHANGE",
+            totalPaise: 7_832,
+            creditPaise: 4_163,
+            taxType: "INTRA",
+            placeOfSupply: "29",
+            providerPaymentId: "pay_u4_1",
+            providerSubscriptionId: null,
+            periodStart: new Date("2030-06-15T18:30:00.000Z"),
+            periodEnd: new Date("2030-07-15T18:30:00.000Z"),
+        });
+        expect(
+            invoice.lines.map(
+                ({
+                    id: _i,
+                    invoiceId: _v,
+                    organizationId: _o,
+                    position: _p,
+                    ...l
+                }) => l,
+            ),
+        ).toEqual(pb.lines.map(({ ref: _r, ...l }) => l));
+        expect(
+            await prisma.sarohBill.findUniqueOrThrow({
+                where: { id: bill.id },
+            }),
+        ).toMatchObject({ status: "PAID", invoiceId: id });
+        expect(
+            await prisma.job.count({ where: { type: BILLING_EMAIL_TYPE } }),
+        ).toBe(1);
+    });
+
+    it("written through the webhook (U9): its paper prints the credit line and the invoice it credits", async () => {
+        const { bill } = await paidBill();
+        const order = `order_u9_paper_${bill.id}`;
+        await prisma.sarohCharge.create({
+            data: {
+                organizationId: bill.organizationId,
+                billId: bill.id,
+                kind: "ONE_TIME",
+                key: `sb_${bill.id}_1`,
+                attempt: 1,
+                amountPaise: bill.totalPaise,
+                currency: "INR",
+                status: "ORDERED",
+                providerOrderId: order,
+            },
+        });
+        const service = new BillingWebhookService(
+            new FakeBillingProviderFactory(new SarohWebhookFake()),
+            undefined,
+            invoices,
+        );
+        const { rawBody, headers } = signedFakeWebhook(
+            "payment.captured",
+            paymentPayload({
+                id: `pay_${bill.id}`,
+                orderId: order,
+                amount: bill.totalPaise,
+            }),
+        );
+        await service.handle(
+            "razorpay",
+            rawBody,
+            headers,
+            new Date("2030-06-16T06:00:00Z"),
+        );
+        const invoice = await prisma.sarohInvoice.findFirstOrThrow({
+            where: { billId: bill.id },
+            include: { lines: { orderBy: { position: "asc" } } },
+        });
+        expect(invoice).toMatchObject({
+            totalPaise: 7_832,
+            creditPaise: 4_163,
+            providerPaymentId: `pay_${bill.id}`,
+        });
+        const view = sarohInvoicePaper(invoice);
+        const credit = view.lines.find((l) =>
+            l.description.includes("TST/30-31/0001"),
+        );
+        expect(credit?.amount.startsWith("−")).toBe(true);
+        expect(view.sums.map(([k]) => k)).toContain("Credit");
+    });
+
+    it("a second call writes nothing", async () => {
+        const { bill } = await paidBill();
+        const first = await issue(bill.id);
+        expect(await issue(bill.id)).toBe(first);
+        expect(await prisma.sarohInvoice.count()).toBe(1);
+        expect(await prisma.sarohInvoiceSequence.findFirst()).toMatchObject({
+            last: 1,
+        });
+    });
+
+    it("issues as frozen after the profile's state moved, and raises it once", async () => {
+        const { bill } = await paidBill({ gstState: "27" });
+        const id = await issue(bill.id);
+        expect(
+            await prisma.sarohInvoice.findUniqueOrThrow({ where: { id: id! } }),
+        ).toMatchObject({
+            billToState: "29",
+            placeOfSupply: "29",
+            taxType: "INTRA",
+        });
+        expect(
+            await prisma.billingAction.findMany({
+                where: { code: "saroh_bill_supply_changed" },
+            }),
+        ).toHaveLength(1);
     });
 });

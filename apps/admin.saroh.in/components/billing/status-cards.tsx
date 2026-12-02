@@ -14,13 +14,15 @@ import {
     planHref,
     STATUS_CARDS,
 } from "@/lib/billing-filters";
-import { formatPaise } from "@/lib/billing-words";
+import type { BillingMoney, TokenGlance } from "@/lib/billing-words";
+import { formatPaise, tokenGlanceLines } from "@/lib/billing-words";
 
 const figures = new Intl.NumberFormat("en-IN");
 
-/** The figure's fine print, behind ⓘ. */
-export const LIST_PRICE_FINE_PRINT =
-    "Before GST, at each plan's list price, for plans that are paying or whose payment failed. A year's price is spread over twelve months. Coupons, custom prices and add-ons are not counted.";
+/** The figure's fine print, behind ⓘ: "Before GST" only where there is GST. */
+export function listPriceFinePrint(tax: BillingMoney["tax"]): string {
+    return `${tax === "gst" ? "Before GST, at" : "At"} each plan's list price, for plans that are paying or whose payment failed. A year's price is spread over twelve months. Coupons, custom prices and add-ons are not counted.`;
+}
 
 function useFilterNav() {
     const router = useRouter();
@@ -41,11 +43,17 @@ function useFilterNav() {
 export function StatusCards({
     mrrPaise,
     currency,
+    tax,
     counts,
+    glance,
 }: {
     mrrPaise: number;
     currency: string;
+    /** Whether that money carries GST (the API's summary says). */
+    tax: BillingMoney["tax"];
     counts: Record<StatusCardKey, number>;
+    /** Saroh's own bills: renewals due soon and payment due (U14). */
+    glance?: TokenGlance;
 }) {
     const { pathname, query, go } = useFilterNav();
     const on = activeCard(query);
@@ -66,7 +74,7 @@ export function StatusCards({
                             />
                         </PopoverTrigger>
                         <PopoverContent className="max-w-[300px] text-sm">
-                            {LIST_PRICE_FINE_PRINT}
+                            {listPriceFinePrint(tax)}
                         </PopoverContent>
                     </Popover>
                 </div>
@@ -110,6 +118,16 @@ export function StatusCards({
                     );
                 })}
             </div>
+            {glance ? (
+                <ul
+                    aria-label="Saroh's own bills"
+                    className="m-0 grid list-none gap-0.5 p-0 text-[13px] tabular-nums text-muted-foreground"
+                >
+                    {tokenGlanceLines(glance).map((line) => (
+                        <li key={line}>{line}</li>
+                    ))}
+                </ul>
+            ) : null}
         </>
     );
 }

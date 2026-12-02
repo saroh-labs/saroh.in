@@ -12,7 +12,7 @@ export interface SocialLink {
 export const SAROH_HANDLE = "@sarohlabs";
 
 /** The public source code. */
-export const SAROH_REPO_URL = "https://github.com/saroh-labs/saroh.in";
+export const SAROH_REPO_URL = "https://github.com/saroh-labs/saroh";
 
 export const SAROH_SOCIAL: readonly SocialLink[] = [
     { label: "Instagram", href: "https://www.instagram.com/sarohlabs" },

@@ -27,9 +27,17 @@ import {
     refundDoneKey,
 } from "../billing/double-charge";
 import { freePlanRowInTx } from "../billing/term-end";
+import { collectionOf } from "../billing/tokens/collection";
 import { AdminAuditOutcome, AdminAuditService } from "./admin-audit.service";
+import type { AdjustmentAnswer } from "./admin-bill-adjustments";
+import {
+    addAdjustmentInTx,
+    cancelAdjustmentInTx,
+} from "./admin-bill-adjustments";
 import { requireReason } from "./admin-lifecycle.service";
 import { AdminPermission } from "./admin-permissions";
+import { endTokenAutopayInTx, sendPayLinkInTx } from "./admin-token-actions";
+import { assertNotOwnBusiness } from "./own-business";
 
 type Staff = PlatformAdminInfo;
 
@@ -46,7 +54,9 @@ type Staff = PlatformAdminInfo;
  * - **End autopay** ({@link endAutopay}): the business's own "Cancel plan",
  *   run as the operator through `CheckoutService` — the plan runs to the end
  *   of what is paid, then Free; the provider is told to stop charging. The
- *   business is emailed.
+ *   business is emailed. On Saroh's own bills (`TOKENS`, U10) it is Cancel
+ *   autopay instead: the token ends, the plan goes on, bills come by link.
+ * - **Credits, charges and pay links** on Saroh's own bills (U10).
  * - **Re-check a double charge's refund** ({@link recheckRefund}): queues
  *   `billing.refund.double-charge` again with its claim's payload. The
  *   provider answers a payment already refunded in full with that refund,
@@ -73,8 +83,9 @@ export class AdminBillingControlsService {
         staff: Staff,
         subscriptionId: string,
         reasonText: string,
-        now: Date = new Date(),
+        at?: Date,
     ): Promise<{ ok: true; changed: boolean; effectiveAt: string | null }> {
+        const now = at ?? new Date();
         assertSarohBillingActor(staff);
         const reason = requireReason(reasonText);
         const sub = await prisma.subscription.findUnique({
@@ -85,12 +96,27 @@ export class AdminBillingControlsService {
                 status: true,
                 provider: true,
                 providerSubscriptionId: true,
+                collection: true,
                 freeChosenAt: true,
                 pendingFrom: true,
                 plan: { select: { name: true, version: true } },
             },
         });
         if (!sub) throw new NotFoundException("Subscription not found");
+        await assertNotOwnBusiness(staff, sub.organizationId);
+        // Switch point 8, admin half: on tokens the plan goes on, by bill to pay.
+        if (collectionOf(sub) === "TOKENS") {
+            return prisma.$transaction((tx) =>
+                endTokenAutopayInTx(tx, {
+                    actorUserId: staff.userId,
+                    organizationId: sub.organizationId,
+                    subscriptionId: sub.id,
+                    planName: sub.plan.name,
+                    reason,
+                    now,
+                }),
+            );
+        }
         if (sub.freeChosenAt && sub.pendingFrom) {
             return {
                 ok: true,
@@ -150,6 +176,82 @@ export class AdminBillingControlsService {
         return { ok: true, changed: true, effectiveAt: result.effectiveAt };
     }
 
+    /** Add a credit or charge to the business's next Saroh bill (U10, R11). */
+    async addAdjustment(
+        staff: Staff,
+        organizationId: string,
+        input: {
+            direction: "CREDIT" | "CHARGE";
+            amountPaise: number;
+            reason: string;
+        },
+        now: Date = new Date(),
+    ): Promise<AdjustmentAnswer> {
+        assertSarohBillingActor(staff);
+        await assertNotOwnBusiness(staff, organizationId);
+        const reason = requireReason(input.reason);
+        return prisma.$transaction((tx) =>
+            addAdjustmentInTx(tx, {
+                actorUserId: staff.userId,
+                organizationId,
+                direction: input.direction,
+                amountPaise: input.amountPaise,
+                reason,
+                now,
+            }),
+        );
+    }
+
+    /** Withdraw an adjustment no paid bill has used yet (U10). */
+    async cancelAdjustment(
+        staff: Staff,
+        adjustmentId: string,
+        reasonText: string,
+        now: Date = new Date(),
+    ): Promise<{ ok: true; changed: boolean }> {
+        assertSarohBillingActor(staff);
+        const reason = requireReason(reasonText);
+        const adj = await prisma.sarohBillAdjustment.findUnique({
+            where: { id: adjustmentId },
+            select: { organizationId: true },
+        });
+        if (!adj) throw new NotFoundException("Adjustment not found");
+        await assertNotOwnBusiness(staff, adj.organizationId);
+        return prisma.$transaction((tx) =>
+            cancelAdjustmentInTx(tx, {
+                actorUserId: staff.userId,
+                adjustmentId,
+                reason,
+                now,
+            }),
+        );
+    }
+
+    /** Email the business a fresh link to pay an open bill (U10). */
+    async sendPayLink(
+        staff: Staff,
+        billId: string,
+        reasonText: string,
+        now: Date = new Date(),
+    ): Promise<{ ok: true; sentAt: string }> {
+        assertSarohBillingActor(staff);
+        const reason = requireReason(reasonText);
+        const bill = await prisma.sarohBill.findUnique({
+            where: { id: billId },
+            select: { organizationId: true },
+        });
+        if (!bill) throw new NotFoundException("Bill not found");
+        await assertNotOwnBusiness(staff, bill.organizationId);
+        return prisma.$transaction((tx) =>
+            sendPayLinkInTx(tx, {
+                actorUserId: staff.userId,
+                billId,
+                reason,
+                now,
+            }),
+        );
+    }
+
     async recheckRefund(
         staff: Staff,
         providerPaymentId: string,
@@ -179,6 +281,7 @@ export class AdminBillingControlsService {
                     "Saroh owes no double-charge refund on that payment.",
                 );
             }
+            await assertNotOwnBusiness(staff, claim.organizationId, tx);
             const meta = (claim.metadata ?? {}) as Record<string, unknown>;
             const provider =
                 typeof meta.provider === "string" ? meta.provider : "RAZORPAY";
@@ -244,6 +347,7 @@ export class AdminBillingControlsService {
     ): Promise<{ ok: true; changed: boolean }> {
         assertSarohBillingActor(staff);
         const reason = requireReason(reasonText);
+        await assertNotOwnBusiness(staff, organizationId);
         return prisma.$transaction(async (tx) => {
             const org = await tx.organization.findUnique({
                 where: { id: organizationId },
@@ -307,6 +411,7 @@ export class AdminBillingControlsService {
                 },
             });
             if (!invoice) throw new NotFoundException("Invoice not found");
+            await assertNotOwnBusiness(staff, invoice.organizationId, tx);
             if (
                 invoice.providerPaymentId &&
                 invoice.providerPaymentId !== input.providerPaymentId
@@ -441,3 +546,9 @@ export function assertSarohBillingActor(staff: Staff | undefined): void {
         );
     }
 }
+
+export {
+    assertNotOwnBusiness,
+    isOwnBusiness,
+    OWN_BUSINESS,
+} from "./own-business";

@@ -11,6 +11,7 @@ import { normaliseGstin } from "../invoices/gst-states";
  * `taxId` or its billing profile's). The business itself is in the list.
  */
 type Db = Pick<Prisma.TransactionClient, "organization">;
+type OfferDb = Pick<Prisma.TransactionClient, "subscription" | "sarohBill">;
 
 // Stored normalised since N9 (and by the backfill before it), so a
 // normalised compare matches "29AAAAA 0000A1ZY" with "29AAAAA0000A1ZY".
@@ -22,6 +23,8 @@ function cleanGstin(v: string | null | undefined): string | null {
 export async function samePayer(
     db: Db,
     organizationId: string,
+    /** A GSTIN typed at checkout, not saved yet: matched as the bill will match it once saved (review #6). */
+    typedGstin?: string | null,
 ): Promise<string[]> {
     const org = await db.organization.findUnique({
         where: { id: organizationId },
@@ -44,7 +47,7 @@ export async function samePayer(
     ];
     const gstins = [
         ...new Set(
-            [org.billingProfile?.gstin, org.businessProfile?.taxId]
+            [org.billingProfile?.gstin, org.businessProfile?.taxId, typedGstin]
                 .map(cleanGstin)
                 .filter((g): g is string => g !== null),
         ),
@@ -95,4 +98,41 @@ export function offerHeld(now: Date): Prisma.BillingCheckoutWhereInput {
             { status: "OPEN", expiresAt: { gt: now } },
         ],
     };
+}
+
+/** An OPEN Saroh bill (billing map U4) that still holds what it took: not lapsed. */
+export function openBillHolds(now: Date): Prisma.SarohBillWhereInput {
+    return {
+        status: "OPEN",
+        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+    };
+}
+
+/**
+ * The businesses of `ids` holding the token path's launch offer (billing
+ * map U4): stamped on the subscription once paid, or held by an OPEN bill
+ * not yet lapsed. Read beside the old path's checkouts and redemptions, so
+ * neither path gives a payer the offer twice.
+ */
+export async function tokenOfferHolders(
+    db: OfferDb,
+    ids: string[],
+    now: Date,
+): Promise<string[]> {
+    if (ids.length === 0) return [];
+    const [stamped, held] = await Promise.all([
+        db.subscription.findMany({
+            where: { organizationId: { in: ids }, offerId: { not: null } },
+            select: { organizationId: true },
+        }),
+        db.sarohBill.findMany({
+            where: {
+                organizationId: { in: ids },
+                holdsOfferId: { not: null },
+                ...openBillHolds(now),
+            },
+            select: { organizationId: true },
+        }),
+    ]);
+    return [...new Set([...stamped, ...held].map((r) => r.organizationId))];
 }

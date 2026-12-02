@@ -12,7 +12,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { PlansData } from "@/components/plans/plans-context";
 import type { AdminCoupon } from "@/lib/pricing-types";
-import { ASHA, fakePricing } from "@/test/pricing-fixture";
+import {
+    ASHA,
+    fakeCatalog,
+    fakeDraft,
+    fakePricing,
+} from "@/test/pricing-fixture";
+import type { Catalog } from "@saroh/pricing-catalog";
 
 import { AUTOSAVE_MS } from "../draft-store";
 import { PlansShell } from "../plans-shell";
@@ -287,6 +293,165 @@ describe("the Offers tab", () => {
     });
 });
 
+describe("the launch offer and autopay steps (billing map U3)", () => {
+    /** A draft being edited, so its messages show as the operator types. */
+    function drawDraft(edit: (c: Catalog) => void) {
+        const catalog = fakeCatalog();
+        catalog.yearly = { on: true, paid: 9 };
+        edit(catalog);
+        return draw({
+            pricing: fakePricing({ draft: fakeDraft({ catalog }) }),
+        });
+    }
+    const card = (name: string) => within(screen.getByRole("region", { name }));
+    const type = (field: HTMLElement, value: string) => {
+        fireEvent.focus(field);
+        fireEvent.change(field, { target: { value } });
+        fireEvent.blur(field);
+    };
+
+    it("adds an offer, prices a plan and autosaves it", async () => {
+        vi.useFakeTimers();
+        draw();
+        const offer = card("Launch offer");
+        expect(
+            offer.getByText(
+                "A business whose first paid plan starts on or before the last day gets these prices for the months set, counted from its first payment.",
+            ),
+        ).toBeTruthy();
+        fireEvent.click(
+            offer.getByRole("button", { name: "Add a launch offer" }),
+        );
+        type(offer.getByLabelText("Offer name (id)"), "sample-launch");
+        type(
+            offer.getByLabelText("Plan B monthly offer price, before GST"),
+            "83.25",
+        );
+        type(offer.getByLabelText("Off add-ons (%)"), "25");
+        type(offer.getByLabelText("Months"), "5");
+        await act(() => vi.advanceTimersByTimeAsync(AUTOSAVE_MS));
+        const sent = actions.savePricingDraftAction.mock.calls.at(-1)?.[0] as {
+            catalog: Catalog;
+        };
+        expect(sent.catalog.offer).toMatchObject({
+            id: "sample-launch",
+            plans: { b: { monthlyPaise: 8_325 } },
+            addonPercentOff: 25,
+            months: 5,
+        });
+        expect(changeWords()).toEqual(["Launch offer on: sample-launch"]);
+    });
+
+    it("says the offer is not in use while token billing is off, and not once it is on (review #1)", () => {
+        const words = /applies only once token billing is on/;
+        draw();
+        expect(card("Launch offer").getByText(words)).toBeTruthy();
+        cleanup();
+        draw({ pricing: { ...fakePricing(), tokensOn: true } });
+        expect(card("Launch offer").queryByText(words)).toBeNull();
+    });
+
+    it("says an offer above the regular price beside its plan", () => {
+        drawDraft((c) => {
+            c.offer = {
+                id: "sample-launch",
+                plans: { b: { monthlyPaise: 11_101 } },
+                addonPercentOff: 25,
+                months: 5,
+                lastSignupDay: "2030-12-31",
+            };
+        });
+        expect(
+            card("Launch offer").getByText(
+                "Plan B's offer must not cost more than its regular price",
+            ),
+        ).toBeTruthy();
+    });
+
+    it("says a plan with no yearly can't have a yearly offer", () => {
+        drawDraft((c) => {
+            c.plans[1] = { ...c.plans[1], yearlyOff: true };
+            c.offer = {
+                id: "sample-launch",
+                plans: { b: { monthlyPaise: 8_325, yearlyPaise: 88_800 } },
+                addonPercentOff: 25,
+                months: 5,
+                lastSignupDay: "2030-12-31",
+            };
+        });
+        const offer = card("Launch offer");
+        expect(
+            offer.getByText(
+                "Plan B has no yearly price, so it can't have a yearly offer",
+            ),
+        ).toBeTruthy();
+        expect(
+            offer.queryByLabelText("Plan B yearly offer price, before GST"),
+        ).toBeNull();
+    });
+
+    it("board BT9: prices by plan in one table, the regular year beside the yearly offer, No yearly where there is none", () => {
+        drawDraft((c) => {
+            c.plans[1] = { ...c.plans[1], yearlyOff: true };
+            c.offer = {
+                id: "sample-launch",
+                plans: { b: { monthlyPaise: 8_325 } },
+                addonPercentOff: 25,
+                months: 5,
+                lastSignupDay: "2030-12-31",
+            };
+        });
+        const table = within(card("Launch offer").getByRole("table"));
+        expect(
+            table.getAllByRole("columnheader").map((h) => h.textContent),
+        ).toEqual([
+            "Plan",
+            "Regular, a month",
+            "Monthly offer price (₹)",
+            "Yearly offer price (₹)",
+        ]);
+        const rows = table.getAllByRole("row").slice(1);
+        expect(within(rows[0]).getByText("No yearly")).toBeTruthy();
+        expect(rows.some((r) => r.textContent.includes("of ₹"))).toBe(true);
+    });
+
+    it("board BT9: each step with its ×; × takes it away, Add a step adds one", () => {
+        drawDraft((c) => {
+            c.autopay = { charges: 12, stepsPaise: [20_000, 40_000] };
+        });
+        const steps = card("Autopay steps");
+        fireEvent.click(steps.getByRole("button", { name: "Remove step 2" }));
+        expect(steps.queryByLabelText("Autopay step 2")).toBeNull();
+        fireEvent.click(steps.getByRole("button", { name: "Add a step" }));
+        expect(steps.getByLabelText("Autopay step 2")).toBeTruthy();
+    });
+
+    it("the steps ladder refuses a descending entry", () => {
+        drawDraft((c) => {
+            c.autopay = { charges: 12, stepsPaise: [20_000, 40_000] };
+        });
+        const steps = card("Autopay steps");
+        type(steps.getByLabelText("Autopay step 2"), "100");
+        expect(
+            card("Autopay").getByText("Autopay steps must go up"),
+        ).toBeTruthy();
+    });
+
+    it("says steps are for rupee plans only on a dollar catalogue", () => {
+        drawDraft((c) => {
+            c.currency = "USD";
+            c.tax = "none";
+            c.autopay = { charges: 12, stepsPaise: [20_000] };
+        });
+        expect(
+            card("Autopay").getByText("Autopay steps are for rupee plans only"),
+        ).toBeTruthy();
+        expect(
+            screen.queryByRole("region", { name: "Autopay steps" }),
+        ).toBeNull();
+    });
+});
+
 describe("coupons", () => {
     it("shows a taken code beside the code field", async () => {
         actions.createCouponAction.mockResolvedValue({
@@ -423,6 +588,15 @@ describe("coupons", () => {
             "c1",
             expect.objectContaining({ active: false }),
         );
+    });
+
+    it("has no Razorpay offer id field while new checkouts are Saroh's own bills (U10)", () => {
+        draw({
+            coupons: [coupon()],
+            pricing: { ...fakePricing(), tokensOn: true },
+        });
+        expect(screen.queryByLabelText("Razorpay offer ID")).toBeNull();
+        expect(screen.getByLabelText("Applies automatically")).toBeTruthy();
     });
 
     it("checks a Razorpay offer id beside the field, then saves it through the reason dialog", async () => {

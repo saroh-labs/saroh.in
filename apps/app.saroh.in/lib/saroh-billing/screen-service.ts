@@ -1,6 +1,6 @@
 import "server-only";
 
-import { autopayCharges } from "@saroh/pricing-catalog";
+import { autopayCharges, autopayStepsOf } from "@saroh/pricing-catalog";
 
 import type { YourPlanProps } from "@/components/settings/plan-billing/your-plan";
 import { askAiOn } from "@/lib/ask-ai/ask-ai-switch";
@@ -16,9 +16,18 @@ import type { ServerRead } from "@/lib/query/route";
 import { freeNoteShown } from "@/lib/saroh-billing/global-free";
 import { planMoney } from "@/lib/saroh-billing/money";
 import { planSummary, usageLine } from "@/lib/saroh-billing/plan";
-import { readPlanBasics, readPlanCards } from "@/lib/saroh-billing/plan-reads";
+import {
+    nextBill,
+    readPlanBasics,
+    readPlanCards,
+} from "@/lib/saroh-billing/plan-reads";
 import { planMessage } from "@/lib/saroh-billing/plan-status";
-import { addonRows, yourPlan } from "@/lib/saroh-billing/plan-view";
+import {
+    addonRows,
+    billedCycle,
+    onTokens,
+    yourPlan,
+} from "@/lib/saroh-billing/plan-view";
 import {
     getBillingProfileView,
     getPlanUsage,
@@ -26,8 +35,15 @@ import {
     listSarohInvoices,
     plansOpen,
 } from "@/lib/saroh-billing/service";
+import type { NextBills } from "@/lib/saroh-billing/token-view";
+import {
+    autopayRow,
+    billBlocks,
+    paySheet,
+    planOffer,
+} from "@/lib/saroh-billing/token-view";
 
-import type { BillingScreen, PlansScreen } from "./queries";
+import type { BillingScreen, PlansScreen, TokenScreen } from "./queries";
 import { billingRead, plansRead } from "./queries";
 
 /**
@@ -124,21 +140,38 @@ export const billingServer: ServerRead<
 
         const { subscription, access, catalog } = basics;
         const businessName = org?.name ?? "this business";
+        // Saroh's own bills (U11): the owner reads the next bill; a failed
+        // read is said, never drawn as no bill.
+        const onTokenPath = subscription?.collection === "TOKENS";
+        const now = new Date();
+        let next: NextBills | null | "failed" = null;
+        if (onTokenPath && canChange) {
+            next = await nextBill(subscription).catch(() => "failed" as const);
+        }
         // No summary exists yet: the line is left out (UX-080).
         const footnote =
             usage.status === "ok" ? usageLine(usage.usage, businessName) : "";
         const addonsView = addons?.status === "ok" ? addons.data : null;
-        const onCatalogue =
+        const viewInput =
             access?.source === "catalogue"
-                ? yourPlan({
+                ? {
                       access,
                       subscription,
                       catalog,
                       liveVersion: basics.liveVersion,
                       checkouts: basics.checkouts,
                       addonsHeld: (addonsView?.heldPaise ?? 0) > 0,
-                  })
+                  }
                 : null;
+        const oldView = viewInput ? yourPlan(viewInput) : null;
+        const onCatalogue =
+            oldView && viewInput && onTokenPath
+                ? onTokens(oldView, {
+                      ...viewInput,
+                      next: next === "failed" ? null : next,
+                      now,
+                  })
+                : oldView;
         const plan: YourPlanProps = onCatalogue
             ? { ...onCatalogue, includes: onCatalogue.versionNote, footnote }
             : planSummary(
@@ -163,7 +196,35 @@ export const billingServer: ServerRead<
             notes: plan.notes ?? [],
             warning: plan.warning,
             pending: Boolean(plan.pending && canChange),
+            path: onTokenPath ? "tokens" : "old",
         });
+        const billed =
+            billedTo !== undefined && billedTo?.status === "ok"
+                ? billedTo.data
+                : null;
+        const tokens: TokenScreen | undefined = !onTokenPath
+            ? undefined
+            : !canChange
+              ? { member: true }
+              : tokenScreen(next, {
+                    planName: plan.name,
+                    steps: catalog ? autopayStepsOf(catalog) : [],
+                    yearly: billedCycle(subscription) === "year",
+                    hasPhone: Boolean(
+                        billed?.current?.mine && billed.current.phone,
+                    ),
+                    phoneProfileId: billed?.current?.mine
+                        ? billed.current.id
+                        : null,
+                    now,
+                });
+        // The owner's card says the launch offer as the next bill has it (board 1).
+        // While a move waits the next bill is the coming plan's, so the card
+        // says what this cycle was charged instead.
+        const offer =
+            canChange && next && next !== "failed"
+                ? planOffer(next, now, Boolean(cards.waiting))
+                : null;
         const addonList = addonsView ? addonRows(addonsView) : [];
         return {
             kind: "plan",
@@ -174,7 +235,12 @@ export const billingServer: ServerRead<
             plan: canChange ? plan : { ...plan, pending: null, cancel: null },
             card:
                 onCatalogue && (current || cards.rows === null)
-                    ? { row: current }
+                    ? {
+                          row:
+                              current && offer
+                                  ? { ...current, ...offer }
+                                  : current,
+                      }
                     : null,
             coming:
                 cards.waiting && comingName
@@ -207,9 +273,77 @@ export const billingServer: ServerRead<
                     : null,
             invoices: invoices?.status === "ok" ? invoices.data : null,
             partial: missing.length === 0 ? null : missing.join(" and "),
+            ...(tokens
+                ? {
+                      tokens,
+                      plan: {
+                          ...planShown(plan, tokens),
+                          path: "tokens" as const,
+                          // Choose Free is the way out on Saroh's own bills (board 12).
+                          cancel: null,
+                      },
+                  }
+                : {}),
         };
     },
 };
+
+/** The owner's token-path pieces, from the one next-bill read. */
+function tokenScreen(
+    next: NextBills | null | "failed",
+    o: {
+        planName: string;
+        steps: number[];
+        yearly: boolean;
+        hasPhone: boolean;
+        phoneProfileId: string | null;
+        now: Date;
+    },
+): TokenScreen {
+    if (next === "failed" || next === null) {
+        return {
+            member: false,
+            read: next !== "failed",
+            blocks: [],
+            autopay: null,
+            pay: null,
+            hasPhone: o.hasPhone,
+            phoneProfileId: o.phoneProfileId,
+        };
+    }
+    return {
+        member: false,
+        read: true,
+        blocks: billBlocks(next, {
+            planName: o.planName,
+            yearly: o.yearly,
+            now: o.now,
+        }),
+        autopay: autopayRow(next, {
+            planName: o.planName,
+            topStepPaise: o.steps.at(-1) ?? null,
+            now: o.now,
+        }),
+        pay: paySheet(next, { steps: o.steps, now: o.now }),
+        hasPhone: o.hasPhone,
+        phoneProfileId: o.phoneProfileId,
+    };
+}
+
+/** A Member reads the plan name and limits only: no status, no notes. */
+function planShown(plan: YourPlanProps, tokens: TokenScreen): YourPlanProps {
+    if (!tokens.member) return plan;
+    return {
+        ...plan,
+        status: [],
+        notes: [],
+        warning: null,
+        method: null,
+        footnote: "",
+        pending: null,
+        cancel: null,
+    };
+}
 
 export const plansServer: ServerRead<
     Parameters<typeof plansRead.options>[1],
@@ -231,11 +365,15 @@ export const plansServer: ServerRead<
             yearly: cards.yearly,
             cycle: cards.cycle,
             currentPlan: cards.currentPlan,
+            // It speaks of the owner's other accounts: the owner's alone.
+            offerRefused: canChange ? cards.offerRefused : null,
             // A waiting payment's window is the owner's: never sent to a reader.
             pending:
                 open && canChange
                     ? {
                           planName: open.plan.name,
+                          // Packs are said as packs, as on Plan and billing.
+                          ...(open.addons ? { addons: true } : {}),
                           expiresAt: open.expiresAt,
                           handoff: open.handoff ?? null,
                       }

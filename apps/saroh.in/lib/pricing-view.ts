@@ -6,6 +6,8 @@ import {
     withGstPaise,
 } from "@saroh/pricing-catalog";
 
+import type { CalcModel } from "@saroh/marketing/calculator";
+import { calculatorModel } from "@saroh/marketing/calculator-model";
 import type {
     PlanOffer,
     PricingPageModel,
@@ -17,12 +19,14 @@ import {
 } from "@saroh/marketing/pricing-view";
 
 import { PLAN_TEASERS } from "@/content/home";
+import { CALCULATOR_COPY } from "@/content/pricing";
 import {
     PLAN_DETAILS_PLACEHOLDER,
     PRICE_NOTE,
     PRICE_PLACEHOLDER,
 } from "@/content/types";
-import { featuresOff } from "./feature-switches";
+import { claimOn, featuresOff } from "./feature-switches";
+import { formatDay } from "./format/day";
 
 export { viewKey } from "@saroh/marketing/pricing-model";
 export type {
@@ -44,10 +48,26 @@ export const PRICING_SITE: PricingSite = {
         subIncl: "Incl. GST",
         afterExcl: " + GST",
         afterIncl: " incl. GST",
-        footnoteExcl: `Prices before GST (${GST_PERCENT}%).`,
+        footnoteExcl: `Prices are before GST. ${GST_PERCENT}% GST is added at checkout and shown on your tax invoice.`,
         footnoteIncl: `Prices include ${GST_PERCENT}% GST.`,
         noteExcl: `Prices are before GST. ${GST_PERCENT}% GST is added to your bill.`,
         noteIncl: `Prices include ${GST_PERCENT}% GST.`,
+        toggleOn: `With ${GST_PERCENT}% GST`,
+    },
+    offerTerms: "Once per person and GSTIN.",
+    // The offer's last day in India (an instant, read as India's date).
+    date: (iso) =>
+        formatDay(
+            new Date(Date.parse(iso) + 330 * 60_000).toISOString().slice(0, 10),
+            { month: "short", year: true },
+        ),
+    // Under the calculator's button, monthly only: how paying works is the
+    // FAQ's to say, and a year's card already says "paid once".
+    paidNote: (_catalog, yearly) =>
+        yearly ? "" : "Cancel or move down any time, and your records stay.",
+    // Read when asked: the claim switch is the build's (U14).
+    get tokens() {
+        return claimOn("token-billing");
     },
 };
 
@@ -72,5 +92,12 @@ export function placeholderPricingModel(): PricingPageModel {
         price: PRICE_PLACEHOLDER,
         note: PRICE_NOTE,
         details: PLAN_DETAILS_PLACEHOLDER,
+    });
+}
+
+/** The cost calculator's numbers for a catalogue, in this site's money and words. */
+export function pricingCalculatorModel(catalog: Catalog): CalcModel | null {
+    return calculatorModel(catalog, PRICING_SITE, {
+        where: CALCULATOR_COPY.where,
     });
 }

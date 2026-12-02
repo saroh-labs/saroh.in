@@ -5,6 +5,7 @@ import { addMonthsUtc } from "@saroh/pricing-catalog";
 
 import { COUPON_KINDS } from "./checkout-quote";
 import type { AddonChargeLine } from "./offers";
+import { tokenOfferHolders } from "./same-payer";
 
 type Tx = Prisma.TransactionClient;
 
@@ -66,6 +67,8 @@ export async function yearlyExtrasLaunch(
         | "pricingCoupon"
         | "pricingCouponRedemption"
         | "sarohInvoice"
+        | "subscription"
+        | "sarohBill"
     >,
     input: {
         organizationId: string;
@@ -108,7 +111,7 @@ export async function yearlyExtrasLaunch(
         select: { percentOff: true, months: true },
     });
     if (!coupon?.percentOff) return null;
-    const [paidBefore, launchBefore] = await Promise.all([
+    const [paidBefore, launchBefore, tokenOffer] = await Promise.all([
         tx.sarohInvoice.findFirst({
             where: {
                 organizationId: input.organizationId,
@@ -124,8 +127,10 @@ export async function yearlyExtrasLaunch(
             },
             select: { id: true },
         }),
+        // The token path's launch offer (billing map U4): never both.
+        tokenOfferHolders(tx, [input.organizationId], input.now),
     ]);
-    if (paidBefore || launchBefore) return null;
+    if (paidBefore || launchBefore || tokenOffer.length > 0) return null;
     return {
         percentOff: coupon.percentOff,
         start,

@@ -1,0 +1,116 @@
+{
+    "currency": "USD",
+    "tax": "none",
+    "gst": { "show": "excl" },
+    "yearly": { "on": true, "paid": 10 },
+    "plans": [
+        {
+            "id": "free",
+            "name": "Free",
+            "pricePaise": 0,
+            "tagline": "For trying it out"
+        },
+        {
+            "id": "grow",
+            "name": "Grow",
+            "pricePaise": 111,
+            "tagline": "Paid into your own Stripe account",
+            "cta": "Pay by UPI",
+            "featured": true
+        },
+        {
+            "id": "pro",
+            "name": "Pro",
+            "pricePaise": 222,
+            "tagline": "People who can change things"
+        }
+    ],
+    "groups": [
+        { "id": "one", "name": "Selling" },
+        { "id": "team", "name": "Your team and permissions" }
+    ],
+    "modules": [
+        {
+            "id": "products",
+            "name": "Products",
+            "group": "one",
+            "what": "Things you sell.",
+            "cells": {
+                "free": {
+                    "inc": true,
+                    "text": "7",
+                    "card": "7 products",
+                    "limit": 7
+                },
+                "grow": {
+                    "inc": true,
+                    "text": "77",
+                    "card": "77 products",
+                    "limit": 77
+                },
+                "pro": {
+                    "inc": true,
+                    "text": "777",
+                    "card": "777 products",
+                    "limit": 777
+                }
+            }
+        },
+        {
+            "id": "payments",
+            "name": "Online payments",
+            "group": "one",
+            "what": "Customers pay online through your own Stripe account.",
+            "cells": {
+                "grow": {
+                    "inc": true,
+                    "text": "Stripe",
+                    "card": "Card payments through Stripe"
+                },
+                "pro": { "inc": true, "text": "Included" }
+            }
+        },
+        {
+            "id": "members",
+            "name": "Team members",
+            "group": "one",
+            "what": "People who can change things: everyone who sells.",
+            "cells": {
+                "grow": {
+                    "inc": true,
+                    "text": "3",
+                    "card": "3 team members",
+                    "limit": 3
+                },
+                "pro": {
+                    "inc": true,
+                    "text": "9",
+                    "card": "9 team members",
+                    "limit": 9
+                }
+            }
+        },
+        {
+            "id": "integrations",
+            "name": "Razorpay and email",
+            "group": "one",
+            "cells": { "pro": { "inc": true, "text": "Included" } }
+        },
+        {
+            "id": "roles",
+            "name": "Roles",
+            "group": "team",
+            "cells": { "pro": { "inc": true, "text": "Included" } }
+        }
+    ],
+    "addons": [
+        {
+            "id": "more",
+            "kind": "products",
+            "name": "Products pack",
+            "pricePaise": 33,
+            "mode": "pack",
+            "qty": 100
+        }
+    ]
+}

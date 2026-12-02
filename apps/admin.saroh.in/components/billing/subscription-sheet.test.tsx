@@ -353,6 +353,49 @@ describe("SubscriptionSheet › Checkouts", () => {
         expect(screen.getByText(/Plan A/)).toBeTruthy();
     });
 
+    // Owner, 1 Dec 2026: a USD checkout read "₹90.00 before GST".
+    const checkout = {
+        id: "co_2",
+        kind: "UPGRADE",
+        status: "COMPLETED",
+        cycle: "month",
+        planName: "Plan C",
+        pricePaise: 9_000,
+        chargeNowPaise: 4_000,
+        provider: "STRIPE",
+        providerSubscriptionId: "sub_Test456",
+        startAt: null,
+        expiresAt: "2026-10-20T06:00:00.000Z",
+        completedAt: "2026-10-19T06:00:00.000Z",
+        endedReason: null,
+        billToGstin: null,
+        createdAt: "2026-10-19T05:00:00.000Z",
+    };
+    const priceLine = () => screen.getByText(/charged at once/).textContent;
+
+    it("says a dollar checkout in dollars, with no tax words", () => {
+        sheet({
+            tab: "invoices",
+            detail: subscriptionDetail({
+                money: { currency: "USD", tax: "none" },
+                checkouts: [checkout],
+            }),
+        });
+        expect(priceLine()).toBe("USD 90.00 · USD 40.00 charged at once");
+        expect(priceLine()).not.toMatch(/₹|GST/);
+    });
+
+    it("says a rupee checkout in rupees, before GST", () => {
+        sheet({
+            tab: "invoices",
+            detail: subscriptionDetail({
+                money: { currency: "INR", tax: "gst" },
+                checkouts: [{ ...checkout, provider: "RAZORPAY" }],
+            }),
+        });
+        expect(priceLine()).toBe("₹90.00 before GST · ₹40.00 charged at once");
+    });
+
     it("says when there is no checkout yet", () => {
         sheet({ tab: "invoices", detail: subscriptionDetail({}) });
         expect(

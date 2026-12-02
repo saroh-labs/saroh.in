@@ -613,16 +613,20 @@ const PAYMENTS: View = { key: "PAYMENTS", readiness: "ACTIVE" };
 const COMMERCE: View = { key: "COMMERCE", readiness: "ACTIVE" };
 const OWNER = { organizationId: "org_1", organizationRole: "OWNER" as const };
 
-/** A period invoice two days past due, relative to the real clock. */
+/**
+ * A period invoice two days past due, relative to the real clock: 48 hours
+ * and a second, so it is two calendar days late at any hour (49 hours was
+ * three in the hour after midnight IST).
+ */
 const liveOverdue = () =>
-    periodInvoice({ dueAt: ago(2 * DAY + 3600_000, new Date()) });
+    periodInvoice({ dueAt: ago(2 * DAY + 1000, new Date()) });
 const handOverdue = () => ({
     id: "inv_1",
     number: "INV-0007",
     total: "4000",
     paidCents: 0,
     currency: "INR",
-    dueAt: ago(2 * DAY + 3600_000, new Date()),
+    dueAt: ago(2 * DAY + 1000, new Date()),
     billToName: "Café Mocha",
     contact: null,
     lines: [],

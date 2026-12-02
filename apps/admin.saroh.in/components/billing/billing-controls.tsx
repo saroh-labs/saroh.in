@@ -7,12 +7,14 @@ import { useId } from "react";
 import { rupeesToPaise } from "@/lib/billing-action-words";
 import {
     endAutopayAction,
+    issueInvoiceAction,
     recheckRefundAction,
     recordRefundAction,
     resolveBillingActionAction,
     syncCustomerAction,
 } from "@/lib/billing-actions";
-import { formatPaise, istDate } from "@/lib/billing-words";
+import { currencyWord, formatPaise, istDate } from "@/lib/billing-words";
+import { CANCEL_AUTOPAY_EFFECT } from "@/lib/token-billing-words";
 
 import { OperatorDialog } from "../operator-dialog";
 
@@ -48,6 +50,27 @@ export function ResolveAction({ id, label }: { id: string; label: string }) {
             reasonLabel="What was done (kept in the audit trail)"
             onSubmit={({ reason, idempotencyKey }) =>
                 resolveBillingActionAction({ id, reason, idempotencyKey })
+            }
+        />
+    );
+}
+
+/**
+ * Issue the invoice Saroh held back for a payment (1 Dec 2026): the API
+ * reads the payment from Razorpay again, writes and emails the invoice,
+ * and resolves the row; it says why when it still can't.
+ */
+export function IssueInvoice({ id, onDone }: { id: string; onDone?: OnDone }) {
+    return (
+        <OperatorDialog
+            trigger="Issue the invoice"
+            triggerVariant="outline"
+            title="Issue the invoice"
+            effect="Saroh checks the payment with Razorpay, writes the invoice it held back and emails it to the business, as it would have when they paid. This row is then resolved with your reason. Issuing it twice writes nothing new."
+            submitLabel="Issue the invoice"
+            reasonLabel="What was fixed (kept in the audit trail)"
+            onSubmit={({ reason, idempotencyKey }) =>
+                then(issueInvoiceAction({ id, reason, idempotencyKey }), onDone)
             }
         />
     );
@@ -119,20 +142,49 @@ export function SyncCustomer({
     );
 }
 
-/** End a business's autopay, keeping what it has paid for. */
+/**
+ * End a business's autopay, keeping what it has paid for. On Saroh's own
+ * bills (`TOKENS`, U10) it is Cancel autopay: the plan goes on and the
+ * next renewal is a bill to pay by link.
+ */
 export function EndAutopay({
     subscriptionId,
     businessName,
     planName,
     paidUntil,
+    collection,
     onDone,
 }: {
     subscriptionId: string;
     businessName: string;
     planName: string;
     paidUntil: string | null;
+    collection?: string | null;
     onDone?: OnDone;
 }) {
+    const submit = ({
+        reason,
+        idempotencyKey,
+    }: {
+        reason: string;
+        idempotencyKey: string;
+    }) =>
+        then(
+            endAutopayAction({ subscriptionId, reason, idempotencyKey }),
+            onDone,
+        );
+    if (collection === "TOKENS") {
+        return (
+            <OperatorDialog
+                trigger="Cancel autopay"
+                triggerVariant="outline"
+                title="Cancel autopay"
+                effect={CANCEL_AUTOPAY_EFFECT}
+                submitLabel="Cancel autopay"
+                onSubmit={submit}
+            />
+        );
+    }
     return (
         <OperatorDialog
             trigger="End autopay"
@@ -156,16 +208,7 @@ export function EndAutopay({
             confirmName={businessName}
             submitLabel="End autopay"
             destructive
-            onSubmit={({ reason, idempotencyKey }) =>
-                then(
-                    endAutopayAction({
-                        subscriptionId,
-                        reason,
-                        idempotencyKey,
-                    }),
-                    onDone,
-                )
-            }
+            onSubmit={submit}
         />
     );
 }
@@ -176,12 +219,15 @@ export function RecordRefund({
     invoiceNumber,
     providerPaymentId,
     totalPaise,
+    currency,
     onDone,
 }: {
     invoiceId: string;
     invoiceNumber: string;
     providerPaymentId: string | null;
     totalPaise: number;
+    /** The invoice's: the refund is in the money it was charged in. */
+    currency: string;
     onDone?: OnDone;
 }) {
     const id = useId();
@@ -190,7 +236,7 @@ export function RecordRefund({
             trigger="Record a refund"
             triggerVariant="ghost"
             title={`Record a refund on ${invoiceNumber}`}
-            effect={`For a refund already made in Razorpay. Saroh refunds nothing here: it keeps the refund against the invoice (total ${formatPaise(totalPaise)}) and adds "credit note may be needed" to Needs action, to ask the CA.`}
+            effect={`For a refund already made in Razorpay. Saroh refunds nothing here: it keeps the refund against the invoice (total ${formatPaise(totalPaise, currency)}) and adds "credit note may be needed" to Needs action, to ask the CA.`}
             submitLabel="Record refund"
             fields={
                 <div className="grid gap-3">
@@ -217,7 +263,7 @@ export function RecordRefund({
                     </div>
                     <div className="grid gap-1.5">
                         <Label htmlFor={`${id}-amount`}>
-                            Amount refunded, in rupees
+                            Amount refunded, in {currencyWord(currency)}
                         </Label>
                         <Input
                             id={`${id}-amount`}
@@ -234,7 +280,7 @@ export function RecordRefund({
                 if (amountPaise === null) {
                     return Promise.resolve({
                         ok: false,
-                        error: "Give the amount in rupees, like 1180 or 1180.50.",
+                        error: `Give the amount in ${currencyWord(currency)}, like 1180 or 1180.50.`,
                     });
                 }
                 return then(

@@ -36,4 +36,50 @@ export default [
         },
     },
     ...restrictEnvAccess,
+    {
+        // Billing map U5: the token path must survive U12's deletion of the
+        // provider-subscription path. Last, so it extends (not loses) the
+        // env and @Ip() rules above for these files.
+        files: [
+            "src/modules/billing/tokens/**/*.ts",
+            "src/modules/billing/period-bill.ts",
+            "src/modules/billing/bill-dates.ts",
+        ],
+        rules: {
+            "no-restricted-imports": [
+                "error",
+                {
+                    paths: [
+                        {
+                            name: "process",
+                            importNames: ["env"],
+                            message:
+                                "Use `import { env } from '~/env'` instead to ensure validated types.",
+                        },
+                    ],
+                    patterns: [
+                        {
+                            regex: "(^|/)(provider-plan-sync\\.service|addon-charges|term-ending|billing-term|checkout-quote)$",
+                            message:
+                                "The token path must survive U12's deletion: don't import the provider-subscription path's modules.",
+                        },
+                    ],
+                },
+            ],
+            "no-restricted-syntax": [
+                "error",
+                {
+                    selector:
+                        "ImportDeclaration[source.value='@nestjs/common'] > ImportSpecifier[imported.name='Ip']",
+                    message:
+                        "Use @ClientAddress() (common/decorators/client-address.decorator.ts): @Ip() trusts X-Forwarded-For, which a caller can write.",
+                },
+                {
+                    selector: "Identifier[name='invoiceRenewalInTx']",
+                    message:
+                        "The token path must survive U12's deletion: never reference invoiceRenewalInTx.",
+                },
+            ],
+        },
+    },
 ];

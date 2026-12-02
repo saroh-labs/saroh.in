@@ -8,7 +8,7 @@ import { ViewerDate } from "@/components/shared/dates/viewer-date";
 import type { SarohInvoice } from "@/lib/saroh-billing/plan-view";
 import { couldntLoad, nothingChanged } from "@saroh/ui/lib/state-copy";
 
-import { planMoney } from "@/lib/saroh-billing/money";
+import { billMoney, planMoney } from "@/lib/saroh-billing/money";
 import { RefreshButton } from "./refresh-button";
 import { card, cardHead } from "./styles";
 
@@ -19,8 +19,11 @@ import { card, cardHead } from "./styles";
  */
 export function SarohInvoices({
     invoices,
+    tokens = false,
 }: {
     invoices: SarohInvoice[] | null;
+    /** Saroh's own bills (board 1): paise, and "PDF". The old path's list stays as it was. */
+    tokens?: boolean;
 }) {
     return (
         <section aria-label="Invoices from Saroh" className={card}>
@@ -60,7 +63,12 @@ export function SarohInvoices({
                             {invoice.number}
                         </span>
                         <span className="tabular-nums">
-                            {planMoney(invoice.totalPaise)}
+                            {tokens
+                                ? billMoney(
+                                      invoice.totalPaise,
+                                      invoice.currency,
+                                  )
+                                : planMoney(invoice.totalPaise)}
                         </span>
                         <Badge variant="success" size="sm">
                             Paid
@@ -71,7 +79,7 @@ export function SarohInvoices({
                                 download
                                 aria-label={`Download ${invoice.number} as a PDF`}
                             >
-                                Download PDF
+                                {tokens ? "PDF" : "Download PDF"}
                             </a>
                         </Button>
                     </div>

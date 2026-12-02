@@ -1,9 +1,24 @@
-import { Injectable, NotFoundException } from "@nestjs/common";
+import {
+    ConflictException,
+    Inject,
+    Injectable,
+    NotFoundException,
+} from "@nestjs/common";
 import type { Prisma } from "@saroh/database";
 import { prisma } from "@saroh/database";
 import type { Edition } from "@saroh/edition";
 
 import type { PlatformAdminInfo } from "../../common/decorators/platform-admin-context.decorator";
+import type { BillingActionCode } from "../billing/billing-actions";
+import {
+    ALREADY_RESOLVED,
+    ISSUABLE_CODES,
+    issueRefusedInvoice,
+    NOT_ISSUABLE,
+} from "../billing/issue-invoice";
+import type { BillingProviderFactory } from "../billing/providers/billing-provider.port";
+import { BILLING_PROVIDER_FACTORY } from "../billing/providers/billing-provider.port";
+import { SarohInvoicesService } from "../billing/saroh-invoices.service";
 import { AdminAuditOutcome, AdminAuditService } from "./admin-audit.service";
 import type { ActionState, EventFilter } from "./admin-billing-controls.dto";
 import { assertSarohBillingActor } from "./admin-billing-controls.service";
@@ -12,6 +27,7 @@ import { assertSarohBillingReader } from "./admin-billing.service";
 import { byBusinessIds, viaBusinessOrNone } from "./admin-edition";
 import { requireReason } from "./admin-lifecycle.service";
 import { AdminPermission } from "./admin-permissions";
+import { assertNotOwnBusiness } from "./own-business";
 
 export const ACTIONS_PAGE_SIZE = 50;
 /** Failed billing jobs shown beside the queue (Billing has no Jobs screen). */
@@ -82,13 +98,18 @@ export interface ProviderEventPage {
  * a refund on an invoice); this lists them across businesses, oldest open
  * first, with the failed `billing.*` jobs beside them, since the Billing
  * role has no Jobs screen (`jobs:read` can't be narrowed to billing's
- * jobs). Reads need `saroh-billing:read`; "Mark resolved" needs
- * `saroh-billing:act`, a reason, and goes on the admin ledger. Returns ids
- * and Saroh's words, never a provider payload.
+ * jobs). Reads need `saroh-billing:read`; "Mark resolved" and "Issue the
+ * invoice" need `saroh-billing:act`, a reason, and go on the admin ledger.
+ * Returns ids and Saroh's words, never a provider payload.
  */
 @Injectable()
 export class AdminBillingActionsService {
-    constructor(private readonly audit: AdminAuditService) {}
+    constructor(
+        private readonly audit: AdminAuditService,
+        @Inject(BILLING_PROVIDER_FACTORY)
+        private readonly providers: BillingProviderFactory,
+        private readonly invoices: SarohInvoicesService,
+    ) {}
 
     async list(
         staff: PlatformAdminInfo,
@@ -188,8 +209,11 @@ export class AdminBillingActionsService {
         assertSarohBillingActor(staff);
         const reason = requireReason(reasonText);
         return prisma.$transaction(async (tx) => {
-            const action = await tx.billingAction.findUnique({
-                where: { id: actionId },
+            const action = await tx.billingAction.findFirst({
+                where: {
+                    id: actionId,
+                    ...(await byBusinessIds(staff.edition)),
+                },
                 select: { id: true, organizationId: true, code: true },
             });
             if (!action) throw new NotFoundException("Action not found");
@@ -215,6 +239,98 @@ export class AdminBillingActionsService {
             });
             return { ok: true, changed: true };
         });
+    }
+
+    /**
+     * Issue the invoice Saroh refused to write for the payment an action
+     * names (`issue-invoice.ts`; owner, 1 Dec 2026), once what refused it
+     * is fixed: the invoice written and emailed as the payment's own would
+     * have been, the action resolved with the reason, and the ledger row,
+     * in one transaction. Only on `ISSUABLE_CODES`, never in the actor's
+     * own business. Asked again: the invoice already written, nothing new.
+     */
+    async issueInvoice(
+        staff: PlatformAdminInfo,
+        actionId: string,
+        reasonText: string,
+        now: Date = new Date(),
+    ): Promise<{
+        ok: true;
+        changed: boolean;
+        invoiceId: string;
+        number: string;
+    }> {
+        assertSarohBillingActor(staff);
+        const reason = requireReason(reasonText);
+        // Only the console's edition, as the list shows (DEC-204): another's is not found.
+        const action = await prisma.billingAction.findFirst({
+            where: { id: actionId, ...(await byBusinessIds(staff.edition)) },
+            select: {
+                id: true,
+                organizationId: true,
+                code: true,
+                refs: true,
+                resolvedAt: true,
+            },
+        });
+        if (!action) throw new NotFoundException("Action not found");
+        const organizationId = action.organizationId;
+        if (
+            !organizationId ||
+            !ISSUABLE_CODES.includes(action.code as BillingActionCode)
+        ) {
+            throw new ConflictException(NOT_ISSUABLE);
+        }
+        await assertNotOwnBusiness(staff, organizationId);
+        let changed = false;
+        const issued = await issueRefusedInvoice(
+            { providers: this.providers, invoices: this.invoices },
+            {
+                organizationId,
+                refs: stringRecord(action.refs),
+                now,
+                resolved: action.resolvedAt !== null,
+            },
+            async (tx, invoice) => {
+                const { count } = await tx.billingAction.updateMany({
+                    where: { id: action.id, resolvedAt: null },
+                    data: {
+                        resolvedAt: now,
+                        resolvedBy: staff.userId,
+                        resolution: reason,
+                    },
+                });
+                // The row's lock and second look: resolved by someone else since it was
+                // read above (decided: no invoice), the invoice just written rolls back.
+                if (count === 0 && !invoice.already) {
+                    throw new ConflictException(ALREADY_RESOLVED);
+                }
+                changed = count > 0;
+                if (!changed) return;
+                await this.audit.write(tx, {
+                    actorUserId: staff.userId,
+                    permission: AdminPermission.SarohBillingAct,
+                    action: "billing.invoice.issued",
+                    targetType: "billing_action",
+                    targetId: action.id,
+                    organizationId,
+                    reason,
+                    outcome: AdminAuditOutcome.Success,
+                    metadata: {
+                        code: action.code,
+                        invoiceId: invoice.invoiceId,
+                        number: invoice.number,
+                        written: !invoice.already,
+                    },
+                });
+            },
+        );
+        return {
+            ok: true,
+            changed,
+            invoiceId: issued.invoiceId,
+            number: issued.number,
+        };
     }
 
     /**

@@ -14,6 +14,7 @@ export * from "./limit-notice";
 export * from "./limit-words";
 export * from "./module-map";
 export * from "./moves";
+export * from "./offer";
 export * from "./overrides";
 export * from "./plan-intent";
 export * from "./plan-rows";

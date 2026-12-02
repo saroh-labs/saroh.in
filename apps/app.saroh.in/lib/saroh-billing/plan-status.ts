@@ -28,7 +28,17 @@ export type PlanNoteKind =
     | "warning"
     | "given"
     | "firstMonth"
-    | "term";
+    | "term"
+    // Saroh's own bills (billing map U11, U2's one-message order).
+    | "paymentFailed"
+    | "billToPay"
+    | "addonBillToPay"
+    | "raiseLimit"
+    | "cardExpiring"
+    | "setUpAutopay"
+    | "collecting"
+    | "settingUp"
+    | "offerEnding";
 
 /** A note on "Your plan": words around one date, and what can be done. */
 export interface PlanNote {
@@ -37,8 +47,15 @@ export interface PlanNote {
     lead: string;
     iso: string | null;
     tail: string;
-    /** Opens the change dialog for a plan: to authorise or start again. */
-    action: { label: string; planId: string; cycle: Cycle } | null;
+    /**
+     * Opens the change dialog for a plan (to authorise or start again), or,
+     * on Saroh's own bills, goes to a place on Plan and billing (`href`:
+     * Pay now, Set up autopay).
+     */
+    action:
+        | { label: string; planId: string; cycle: Cycle }
+        | { label: string; href: string }
+        | null;
 }
 
 /** One fact on the status line: words around at most one date. */
@@ -81,23 +98,54 @@ export function nextParts(
 }
 
 /**
- * Which note may be the page's one message, most pressing first: a payment
- * that failed, a change that is due and waits on the business, a new price
- * to approve (DEC-161) or a plan change on its way, the request to approve
- * the next autopay, then any other warning. A kind left out is a background
- * fact and never the message: a plan given for a while (the status line and
- * its card say it), the first month and how many charges the autopay covers.
+ * Which note may be the page's one message, most pressing first, per path,
+ * in one table so the two never drift apart.
+ *
+ * - `old` (Razorpay Subscriptions): a payment that failed, a change that is
+ *   due and waits on the business, a new price to approve (DEC-161) or a
+ *   plan change on its way, the request to approve the next autopay, then
+ *   any other warning.
+ * - `tokens` (Saroh's own bills, U2's one-message order): payment failed,
+ *   bill to pay, the packs bill, a higher autopay limit, a card expiring,
+ *   set up autopay, a renewal being collected, autopay being set up, a
+ *   scheduled change, the offer ending. Closing (rank 1) and plan ending
+ *   (12) are banners only. A `TOKENS` business never has `authorise` or
+ *   `overdue`.
+ *
+ * A kind with no rank on a path is a background fact and never the message
+ * there: a plan given for a while (the status line and its card say it),
+ * the first month and how many charges the autopay covers.
  */
-const RANK: Partial<Record<PlanNoteKind, number>> = {
-    overdue: 0,
-    authorise: 1,
-    priceChange: 2,
-    move: 2,
-    scheduled: 2,
-    renewed: 3,
-    renew: 4,
-    warning: 5,
+const RANK: Partial<Record<PlanNoteKind, { old?: number; tokens?: number }>> = {
+    overdue: { old: 0 },
+    authorise: { old: 1 },
+    priceChange: { old: 2 },
+    paymentFailed: { tokens: 2 },
+    billToPay: { tokens: 3 },
+    addonBillToPay: { tokens: 4 },
+    raiseLimit: { tokens: 5 },
+    cardExpiring: { tokens: 6 },
+    setUpAutopay: { tokens: 7 },
+    collecting: { tokens: 8 },
+    settingUp: { tokens: 9 },
+    move: { old: 2, tokens: 10 },
+    scheduled: { old: 2, tokens: 10 },
+    offerEnding: { tokens: 11 },
+    renewed: { old: 3 },
+    renew: { old: 4 },
+    warning: { old: 5, tokens: 13 },
 };
+
+/** Which path's order a note list is ranked by. */
+export type PlanPath = "old" | "tokens";
+
+/** A note's rank on a path; undefined is never the message there. */
+export function noteRank(
+    kind: PlanNoteKind,
+    path: PlanPath,
+): number | undefined {
+    return RANK[kind]?.[path];
+}
 
 /**
  * The one message, and what waits behind "How billing works".
@@ -113,7 +161,10 @@ export function planMessage(input: {
     warning?: string | null;
     /** A checkout is waiting, and this reader may carry it on. */
     pending?: boolean;
+    /** Saroh's own bills (U11): U2's order. */
+    path?: PlanPath;
 }): { message: PlanNote | "pending" | null; rest: PlanNote[] } {
+    const path = input.path ?? "old";
     const notes: PlanNote[] = [
         ...input.notes,
         ...(input.warning
@@ -132,9 +183,9 @@ export function planMessage(input: {
     if (input.pending) return { message: "pending", rest: notes };
     let first: PlanNote | null = null;
     for (const note of notes) {
-        const rank = RANK[note.kind];
+        const rank = noteRank(note.kind, path);
         if (rank === undefined) continue;
-        if (first === null || rank < (RANK[first.kind] ?? Infinity)) {
+        if (first === null || rank < (noteRank(first.kind, path) ?? Infinity)) {
             first = note;
         }
     }
@@ -150,7 +201,17 @@ export function planMessage(input: {
  * price promise. The same sentences the change dialog's quote says of one
  * change.
  */
-export function billingRules(yearly: boolean, charges = 12): string[] {
+export function billingRules(
+    yearly: boolean,
+    charges = 12,
+    path: PlanPath = "old",
+): string[] {
+    // Saroh's own bills (U11, board 1): no autopay term, no price approval.
+    if (path === "tokens") {
+        return [
+            "You pay at the start of each cycle. Adding packs or moving up is paid now, and you're credited for the days you'd already paid for. Removing or moving down happens at the end of the cycle. Payments aren't refunded.",
+        ];
+    }
     return [
         yearly
             ? `Monthly is autopay, and each one you approve covers ${charges} monthly charges. Yearly is one payment for the year. Before either runs out, we ask you to approve the next one.`

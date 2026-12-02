@@ -58,11 +58,11 @@ describe("sendStaffInviteEmail", () => {
 
     it("leaves the link in the outbox and never prints it (fake transport)", async () => {
         const mail = load({ SITE_CODES_EMAIL_FAKE: "log" }, "test");
-        await expect(mail.send("asha@example.com", DETAILS)).resolves.toBe(
+        await expect(mail.send("asha@mail.saroh.dev", DETAILS)).resolves.toBe(
             "sent",
         );
         expect(mail.writeOutbox).toHaveBeenCalledWith(
-            "asha@example.com",
+            "asha@mail.saroh.dev",
             URL_WITH_TOKEN,
         );
         expect(mail.createTransport).not.toHaveBeenCalled();
@@ -71,14 +71,14 @@ describe("sendStaffInviteEmail", () => {
 
     it("fails it on asking, and production never fakes it", async () => {
         const failing = load({ SITE_CODES_EMAIL_FAKE: "fail" }, "test");
-        await expect(failing.send("a@example.com", DETAILS)).resolves.toBe(
+        await expect(failing.send("a@mail.saroh.dev", DETAILS)).resolves.toBe(
             "failed",
         );
         jest.resetModules();
         const production = load({ SITE_CODES_EMAIL_FAKE: "log" }, "production");
-        await expect(production.send("a@example.com", DETAILS)).resolves.toBe(
-            "not-configured",
-        );
+        await expect(
+            production.send("a@mail.saroh.dev", DETAILS),
+        ).resolves.toBe("not-configured");
         expect(production.writeOutbox).not.toHaveBeenCalled();
     });
 
@@ -87,7 +87,7 @@ describe("sendStaffInviteEmail", () => {
             { SMTP_HOST: "smtp.example.com", SMTP_USER: "u", SMTP_PASS: "p" },
             "production",
         );
-        await expect(mail.send("asha@example.com", DETAILS)).resolves.toBe(
+        await expect(mail.send("asha@mail.saroh.dev", DETAILS)).resolves.toBe(
             "sent",
         );
         const sent = mail.sendMail.mock.calls[0]?.[0] as {
@@ -95,7 +95,7 @@ describe("sendStaffInviteEmail", () => {
             subject: string;
             html: string;
         };
-        expect(sent.to).toBe("asha@example.com");
+        expect(sent.to).toBe("asha@mail.saroh.dev");
         expect(sent.subject).toBe("You're invited to join Saroh's team");
         expect(sent.html).toContain("Asha &lt;b&gt;Rao&lt;/b&gt;");
         expect(sent.html).toContain("Sam &amp; Co has invited you");
@@ -109,7 +109,7 @@ describe("sendStaffInviteEmail", () => {
             "production",
         );
         mail.sendMail.mockRejectedValueOnce(new Error("down"));
-        await expect(mail.send("a@example.com", DETAILS)).resolves.toBe(
+        await expect(mail.send("a@mail.saroh.dev", DETAILS)).resolves.toBe(
             "failed",
         );
     });

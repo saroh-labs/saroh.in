@@ -2,10 +2,12 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 
 import { Logger } from "@nestjs/common";
 
+import type { FeatureFlagService } from "../../feature-flags/feature-flags.service";
 import type {
     BillingCustomer,
     BillingEventPhase,
     BillingProvider,
+    BillingTokenCapability,
     CancelSubscriptionOptions,
     CheckoutStatus,
     CreateOrderInput,
@@ -41,6 +43,8 @@ import {
     razorpayPaidCharges,
     razorpayRefundOrDispute,
 } from "./razorpay-reconcile";
+import { razorpayEntityId, razorpaySarohFields } from "./razorpay-token-events";
+import { SarohRazorpayTokens } from "./razorpay-tokens";
 
 /** How long one call to Razorpay may take (Node's fetch has no deadline). */
 const CALL_TIMEOUT_MS = 15_000;
@@ -286,6 +290,17 @@ export class RazorpayBillingProvider implements BillingProvider {
         createOrder: (input) => this.createOrder(input),
     };
 
+    /**
+     * Saroh billing on tokens (billing map U6): set when the factory hands
+     * over the flags service, which the adapter asks before each set-up and
+     * charge. No caller yet (U7).
+     */
+    readonly tokens?: BillingTokenCapability;
+
+    constructor(flags?: Pick<FeatureFlagService, "isEnabled">) {
+        if (flags) this.tokens = new SarohRazorpayTokens(flags);
+    }
+
     readonly customers: ProviderCustomerCapability = {
         configured: () =>
             Boolean(
@@ -498,6 +513,7 @@ export class RazorpayBillingProvider implements BillingProvider {
                         base_amount?: number;
                         base_currency?: string;
                         customer_id?: string | null;
+                        created_at?: number;
                     };
                 };
                 order?: { entity?: { id?: string } };
@@ -521,7 +537,7 @@ export class RazorpayBillingProvider implements BillingProvider {
             // `subscription.charged`, so the second was dropped (PAY-04).
             providerEventId:
                 headerValue(headers, "x-razorpay-event-id") ??
-                `${type}:${providerSubscriptionId ?? "unknown"}:${body.created_at ?? "unknown"}`,
+                `${type}:${providerSubscriptionId ?? razorpayEntityId(payload) ?? "unknown"}:${body.created_at ?? "unknown"}`,
             providerSubscriptionId,
             status: outcomeFor(type),
             phase: phaseFor(type),
@@ -536,10 +552,23 @@ export class RazorpayBillingProvider implements BillingProvider {
                 ? { paymentAmountPaise: body.payload.payment.entity.amount }
                 : {}),
             ...paymentFacts(body.payload?.payment?.entity),
+            ...(typeof body.payload?.payment?.entity?.created_at === "number"
+                ? {
+                      paymentCreatedAt: unixDate(
+                          body.payload.payment.entity.created_at,
+                      ),
+                  }
+                : {}),
             ...(customerId ? { providerCustomerId: customerId } : {}),
             // A refund or a dispute on a payment (DEC-166).
             ...razorpayRefundOrDispute(type, payload),
+            // Saroh's own bills on tokens (billing map U9).
+            ...razorpaySarohFields(type, payload),
         };
+    }
+
+    webhookSecretMissing(): boolean {
+        return !this.webhookSecretOrNull();
     }
 
     // ── One-time payments and asking how a checkout stands (DEC-093) ────
@@ -1167,7 +1196,7 @@ export class RazorpayBillingProvider implements BillingProvider {
         return Buffer.from(`${keyId}:${keySecret}`).toString("base64");
     }
 
-    private webhookSecretOrNull(): string | null {
+    protected webhookSecretOrNull(): string | null {
         const secret = globalThis.process.env[RAZORPAY_WEBHOOK_SECRET];
         return secret ?? null;
     }

@@ -44,7 +44,11 @@ const HOLD = 18;
  * still, with no caret. The typing is hidden from screen readers; they read
  * the current address once, with no live region.
  */
-export function ClosingAddress({ note = "On Saroh:" }: { note?: ReactNode }) {
+export function ClosingAddress({
+    note = "For example:",
+}: {
+    note?: ReactNode;
+}) {
     const names = useContext(Names);
     const [k, setK] = useState(0);
     const [len, setLen] = useState(names.length ? names[0].slug.length : 0);
@@ -93,7 +97,7 @@ export function ClosingAddress({ note = "On Saroh:" }: { note?: ReactNode }) {
         <div className="grid gap-5 min-[760px]:gap-7">
             <p className="m-0 font-display text-mk-kit-address font-bold">
                 <span className="sr-only">
-                    {current.slug}.saroh.app, one of the businesses on Saroh
+                    {current.slug}.saroh.app, an example address
                 </span>
                 <span aria-hidden data-address="">
                     <span className="block whitespace-nowrap min-[1280px]:inline">

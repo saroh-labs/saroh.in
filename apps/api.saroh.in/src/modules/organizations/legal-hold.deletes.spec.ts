@@ -52,6 +52,8 @@ const NOT_TENANT_DATA: Record<string, string> = {
         "Saroh's own waitlist (people who asked for an invite); no business owns a row.",
     "billing/addon-charges.ts":
         "Saroh's billing state for a subscription's add-ons, cleared on a move to or from Free; the charges themselves are kept (DROPPED), and a held business's plan doesn't change.",
+    "billing/tokens/renewal.job.ts":
+        "Saroh's billing state for a subscription's add-on packs (billing map U8), set at a renewal to what the business's own frozen bill holds: a pack it chose to remove goes; the bills and invoices are kept.",
     "data-export/data-export.handler.ts":
         "The export's zip, deleted 7 days after it was made: a copy. Every record in it stays where it is, and no new export is made while the business is held.",
     "calendar-sync/calendar-busy.handler.ts":

@@ -6,6 +6,16 @@
  * basis points from the API; no rate is ever written in the console.
  */
 
+import { formatPaise } from "./billing-words";
+
+/**
+ * A commission amount. Commission is only ever earned on rupee invoices (the
+ * API's commission-settle skips any other currency, KTD9), so it is rupees.
+ */
+export function formatCommission(paise: number): string {
+    return formatPaise(paise, "INR");
+}
+
 export type LineStatus =
     "PENDING" | "HELD" | "NO_RATE" | "PAYABLE" | "CANCELLED" | "PAID";
 

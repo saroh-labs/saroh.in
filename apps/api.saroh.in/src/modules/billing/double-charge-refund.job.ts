@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger } from "@nestjs/common";
 import type { Job } from "@saroh/database";
 import { prisma } from "@saroh/database";
 
+import { RAZORPAY_AUTHORISATION_MINIMUM_CENTS } from "../payments/providers/razorpay-mandates";
 import { enqueueBillingEmail } from "./billing-email.job";
 import {
     addBillingNoteInTx,
@@ -74,6 +75,38 @@ export class DoubleChargeRefundHandler {
             typeof p.amountPaise === "number"
                 ? ` (${rupees(p.amountPaise)})`
                 : "";
+        // Set up autopay's ₹1 check (DEC-064): refunded quietly, never "charged twice".
+        const check = p.customerReason === "AUTOPAY_CHECK";
+        const checkWords = `the ${rupees(RAZORPAY_AUTHORISATION_MINIMUM_CENTS.UPI ?? 0)} autopay check`;
+
+        // The payment a bill was paid with is never a double charge, whatever queued it.
+        const paid =
+            (await prisma.sarohInvoice.findFirst({
+                where: { providerPaymentId },
+                select: { id: true },
+            })) ??
+            (await prisma.sarohCharge.findFirst({
+                where: {
+                    providerPaymentId,
+                    status: "CAPTURED",
+                    bill: { status: "PAID" },
+                },
+                select: { id: true },
+            }));
+        if (paid) {
+            this.logger.error(
+                `billing_double_charge_refund_refused_paid org=${organizationId} payment=${providerPaymentId}`,
+            );
+            await prisma.$transaction((tx) =>
+                raiseBillingOpsNoticeInTx(tx, this.logger, {
+                    code: "billing_double_charge_refund_given_up",
+                    organizationId,
+                    refs,
+                    note: `Payment ${providerPaymentId}${owed} in ${where} was queued for a refund but it paid a Saroh bill, so it wasn't refunded. Check it in ${where}; refund it by hand only if it really was charged twice.`,
+                }),
+            );
+            return;
+        }
 
         const refunds = this.providers.get(provider).refunds;
         let refund: { providerRefundId: string; amountPaise: number | null };
@@ -116,7 +149,9 @@ export class DoubleChargeRefundHandler {
                         code: "billing_double_charge_refund_given_up",
                         organizationId,
                         refs,
-                        note: `Refund payment ${providerPaymentId}${owed} in ${where} by hand: ${why}. It charged the business twice (${p.reason ?? "charged twice"}). Its autopay has been stopped. Tell the business once it is refunded.`,
+                        note: check
+                            ? `Refund payment ${providerPaymentId} (${checkWords}) in ${where} by hand. Its autopay setup is unaffected.`
+                            : `Refund payment ${providerPaymentId}${owed} in ${where} by hand: ${why}. It charged the business twice (${p.reason ?? "charged twice"}). Its autopay has been stopped. Tell the business once it is refunded.`,
                     }),
                 );
             }
@@ -148,7 +183,9 @@ export class DoubleChargeRefundHandler {
                         targetType: "payment",
                         targetId: providerPaymentId,
                         organizationId,
-                        reason: p.reason ?? null,
+                        reason: check
+                            ? "Autopay check refunded (DEC-064)"
+                            : (p.reason ?? null),
                         outcome: "SUCCESS",
                         idempotencyKey: refundDoneKey(
                             provider,
@@ -164,11 +201,24 @@ export class DoubleChargeRefundHandler {
                 skipDuplicates: true,
             });
             if (written.count === 0) return;
+            if (check) {
+                await addBillingNoteInTx(tx, {
+                    organizationId,
+                    refs: { ...refs, refund: refund.providerRefundId },
+                    note: `Refunded payment ${providerPaymentId} (${checkWords}) in ${where} automatically, refund ${refund.providerRefundId} (DEC-064). Nothing to do.`,
+                });
+                return;
+            }
             await enqueueBillingEmail(tx, {
                 kind: "DOUBLE_CHARGE_REFUNDED",
                 organizationId,
                 providerPaymentId,
                 amountPaise,
+                // A Saroh bill paid after it was replaced or closed (U9).
+                ...(p.customerReason === "BILL_REPLACED" ||
+                p.customerReason === "BILL_ENDED"
+                    ? { customerReason: p.customerReason }
+                    : {}),
             });
             await addBillingNoteInTx(tx, {
                 organizationId,

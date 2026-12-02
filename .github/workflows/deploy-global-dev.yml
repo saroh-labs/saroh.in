@@ -33,6 +33,8 @@ jobs:
             CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
             GLOBAL_DEV_DOMAIN: ${{ secrets.GLOBAL_DEV_DOMAIN }}
             NEXT_TELEMETRY_DISABLED: "1"
+            # A deploy's build: saroh.tech fails rather than go live without its pricing.
+            CF_DEPLOY: "1"
         steps:
             - uses: actions/checkout@v4
 

@@ -3,6 +3,7 @@ import {
     Controller,
     Get,
     Header,
+    HttpCode,
     Param,
     Post,
     Put,
@@ -40,6 +41,11 @@ import type { SarohInvoiceView } from "./saroh-invoices.service";
 import { SarohInvoicesService } from "./saroh-invoices.service";
 import type { SubscriptionWithPlan } from "./subscriptions.service";
 import { SubscriptionsService } from "./subscriptions.service";
+import { ConfirmCheckoutDto } from "./tokens/dto";
+import type {
+    TokenChangeResult,
+    TokenQuoteView,
+} from "./tokens/token-checkout-rules";
 
 /**
  * Saroh plan catalog (S7-005). GLOBAL, not org-owned, so a plain authenticated
@@ -121,8 +127,8 @@ export class BillingController {
     quoteChange(
         @OrgContext() ctx: OrganizationContext,
         @Query() query: ChangePlanQuery,
-    ): Promise<ChangePlanQuoteView> {
-        return this.checkouts.quote(ctx, query);
+    ): Promise<ChangePlanQuoteView | TokenQuoteView> {
+        return this.checkouts.routeQuote(ctx, query);
     }
 
     /**
@@ -137,8 +143,8 @@ export class BillingController {
     changePlan(
         @OrgContext() ctx: OrganizationContext,
         @Body() dto: ChangePlanDto,
-    ): Promise<ChangePlanResult> {
-        return this.checkouts.changePlan(ctx, dto);
+    ): Promise<ChangePlanResult | TokenChangeResult> {
+        return this.checkouts.routeChangePlan(ctx, dto);
     }
 
     /** The add-ons the business's plan offers, and what it holds (U16). */
@@ -159,7 +165,13 @@ export class BillingController {
         @Param("addonId") addonId: string,
         @Body() dto: SetAddonDto,
     ): Promise<AddonsView> {
-        return this.addons.set(ctx, addonId, dto.quantity);
+        return this.addons.set(
+            ctx,
+            addonId,
+            dto.quantity,
+            new Date(),
+            dto.autopay,
+        );
     }
 
     /** The checkout waiting for authorisation, and one scheduled (U15). */
@@ -167,7 +179,7 @@ export class BillingController {
     getCheckouts(
         @OrgContext() ctx: OrganizationContext,
     ): Promise<CheckoutsView> {
-        return this.checkouts.current(ctx);
+        return this.checkouts.routeCurrent(ctx);
     }
 
     /**
@@ -178,8 +190,23 @@ export class BillingController {
     @Post("checkout/confirm")
     confirmCheckout(
         @OrgContext() ctx: OrganizationContext,
+        @Body() dto: ConfirmCheckoutDto,
     ): Promise<ConfirmView> {
-        return this.confirmer.confirm(ctx);
+        return this.confirmer.confirm(ctx, new Date(), dto);
+    }
+
+    /**
+     * The open checkout given up before its payment window opened (the
+     * pack checkout's Cancel), so nothing reads as waiting. Nothing open
+     * is nothing. `billing:manage`.
+     */
+    @Post("checkout/abandon")
+    @HttpCode(200)
+    @LifecycleWrite("lower-charges")
+    async abandonCheckout(
+        @OrgContext() ctx: OrganizationContext,
+    ): Promise<{ abandoned: boolean }> {
+        return { abandoned: await this.checkouts.routeAbandon(ctx) };
     }
 
     /**

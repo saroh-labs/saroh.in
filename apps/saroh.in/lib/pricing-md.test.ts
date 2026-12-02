@@ -22,13 +22,13 @@ describe("pricingMarkdown", () => {
         expect(b).toBeGreaterThan(a);
         expect(c).toBeGreaterThan(b);
         expect(md).toContain(
-            `- Monthly: **${formatInr(0)}** a month (Free for good)`,
+            `- Monthly: **${formatInr(0)}** a month (Free with no end date. No card needed.)`,
         );
         expect(md).toContain(
-            `- Monthly: **${formatInr(11_100)}** a month (+ GST)`,
+            `- Monthly: **${formatInr(11_100)}** a month + GST`,
         );
         expect(md).toContain(
-            `- Monthly: **${formatInr(22_200)}** a month (+ GST)`,
+            `- Monthly: **${formatInr(22_200)}** a month + GST`,
         );
         // Plan A's card lines, in the catalogue's order.
         const planA = md.slice(a, b);
@@ -38,7 +38,8 @@ describe("pricingMarkdown", () => {
         expect(md.slice(b, c)).toContain("Everything in Plan A, plus:");
         // No yearly price while yearly is off.
         expect(md).not.toContain("Yearly:");
-        expect(md).toContain("Billed monthly. Prices before GST");
+        expect(md).toContain("Every price below is a month, billed monthly.");
+        expect(md).toContain("Prices are before GST.");
     });
 
     it("draws the compare table row for row, limits included", () => {
@@ -68,6 +69,9 @@ describe("pricingMarkdown", () => {
             md.slice(md.indexOf("## Plan A"), md.indexOf("## Plan B")),
         ).not.toContain("Yearly:");
         expect(md).toContain("Billed yearly, pay for 10 months and get 12.");
+        // Yearly lines are listed, so the intro doesn't say "a month" only.
+        expect(md).toContain("Monthly prices, with yearly beside them.");
+        expect(md).not.toContain("Every price below is a month");
     });
 
     it("lists no price and points at /pricing with no catalogue", () => {

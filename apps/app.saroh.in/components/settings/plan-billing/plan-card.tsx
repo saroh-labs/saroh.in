@@ -75,6 +75,15 @@ export function PlanCard({
                 {row.current ? <Badge size="sm">Current plan</Badge> : null}
             </div>
             <p className="mt-3 flex flex-wrap items-baseline gap-x-1.5 gap-y-1">
+                {row.was ? (
+                    // Board 5: the regular price struck before the launch offer's.
+                    <s className="mr-1 text-[18px] font-medium tabular-nums text-muted-foreground">
+                        <span data-ph-unmask="" className="sr-only">
+                            Regular price{" "}
+                        </span>
+                        {row.was}
+                    </s>
+                ) : null}
                 <span className="font-display text-[32px] font-semibold tabular-nums leading-none tracking-[-0.02em]">
                     {row.amount}
                 </span>

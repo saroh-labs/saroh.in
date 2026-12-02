@@ -59,7 +59,6 @@ vi.mock("@/lib/organizations/time-zones", async (actual) => ({
     browserZone: () => "Asia/Kolkata",
 }));
 vi.mock("@/lib/saroh-billing/checkout-actions", () => ({
-    startCheckoutAfterOnboarding: vi.fn(),
     takeLaunchOfferAfterOnboarding: vi.fn(),
 }));
 const showError = vi.fn();

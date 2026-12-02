@@ -414,6 +414,27 @@ export function pauseLines(s: PauseSummary): string[] {
     return out;
 }
 
+/**
+ * What a move down pauses, counted, for the move's dialog (R33, billing map
+ * U11 board 13): "2 team members", "140 products", "1 place". Empty when
+ * nothing pauses.
+ */
+export function pauseCounts(s: PauseSummary): string[] {
+    const out: string[] = [];
+    if (s.people.length > 0) {
+        out.push(plural(s.people.length, "team member", "team members"));
+    }
+    if (s.products > 0) out.push(plural(s.products, "product", "products"));
+    if (s.posts > 0) out.push(plural(s.posts, "blog post", "blog posts"));
+    if (s.locations.length > 0) {
+        out.push(plural(s.locations.length, "place", "places"));
+    }
+    if (s.sites.length > 0) {
+        out.push(plural(s.sites.length, "website", "websites"));
+    }
+    return out;
+}
+
 /** The sentence every notice ends with: how to keep everything. */
 export const KEEP_EVERYTHING =
     "Nothing is deleted. To keep everything, choose or renew a plan in Plan and billing. Moving back up restores everything at once.";

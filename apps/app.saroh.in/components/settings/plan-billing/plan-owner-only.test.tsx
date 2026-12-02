@@ -67,8 +67,9 @@ const SUBSCRIPTION = {
 };
 /** Who Saroh bills (DEC-167, U5): the owner's alone. */
 const getBillingProfileView = vi.fn();
+const plansOpen = vi.fn(() => Promise.resolve(true));
 vi.mock("@/lib/saroh-billing/service", () => ({
-    plansOpen: () => Promise.resolve(true),
+    plansOpen: () => plansOpen(),
     getBillingProfileView: () => getBillingProfileView() as unknown,
     getSarohSubscription: () =>
         Promise.resolve({ status: "ok", subscription: SUBSCRIPTION }),
@@ -242,6 +243,18 @@ describe("Settings › Plan and billing, by who is reading", () => {
         ).rejects.toThrow("REDIRECT /settings/billing/plans?plan=b&cycle=year");
     });
 
+    it("keeps a plan link on Plan and billing where Change plan isn't there", async () => {
+        resolveActiveOrganization.mockResolvedValue(OWNER);
+        plansOpen.mockResolvedValueOnce(false);
+        const { default: PlanBillingPage } =
+            await import("@/app/(shell)/settings/(sections)/billing/page");
+        await expect(
+            PlanBillingPage({
+                searchParams: Promise.resolve({ plan: "b", cycle: "year" }),
+            }),
+        ).resolves.toBeTruthy();
+    });
+
     it("stays shut to someone the API doesn't read it to", async () => {
         const html = await page({
             ...ADMIN,
@@ -263,6 +276,7 @@ const rows: PickerRow[] = [
         name: "Plan A",
         price: "₹0",
         amount: "₹0",
+        was: null,
         per: "",
         what: "For A.",
         offer: null,
@@ -278,6 +292,7 @@ const rows: PickerRow[] = [
         name: "Plan B",
         price: "₹111 a month + GST",
         amount: "₹111",
+        was: null,
         per: "a month + GST",
         what: "For B.",
         offer: null,
@@ -469,14 +484,17 @@ describe("Your plan, read without billing:manage", () => {
         expect(html).not.toContain("Checking your payment");
     });
 
-    it("keeps all three for the owner", () => {
+    it("keeps the payment under way and the note for the owner", () => {
         // One message at a time: the payment under way, then the note.
         const html = yourPlan(true);
-        expect(html).toMatch(/>Change</);
+        // No "Change" beside the method: there is no flow behind it yet
+        // (owner, 1 Dec 2026).
+        expect(html).not.toMatch(/>Change</);
+        expect(html).toContain("Paid through Razorpay");
         expect(html).toContain("Checking your payment for Plan B");
         expect(html).not.toContain("Authorise");
         const after = yourPlan(true, false);
-        expect(after).toMatch(/>Change</);
+        expect(after).not.toMatch(/>Change</);
         expect(after).toContain("Authorise");
         expect(after).toContain("/settings/billing/plans?plan=b");
     });

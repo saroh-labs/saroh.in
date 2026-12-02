@@ -7,7 +7,7 @@
  * This is the only module that reads `FEATURE_SLUGS` for what a site shows:
  * `shownFeatures` decides it (a test holds everything else to it). Pure: each
  * site passes its own env, with each name read literally so Next inlines the
- * value into browser code.
+ * value into browser code (the claim switches' reads are shared, `src/env.ts`).
  */
 import type { FeatureSlug } from "./types";
 import { FEATURE_SLUGS } from "./types";
@@ -76,6 +76,12 @@ export const CLAIM_SWITCHES = {
     "site-test-releases": "NEXT_PUBLIC_CLAIM_SITE_TEST_RELEASES",
     /** Share's "Worth posting today" ideas and the visits a post's link brought. */
     "share-insights": "NEXT_PUBLIC_CLAIM_SHARE_INSIGHTS",
+    /**
+     * Saroh's own billing by tokens (billing map U14): the pricing FAQ's
+     * paying words and the Terms, Refund and Privacy text accepted for it.
+     * On the same day as the API's `SAROH_BILLING_TOKENS` (FEATURE_RELEASE.md).
+     */
+    "token-billing": "NEXT_PUBLIC_CLAIM_TOKEN_BILLING",
 } as const;
 export type ClaimSwitch = keyof typeof CLAIM_SWITCHES;
 

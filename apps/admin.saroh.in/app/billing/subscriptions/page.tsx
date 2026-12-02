@@ -159,7 +159,9 @@ function Subscriptions({
             <StatusCards
                 mrrPaise={summary.mrrPaise}
                 currency={summary.currency}
+                tax={summary.tax}
                 counts={counts}
+                glance={summary.tokens}
             />
             <PlanChips
                 plans={result.plans.map((p) => ({

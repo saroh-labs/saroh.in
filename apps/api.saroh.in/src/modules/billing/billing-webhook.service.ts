@@ -1,9 +1,11 @@
 import {
     BadRequestException,
+    HttpException,
     Inject,
     Injectable,
     Logger,
     Optional,
+    ServiceUnavailableException,
     UnauthorizedException,
 } from "@nestjs/common";
 import type { BillingCheckout, Prisma } from "@saroh/database";
@@ -31,6 +33,7 @@ import { checkoutClearsAddons } from "./addons-ending";
 import { enqueueBillingEmail } from "./billing-email.job";
 import { isOneTime } from "./billing-term";
 import { unmatchedEventInTx } from "./billing-unmatched";
+import { noteSignatureFailure } from "./billing-webhook-health";
 import { billingMayChargeFor } from "./business-closing";
 import { leavesWithCycle, runsToMoveDate } from "./change-timing";
 import { chargesStartInTx } from "./charges-start";
@@ -60,6 +63,16 @@ import { BILLING_PROVIDER_FACTORY } from "./providers/billing-provider.port";
 import { SarohInvoicesService } from "./saroh-invoices.service";
 import { isLegalSubscriptionTransition } from "./subscription-state";
 import { endTermAtInTx, freePlanRowInTx } from "./term-end";
+import {
+    afterBillCapturedOrRaise,
+    queueCommission,
+} from "./tokens/token-confirm";
+import type { BillEventResult, TokenRoute } from "./tokens/token-events";
+import {
+    applyBillEventInTx,
+    applyTokenEventInTx,
+    tokenRouteInTx,
+} from "./tokens/token-events";
 
 type Tx = Prisma.TransactionClient;
 
@@ -96,6 +109,8 @@ interface Outcome {
     ended?: EndedAddons;
     /** Left without `processedAt`: it matched nothing (DEC-166). */
     unapplied?: boolean;
+    /** A Saroh bill's capture (billing map U9), for after the commit. */
+    tokenCapture?: BillEventResult["captured"];
 }
 
 /** What a move that applied ended, for the audit log; nothing when none. */
@@ -190,6 +205,12 @@ export class BillingWebhookService {
         // Constant-time HMAC over the RAW bytes against Saroh's PLATFORM secret.
         // A forged/altered body is rejected here and NEVER recorded or applied.
         if (!provider.verifyWebhook(rawBody, headers)) {
+            // No header value and no body in the line (billing map U9).
+            const missing = provider.webhookSecretMissing?.() === true;
+            const line = `billing_webhook_signature_failed provider=${name} reason=${missing ? "missing_secret" : "bad"}`;
+            if (missing) this.logger.error(line);
+            else this.logger.warn(line);
+            await noteSignatureFailure(missing ? "missing_secret" : "bad");
             throw new UnauthorizedException(
                 "Webhook signature verification failed",
             );
@@ -205,130 +226,262 @@ export class BillingWebhookService {
 
         const event = provider.parseWebhook(payload, headers);
 
-        const outcome = await prisma.$transaction(async (tx) => {
-            const subId = event.providerSubscriptionId;
-            const checkout = subId
-                ? await tx.billingCheckout.findUnique({
-                      where: {
-                          provider_providerSubscriptionId: {
-                              provider: name,
-                              providerSubscriptionId: subId,
+        let tokenBranch = false;
+        const outcome = await prisma
+            .$transaction(async (tx): Promise<Outcome> => {
+                // Switch point 6 (billing map U9): Saroh's own bills and tokens
+                // first, before any checkout or subscription is looked up.
+                const route = await this.sarohRoute(tx, name, event);
+                if (route) {
+                    tokenBranch = true;
+                    return this.onTokenRoute(
+                        tx,
+                        name,
+                        route,
+                        event,
+                        payload,
+                        now,
+                    );
+                }
+                const subId = event.providerSubscriptionId;
+                const checkout = subId
+                    ? await tx.billingCheckout.findUnique({
+                          where: {
+                              provider_providerSubscriptionId: {
+                                  provider: name,
+                                  providerSubscriptionId: subId,
+                              },
                           },
-                      },
-                  })
-                : null;
-            const subscription = subId
-                ? await tx.subscription.findFirst({
-                      where: { provider: name, providerSubscriptionId: subId },
-                      select: { id: true, organizationId: true },
-                  })
-                : null;
-            // A messaging top-up's order (#1241): neither of the above.
-            const topup =
-                subId && !subscription && !checkout
-                    ? await tx.messagingTopup.findFirst({
-                          where: { provider: name, providerOrderId: subId },
-                          select: { id: true, organizationId: true },
                       })
                     : null;
-            // A month's add-on bought on its own order (stage 9): its lines
-            // name the order, which no checkout or subscription does.
-            const addonOrder =
-                subId && !subscription && !checkout && !topup
-                    ? await tx.subscriptionAddonCharge.findFirst({
+                const subscription = subId
+                    ? await tx.subscription.findFirst({
                           where: {
                               provider: name,
                               providerSubscriptionId: subId,
                           },
-                          select: {
-                              subscriptionId: true,
-                              organizationId: true,
-                          },
+                          select: { id: true, organizationId: true },
                       })
                     : null;
+                // A messaging top-up's order (#1241): neither of the above.
+                const topup =
+                    subId && !subscription && !checkout
+                        ? await tx.messagingTopup.findFirst({
+                              where: { provider: name, providerOrderId: subId },
+                              select: { id: true, organizationId: true },
+                          })
+                        : null;
+                // A month's add-on bought on its own order (stage 9): its lines
+                // name the order, which no checkout or subscription does.
+                const addonOrder =
+                    subId && !subscription && !checkout && !topup
+                        ? await tx.subscriptionAddonCharge.findFirst({
+                              where: {
+                                  provider: name,
+                                  providerSubscriptionId: subId,
+                              },
+                              select: {
+                                  subscriptionId: true,
+                                  organizationId: true,
+                              },
+                          })
+                        : null;
 
-            // Insert-or-nothing: a caught unique violation would abort the
-            // transaction, so a duplicate is read from the count.
-            const inbox = await tx.billingWebhookEvent.createMany({
-                data: [
-                    {
-                        provider: name,
-                        providerEventId: event.providerEventId,
-                        type: event.type,
-                        organizationId:
-                            subscription?.organizationId ??
-                            checkout?.organizationId ??
-                            topup?.organizationId ??
-                            addonOrder?.organizationId ??
-                            null,
-                        payload: payload as Prisma.InputJsonValue,
-                    },
-                ],
-                skipDuplicates: true,
-            });
-            if (inbox.count === 0) {
-                return {
-                    result: { status: "duplicate", changed: false },
-                } satisfies Outcome;
-            }
-
-            let outcome: Outcome;
-            if (subscription) {
-                outcome = await this.onSubscription(
-                    tx,
-                    subscription.id,
-                    event,
-                    now,
-                );
-            } else if (checkout) {
-                outcome = await this.onCheckout(tx, checkout, event, now);
-            } else if (topup) {
-                outcome = await this.onTopup(tx, topup.id, event, now);
-            } else if (addonOrder && subId) {
-                outcome = await this.onAddonOrder(
-                    tx,
-                    { ...addonOrder, provider: name, orderId: subId },
-                    event,
-                    now,
-                );
-            } else {
-                // No business (DEC-166): a refund or dispute is kept; an
-                // unmatched charge is raised and left not applied.
-                const unmatched = await unmatchedEventInTx(
-                    tx,
-                    this.logger,
-                    name,
-                    event,
-                );
-                outcome = {
-                    result: { status: "ignored", changed: false },
-                    unapplied: !unmatched.applied,
-                };
-            }
-            if (outcome.result.status !== "failed" && !outcome.unapplied) {
-                await tx.billingWebhookEvent.update({
-                    where: {
-                        provider_providerEventId: {
+                // Insert-or-nothing: a caught unique violation would abort the
+                // transaction, so a duplicate is read from the count.
+                const inbox = await tx.billingWebhookEvent.createMany({
+                    data: [
+                        {
                             provider: name,
                             providerEventId: event.providerEventId,
+                            type: event.type,
+                            organizationId:
+                                subscription?.organizationId ??
+                                checkout?.organizationId ??
+                                topup?.organizationId ??
+                                addonOrder?.organizationId ??
+                                null,
+                            payload: payload as Prisma.InputJsonValue,
                         },
-                    },
-                    data: { processedAt: now },
+                    ],
+                    skipDuplicates: true,
                 });
-            } else if (!outcome.unapplied) {
-                this.logger.warn(
-                    `Billing webhook ${name}/${event.providerEventId} reconcile rejected (${event.type})`,
-                );
-            }
-            return outcome;
-        });
+                if (inbox.count === 0) {
+                    return {
+                        result: { status: "duplicate", changed: false },
+                    } satisfies Outcome;
+                }
+
+                let outcome: Outcome;
+                if (subscription) {
+                    outcome = await this.onSubscription(
+                        tx,
+                        subscription.id,
+                        event,
+                        now,
+                    );
+                } else if (checkout) {
+                    outcome = await this.onCheckout(tx, checkout, event, now);
+                } else if (topup) {
+                    outcome = await this.onTopup(tx, topup.id, event, now);
+                } else if (addonOrder && subId) {
+                    outcome = await this.onAddonOrder(
+                        tx,
+                        { ...addonOrder, provider: name, orderId: subId },
+                        event,
+                        now,
+                    );
+                } else {
+                    // No business (DEC-166): a refund or dispute is kept; an
+                    // unmatched charge is raised and left not applied.
+                    const unmatched = await unmatchedEventInTx(
+                        tx,
+                        this.logger,
+                        name,
+                        event,
+                    );
+                    outcome = {
+                        result: { status: "ignored", changed: false },
+                        unapplied: !unmatched.applied,
+                    };
+                }
+                if (outcome.result.status !== "failed" && !outcome.unapplied) {
+                    await tx.billingWebhookEvent.update({
+                        where: {
+                            provider_providerEventId: {
+                                provider: name,
+                                providerEventId: event.providerEventId,
+                            },
+                        },
+                        data: { processedAt: now },
+                    });
+                } else if (!outcome.unapplied) {
+                    this.logger.warn(
+                        `Billing webhook ${name}/${event.providerEventId} reconcile rejected (${event.type})`,
+                    );
+                }
+                return outcome;
+            })
+            .catch((error: unknown) => {
+                // A lock wait run out in the token branch: Razorpay retries it.
+                if (
+                    tokenBranch &&
+                    error instanceof HttpException &&
+                    error.getStatus() === 429
+                ) {
+                    throw new ServiceUnavailableException(
+                        "Busy with this business's billing; try again",
+                    );
+                }
+                throw error;
+            });
 
         await this.recordCompleted(outcome.completed);
+        if (outcome.tokenCapture) {
+            await this.afterTokenCapture(outcome.tokenCapture, now);
+        }
         await recordAddonsEnded(this.audit, outcome.ended);
         if (outcome.result.status !== "duplicate") {
             await this.afterCommit(name, event);
         }
         return outcome.result;
+    }
+
+    /** Switch point 6 (billing map U9): a Saroh bill's or token's row, or null for the old path. */
+    private sarohRoute(tx: Tx, name: string, event: ParsedBillingEvent) {
+        return tokenRouteInTx(tx, name, event);
+    }
+
+    /**
+     * A Saroh bill's or token's event (billing map U9): its inbox row under
+     * the business the route found, then its effect, in this transaction.
+     */
+    private async onTokenRoute(
+        tx: Tx,
+        name: string,
+        route: TokenRoute,
+        event: ParsedBillingEvent,
+        payload: unknown,
+        now: Date,
+    ): Promise<Outcome> {
+        const inbox = await tx.billingWebhookEvent.createMany({
+            data: [
+                {
+                    provider: name,
+                    providerEventId: event.providerEventId,
+                    type: event.type,
+                    organizationId: route.organizationId,
+                    payload: payload as Prisma.InputJsonValue,
+                },
+            ],
+            skipDuplicates: true,
+        });
+        if (inbox.count === 0) {
+            return { result: { status: "duplicate", changed: false } };
+        }
+        let applied: BillEventResult;
+        if (route.kind === "TOKEN") {
+            if (!route.mandateId || !event.token) {
+                // Not linked yet: the link's settle read finds it later.
+                this.logger.log(
+                    `saroh_token_event type=${event.type.replace("token.", "")} token=unknown`,
+                );
+                applied = { changed: false };
+            } else {
+                applied = {
+                    changed: await applyTokenEventInTx(
+                        tx,
+                        route.mandateId,
+                        event.token,
+                        event.eventAt ?? now,
+                        now,
+                    ),
+                };
+            }
+        } else {
+            if (!this.invoices) {
+                throw new Error("Saroh's bills need SarohInvoicesService");
+            }
+            applied = await applyBillEventInTx(tx, route, event, now, {
+                invoices: this.invoices,
+            });
+        }
+        if (!applied.unapplied) {
+            await tx.billingWebhookEvent.update({
+                where: {
+                    provider_providerEventId: {
+                        provider: name,
+                        providerEventId: event.providerEventId,
+                    },
+                },
+                data: { processedAt: now },
+            });
+        }
+        return {
+            result: {
+                status: applied.changed ? "processed" : "ignored",
+                changed: applied.changed,
+            },
+            unapplied: applied.unapplied,
+            tokenCapture: applied.captured,
+        };
+    }
+
+    /** After a Saroh bill's capture commits: commission, then the token rules (U7). Never throws. */
+    private async afterTokenCapture(
+        captured: NonNullable<BillEventResult["captured"]>,
+        now: Date,
+    ): Promise<void> {
+        if (captured.outcome === "APPLIED" && captured.invoiceId) {
+            await queueCommission(this.commission, captured.invoiceId);
+        }
+        if (
+            captured.outcome !== "APPLIED" &&
+            captured.outcome !== "ALREADY_APPLIED"
+        ) {
+            return;
+        }
+        await afterBillCapturedOrRaise(captured.billId, now);
     }
 
     /**

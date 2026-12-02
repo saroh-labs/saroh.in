@@ -57,6 +57,8 @@ module.exports = {
     // the default/unit project, so keep them out of the DB-backed run. An
     // organizations `*.db.spec.ts` (F19's role reach) is the exception.
     testPathIgnorePatterns: [
+        // Razorpay test mode, by hand only (jest.testmode.config.js).
+        "\\.testmode\\.spec\\.ts$",
         "<rootDir>/src/modules/organizations/(?!.*\\.db\\.spec\\.ts$)",
         // Admin specs mock Prisma and run in the unit project; only the
         // admin *.db.spec.ts (U11's overrides) run here.

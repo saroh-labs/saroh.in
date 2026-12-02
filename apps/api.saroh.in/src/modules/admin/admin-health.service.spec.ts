@@ -75,6 +75,13 @@ describe("AdminHealthService.board", () => {
             "version",
             "signins",
             "whatsapp-signin",
+            "saroh-renewals",
+            "saroh-autopay",
+            "saroh-payment-due",
+            "saroh-money",
+            "saroh-billing-keys",
+            "billing-webhook-signatures",
+            "billing-webhooks-quiet",
         ]);
     });
 
@@ -98,7 +105,7 @@ describe("AdminHealthService.board", () => {
             }),
         );
         expect(byKey.database?.state).toBe("ok");
-        expect(board.checks).toHaveLength(10);
+        expect(board.checks).toHaveLength(17);
     });
 
     describe("plan rows (#839)", () => {

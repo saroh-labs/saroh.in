@@ -27,7 +27,7 @@ describe("sendSelfTestEmail labeling (S6-004)", () => {
     beforeEach(() => sendMailMock.mockClear());
 
     it("stamps [Saroh test] on the subject and prefixes a preview banner in the body", async () => {
-        await sendSelfTestEmail("ada@example.com", {
+        await sendSelfTestEmail("ada@mail.saroh.dev", {
             templateLabel: "Welcome email preview",
             html: "<h2>Welcome to Saroh</h2>",
         });
@@ -40,7 +40,7 @@ describe("sendSelfTestEmail labeling (S6-004)", () => {
         };
 
         expect(SAROH_TEST_LABEL).toBe("[Saroh test]");
-        expect(mail.to).toBe("ada@example.com");
+        expect(mail.to).toBe("ada@mail.saroh.dev");
         // Subject is unmistakably a Saroh test, never a production org message.
         expect(mail.subject).toBe("[Saroh test] Welcome email preview");
         // The body opens with the same test label so it can't be mistaken.

@@ -74,6 +74,11 @@ export interface FieldProps extends Omit<
      */
     holdsData?: boolean;
     /**
+     * False where the form says all that is wrong in one message of its
+     * own: the error is drawn and tied to its control, not said as an alert.
+     */
+    announce?: boolean;
+    /**
      * One control (it is given the wiring), a function that places the
      * wiring itself, or several controls, which the label then names as a
      * group.
@@ -94,6 +99,7 @@ function Field({
     group: asGroup = false,
     labelHidden = false,
     holdsData = false,
+    announce = true,
     className,
     children,
     ...props
@@ -190,7 +196,9 @@ function Field({
             )}
             {body}
             {invalid ? (
-                <FieldError id={noteId}>{error}</FieldError>
+                <FieldError id={noteId} role={announce ? "alert" : undefined}>
+                    {error}
+                </FieldError>
             ) : hasText(hint) ? (
                 <FieldHint id={noteId}>{hint}</FieldHint>
             ) : null}

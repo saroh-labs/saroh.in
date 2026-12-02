@@ -151,6 +151,21 @@ export const BILLING_ACTION_CODES = [
     "merchant_webhook_failed",
     "billing_coupon_offer_refused",
     "billing_coupon_offer_mismatch",
+    "saroh_bill_amount_mismatch",
+    "saroh_bill_supply_changed",
+    "saroh_charge_outcome_unknown",
+    "saroh_merge_credit_missed",
+    "saroh_charge_step_requeued",
+    "saroh_after_capture_failed",
+    "saroh_bill_order_mismatch",
+    "saroh_token_cancel_stuck",
+    "saroh_token_cancel_given_up",
+    "saroh_dispute_lost_partial",
+    "saroh_captured_without_invoice",
+    "saroh_invoice_without_capture",
+    "saroh_renewal_missing",
+    "saroh_two_current_tokens",
+    "saroh_invoice_series_gap",
 ] as const;
 export type BillingActionCode = (typeof BILLING_ACTION_CODES)[number];
 
@@ -167,6 +182,8 @@ export type ActionFix =
     | { kind: "razorpay"; label: string; ref: string }
     | { kind: "subscription"; label: string }
     | { kind: "invoice"; label: string }
+    /** Issue the invoice Saroh held back, once what held it is fixed (1 Dec 2026). */
+    | { kind: "issue"; label: string }
     | { kind: "resolve"; label: string };
 
 export type ActionTone = "danger" | "warning" | "neutral";
@@ -304,12 +321,9 @@ const ACTION_WORDS: Record<BillingActionCode, ActionWords> = {
     },
     saroh_export_invoice_unset: {
         label: "Export invoice not written",
-        what: "A Global payment was taken, but its invoice wasn't written: the export series' prefix or the LUT note isn't set on the API.",
+        what: "A Global payment was taken, but its invoice wasn't written: the export series' prefix or the LUT note wasn't set on the API when they paid.",
         tone: "warning",
-        fix: {
-            kind: "resolve",
-            label: "Set them, issue it, then mark resolved",
-        },
+        fix: { kind: "issue", label: "Issue the invoice" },
     },
     commission_line_failed: {
         label: "Commission not worked out",
@@ -352,6 +366,134 @@ const ACTION_WORDS: Record<BillingActionCode, ActionWords> = {
             kind: "resolve",
             label: "Pause the coupon and fix its Offer, then mark resolved",
         },
+    },
+    saroh_bill_amount_mismatch: {
+        label: "Payment doesn't match its bill",
+        what: "Razorpay took a different amount or currency from the bill Saroh worked out, so the bill stays open and no invoice was written.",
+        tone: "danger",
+        fix: {
+            kind: "razorpay",
+            label: "Open the payment in Razorpay",
+            ref: "payment",
+        },
+    },
+    saroh_bill_supply_changed: {
+        label: "Billing details changed after the bill",
+        what: "The payer's GSTIN or state changed after a bill was worked out: its invoice keeps the details it was frozen with, or a credit for unused days was left off.",
+        tone: "warning",
+        fix: {
+            kind: "resolve",
+            label: "Check the invoice with the business, then mark resolved",
+        },
+    },
+    saroh_charge_outcome_unknown: {
+        label: "Autopay charge never answered",
+        what: "Saroh asked Razorpay to charge this bill and never heard back: if Razorpay captured it, Check again or let reconcile invoice it on its next run; if it failed, the bill goes out as a pay link; never charge by hand.",
+        tone: "danger",
+        fix: {
+            kind: "razorpay",
+            label: "Open the order in Razorpay",
+            ref: "order",
+        },
+    },
+    saroh_merge_credit_missed: {
+        label: "Packs credit missing on the first monthly bill",
+        what: "This business moved from yearly to monthly and its packs bill was paid after the first monthly bill was already being collected, so that bill has no credit for the packs' unused days; add a one-time credit for them on its Billing tab.",
+        tone: "warning",
+        fix: {
+            kind: "resolve",
+            label: "Add the credit on its Billing tab, then mark resolved",
+        },
+    },
+    saroh_charge_step_requeued: {
+        label: "Autopay charge step queued again",
+        what: "A step of this bill's autopay charge (making the order, or asking for the money) was lost, so Saroh queued it again; if it can't run in time the bill goes out as a pay link by itself; never charge by hand.",
+        tone: "warning",
+        fix: {
+            kind: "resolve",
+            label: "Check the bill on its Billing tab, then mark resolved",
+        },
+    },
+    saroh_after_capture_failed: {
+        label: "Paid bill's follow-up failed",
+        what: "This bill was paid and invoiced, but the step after its capture (the autopay rules: ending an old autopay, the year-end packs merge) failed and won't run again by itself; check the business's autopay and packs on its Billing tab.",
+        tone: "warning",
+        fix: {
+            kind: "resolve",
+            label: "Check autopay on its Billing tab, then mark resolved",
+        },
+    },
+    saroh_bill_order_mismatch: {
+        label: "Payment notes point at another bill",
+        what: "A payment's notes point at a different business's bill, so it was not applied; apply it to the right bill only through reconcile, never by hand, and report it as a security finding if the notes were altered.",
+        tone: "danger",
+        fix: {
+            kind: "razorpay",
+            label: "Open the order in Razorpay",
+            ref: "order",
+        },
+    },
+    saroh_token_cancel_stuck: {
+        label: "Old autopay won't cancel",
+        what: "The old autopay won't cancel at Razorpay, so cancel the token in the Razorpay dashboard (Customers → Tokens); until then a second autopay exists, which Saroh never charges (it is not the current one).",
+        tone: "warning",
+        fix: {
+            kind: "resolve",
+            label: "Cancel the token in Razorpay, then mark resolved",
+        },
+    },
+    saroh_token_cancel_given_up: {
+        label: "Old autopay never cancelled",
+        what: "Saroh stopped asking Razorpay to cancel the old autopay, so cancel the token in the Razorpay dashboard (Customers → Tokens); until then a second autopay exists, which Saroh never charges (it is not the current one).",
+        tone: "danger",
+        fix: {
+            kind: "resolve",
+            label: "Cancel the token in Razorpay, then mark resolved",
+        },
+    },
+    saroh_dispute_lost_partial: {
+        label: "Dispute lost for part of a payment",
+        what: "The bank took back part of a payment after a dispute and Saroh didn't bill it again: decide with the owner on an admin charge for the difference or nothing, and ask the CA whether a credit note is needed.",
+        tone: "warning",
+        fix: {
+            kind: "razorpay",
+            label: "Open the payment in Razorpay",
+            ref: "payment",
+        },
+    },
+    saroh_captured_without_invoice: {
+        label: "Money taken, no invoice",
+        what: "Razorpay captured a payment on a Saroh bill over an hour ago and Saroh wrote no invoice for it: open the order and use Check again on the business's Billing tab, and if it is still missing, escalate; never write an invoice by hand.",
+        tone: "danger",
+        fix: {
+            kind: "razorpay",
+            label: "Open the order in Razorpay",
+            ref: "order",
+        },
+    },
+    saroh_invoice_without_capture: {
+        label: "Invoice with no payment",
+        what: "Saroh wrote an invoice from a bill that has no captured payment, or for another amount than the bill, which is a bug: escalate, and keep the invoice number, since a wrong invoice is cancelled with a credit note on the CA's guidance.",
+        tone: "danger",
+        fix: { kind: "invoice", label: "Open the invoice" },
+    },
+    saroh_renewal_missing: {
+        label: "Renewal with no bill",
+        what: "A business on autopay billing passed its renewal date with no bill for that cycle, or a bill to pay went past its due date without moving the plan to Free: open its subscription and check the renewal job ran for it.",
+        tone: "danger",
+        fix: OPEN_SUBSCRIPTION,
+    },
+    saroh_two_current_tokens: {
+        label: "Two autopays marked current",
+        what: "A business has more than one autopay token marked as the one renewals charge, which Saroh should never allow: escalate before its next renewal, and cancel the older token on its Billing tab.",
+        tone: "danger",
+        fix: OPEN_SUBSCRIPTION,
+    },
+    saroh_invoice_series_gap: {
+        label: "Gap in an invoice series",
+        what: "An invoice number is missing from one of Saroh's invoice series since yesterday: find which number was skipped and ask the CA how to record it; never reuse or renumber an invoice.",
+        tone: "warning",
+        fix: { kind: "resolve", label: "Ask the CA, then mark resolved" },
     },
 };
 
@@ -398,6 +540,11 @@ const REF_LABEL: Record<string, string> = {
     refund: "Refund",
     dispute: "Dispute",
     invoice: "Invoice",
+    bill: "Bill",
+    addonBill: "Packs bill",
+    charge: "Charge",
+    mandate: "Autopay token",
+    token: "Autopay token",
     event: "Event",
     checkout: "Checkout",
     provider: "Provider",
@@ -448,13 +595,15 @@ export function rupeesToPaise(value: string | undefined): number | null {
     return Number.isSafeInteger(paise) && paise > 0 ? paise : null;
 }
 
-/** Whether "End autopay" fits this subscription. */
+/** Whether "End autopay" (on tokens, "Cancel autopay") fits this subscription. */
 export function canEndAutopay(sub: {
     provider: string | null;
     providerSubscriptionId: string | null;
     status: string;
     freeChosenAt: string | null;
+    collection?: string | null;
 }): boolean {
+    if (sub.collection === "TOKENS") return sub.status !== "CANCELLED";
     return (
         Boolean(sub.provider && sub.providerSubscriptionId) &&
         sub.status !== "CANCELLED" &&

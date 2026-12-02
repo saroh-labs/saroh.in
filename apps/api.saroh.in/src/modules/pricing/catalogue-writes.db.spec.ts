@@ -35,6 +35,9 @@ import { addMonthsUtc, planRows } from "@saroh/pricing-catalog";
 import { fakeCatalog } from "../../../test/fixtures/pricing-catalog";
 import { IdempotencyService } from "../../common/idempotency/idempotency.service";
 import { AdminAuditService } from "../admin/admin-audit.service";
+import { PROVIDER_PLAN_SYNC_TYPE } from "../billing/provider-plan-sync.service";
+import type { FeatureFlagService } from "../feature-flags/feature-flags.service";
+import { FlagKey } from "../feature-flags/flags";
 import { AdminPricingController } from "./admin-pricing.controller";
 import { CatalogueWritesService } from "./catalogue-writes.service";
 import { CatalogueService, SHARED_DRAFT_ID } from "./catalogue.service";
@@ -893,6 +896,108 @@ describe("catalogue writes (DB, U4)", () => {
                     idempotencyKey: key(),
                 }),
             ).rejects.toMatchObject({ status: 400 });
+        });
+    });
+
+    describe("on the token path (billing map U3, switch point 12)", () => {
+        /** A controller whose SAROH_BILLING_TOKENS reads `on`. */
+        const withTokens = (on: boolean) =>
+            new AdminPricingController(
+                catalogue,
+                new CatalogueWritesService(audit, {
+                    isEnabled: (k: FlagKey) =>
+                        Promise.resolve(
+                            on && k === FlagKey.SAROH_BILLING_TOKENS,
+                        ),
+                } as unknown as FeatureFlagService),
+                new CouponsService(audit),
+                new IdempotencyService(),
+                audit,
+            );
+        const publishPricier = async (c: AdminPricingController) => {
+            const d = await c.saveDraft(staff(ana), {
+                catalog: pricier() as never,
+                revision: 0,
+                baseVersion: 1,
+            });
+            return c.publish(staff(ana), {
+                revision: d.revision,
+                policy: "keep",
+                reason: "fake publish",
+                idempotencyKey: key(),
+            });
+        };
+        const syncJobs = () =>
+            prisma.job.count({ where: { type: PROVIDER_PLAN_SYNC_TYPE } });
+
+        it("flag off: writes provider plans, as before", async () => {
+            await installV1();
+            const r = await publishPricier(withTokens(false));
+            expect(r).toMatchObject({ status: "waiting", providerPlans: 4 });
+            expect(await prisma.pricingProviderPlan.count()).toBe(4);
+            expect(await syncJobs()).toBe(1);
+        });
+
+        it("flag on, no live SUBSCRIPTIONS subscription: no provider plans, no sync job, live at once", async () => {
+            await installV1();
+            // A cancelled old-path one and a token one don't need them.
+            const gone = await subscribe(
+                (await org("Gone")).id,
+                "catalog.b",
+                1,
+                "month",
+                null,
+            );
+            await prisma.subscription.update({
+                where: { id: gone.id },
+                data: {
+                    status: "CANCELLED",
+                    provider: "RAZORPAY",
+                    providerSubscriptionId: `sub_cw_gone_${tag}`,
+                },
+            });
+            const token = await subscribe(
+                (await org("Token")).id,
+                "catalog.b",
+                1,
+                "month",
+                null,
+            );
+            await prisma.subscription.update({
+                where: { id: token.id },
+                data: { collection: "TOKENS" },
+            });
+
+            const r = await publishPricier(withTokens(true));
+            expect(r).toMatchObject({ status: "live", providerPlans: 0 });
+            expect(await prisma.pricingProviderPlan.count()).toBe(0);
+            expect(await syncJobs()).toBe(0);
+            expect((await liveCatalogueVersion(prisma, "INDIA"))?.version).toBe(
+                2,
+            );
+        });
+
+        it("flag on with a live SUBSCRIPTIONS subscription in the edition: provider plans written", async () => {
+            await installV1();
+            const old = await subscribe(
+                (await org("Old")).id,
+                "catalog.b",
+                1,
+                "month",
+                new Date(Date.now() + 10 * DAY),
+            );
+            await prisma.subscription.update({
+                where: { id: old.id },
+                data: {
+                    provider: "RAZORPAY",
+                    providerSubscriptionId: `sub_cw_old_${tag}`,
+                },
+            });
+
+            const r = await publishPricier(withTokens(true));
+            expect(r).toMatchObject({ status: "waiting", providerPlans: 4 });
+            expect(await prisma.pricingProviderPlan.count()).toBe(4);
+            expect(await syncJobs()).toBe(1);
         });
     });
 

@@ -15,6 +15,8 @@ import { inclTax, planMoney, plusTax } from "@/lib/saroh-billing/money";
 import type { NextCharge, SarohSubscription } from "./plan";
 import type { PlanNote, StatusPart } from "./plan-status";
 import { nextParts } from "./plan-status";
+import type { NextBills } from "./token-view";
+import { tokenNotes, tokenStatus } from "./token-view";
 
 export type { PlanNote, PlanNoteKind } from "./plan-status";
 
@@ -80,6 +82,8 @@ export interface AddonsView {
     payment?: {
         providerOrderId: string;
         handoff: CheckoutHandoff | null;
+        /** Saroh's own bills (U11): the bill it froze, shown before paying. */
+        quote?: unknown;
     } | null;
 }
 
@@ -174,7 +178,8 @@ export interface ChangeQuote {
  * What Saroh needs before it charges for a plan (17 Oct 2026); "profile":
  * the business has no billing profile yet (DEC-167).
  */
-export type BillingDetail = "profile" | "name" | "email" | "address" | "state";
+export type BillingDetail =
+    "profile" | "name" | "email" | "address" | "state" | "phone";
 
 /** An add-on that ends with a plan change, and how many are held. */
 export interface EndingAddon {
@@ -208,6 +213,8 @@ export interface CheckoutHandoff {
     customerId?: string | null;
     /** Who is billed, kept on Razorpay's payment record. */
     notes?: Record<string, string>;
+    /** The order sets up autopay (billing map U7): opened with `recurring: "1"`. */
+    recurring?: boolean;
 }
 
 export interface CheckoutView {
@@ -240,14 +247,40 @@ export interface TermView {
 }
 
 export interface CheckoutsView {
-    open: (CheckoutView & { handoff?: CheckoutHandoff | null }) | null;
+    open:
+        | (CheckoutView & {
+              handoff?: CheckoutHandoff | null;
+              /** Packs for the plan it's on, not a move (Saroh's own bills). */
+              addons?: boolean;
+          })
+        | null;
     scheduled: CheckoutView | null;
     term?: TermView | null;
 }
 
+/**
+ * A change on Saroh's own bills, as `POST …/billing/change-plan` (or the
+ * add-ons PUT) answers it (billing map U7, U16, U11):
+ *
+ * - `SETUP`: paid in Razorpay's window, which also approves autopay (in
+ *   the UPI app, or with the bank for a card): opened `recurring`.
+ * - `PAID`: paid once in the window; autopay, if any, is being set up or
+ *   isn't asked for.
+ * - `FREE_BILL`: a credit covered it, nothing to pay: on the plan now.
+ * - `SCHEDULED`: from the end of this cycle; nothing charged now.
+ * - `UNDONE`: the change waiting for the cycle's end was called off.
+ */
+export type TokenCheckoutResult =
+    | { kind: "SETUP" | "PAID"; handoff: CheckoutHandoff }
+    | { kind: "FREE_BILL" }
+    | { kind: "SCHEDULED"; effectiveOn: string | null }
+    | { kind: "UNDONE" };
+
 /** `POST …/billing/change-plan`. */
 export type ChangeResult =
     | { kind: "TO_FREE"; effectiveAt: string }
+    /** Saroh's own bills (billing map U11). */
+    | { kind: "TOKENS"; result: TokenCheckoutResult }
     | {
           kind: "NEW" | "UPGRADE" | "SCHEDULED" | "TRIAL" | "RENEW";
           authorisationUrl: string | null;
@@ -259,6 +292,17 @@ export interface ConfirmResult {
     state: "completed" | "scheduled" | "waiting" | "failed" | "none";
     plan: { id: string; name: string } | null;
     startAt: string | null;
+    /**
+     * Saroh's own bills (U7, board 11): the one line the page says, such as
+     * "You're on Grow. Your bank is confirming autopay…". Never "Autopay
+     * on" before the bank confirms.
+     */
+    message?: string | null;
+    /**
+     * Saroh's own bills (U16 Y1, Y3): after a yearly plan's payment, its
+     * held packs' first monthly bill, offered straight away.
+     */
+    next?: { kind: "ADDONS"; quote: unknown } | null;
 }
 
 const per = (cycle: Cycle) => (cycle === "year" ? "a year" : "a month");
@@ -310,7 +354,7 @@ export interface YourPlanView {
     /** On a plan given for a while (a launch offer): free until this. */
     freeUntil: string | null;
     includes: string;
-    /** "You're on the pricing from version 2.", or "" on the live one. */
+    /** "You keep the price you signed up at.", or "" on the live pricing. */
     versionNote: string;
     next: NextCharge;
     /** After "You're on ‹plan›" on the status line: what happens next. */
@@ -387,6 +431,8 @@ export function cancelOffer(input: {
 
 export interface PendingCheckout {
     planName: string;
+    /** Packs for the plan it's on: said as packs, never as a move. */
+    addons?: boolean;
     expiresAt: string;
     /** Reopens the same payment window; null when there's none to open. */
     handoff: CheckoutHandoff | null;
@@ -442,7 +488,7 @@ export function yourPlan(input: {
         access.version !== null &&
         input.liveVersion !== null &&
         access.version !== input.liveVersion
-            ? `You're on the pricing from version ${access.version}.`
+            ? "You keep the price you signed up at."
             : "";
     const includes =
         (row?.tagline ?? "") + (versionNote ? ` · ${versionNote}` : "");
@@ -713,11 +759,78 @@ export function yourPlan(input: {
         pending: open
             ? {
                   planName: open.plan.name,
+                  ...(open.addons ? { addons: true } : {}),
                   expiresAt: open.expiresAt,
                   handoff: open.handoff ?? null,
               }
             : null,
         cancel: cancelOffer(input),
+    };
+}
+
+/** Kinds the old path writes that are true on Saroh's own bills too. */
+const KEPT_ON_TOKENS: ReadonlySet<PlanNote["kind"]> = new Set<PlanNote["kind"]>(
+    ["given"],
+);
+
+/**
+ * "Your plan" on Saroh's own bills (`collection === "TOKENS"`, billing map
+ * U11): the old path's view with what doesn't happen here taken out (no
+ * autopay to approve, no new price to approve, no trial or first month, no
+ * overdue subscription: README b, DEC-161 is the old path's), the status
+ * line from the next bill, a move down said with Undo (board 13), and the
+ * token notes. How it's paid is the Autopay row's, not a line here.
+ */
+export function onTokens(
+    view: YourPlanView,
+    input: {
+        next: NextBills | null;
+        access: BillingAccessView;
+        subscription: SarohSubscription | null;
+        catalog: Catalog | null;
+        now: Date;
+    },
+): YourPlanView {
+    const { access, subscription: sub, catalog, next } = input;
+    const cycle = billedCycle(sub);
+    const planId = access.plan?.id ?? "";
+    const move = access.pendingMove;
+    const moving =
+        move && move.planId !== move.fromPlanId && move.waiting !== "authorise"
+            ? move
+            : null;
+    const notes: PlanNote[] = [
+        ...view.notes.filter((n) => KEPT_ON_TOKENS.has(n.kind)),
+        ...(moving
+            ? [
+                  {
+                      kind: "move" as const,
+                      tone: "info" as const,
+                      lead: `Moves to ${planName(catalog, moving.planId)} on `,
+                      iso: moving.from,
+                      tail: ".",
+                      action: planId ? { label: "Undo", planId, cycle } : null,
+                  },
+              ]
+            : []),
+        ...(next
+            ? tokenNotes(next, { planName: view.name, now: input.now })
+            : []),
+    ];
+    return {
+        ...view,
+        method: null,
+        notes,
+        // The token path's header always (board 1, 13); a plan set to end
+        // doesn't renew, and its note says when it moves (board 12).
+        status: next
+            ? tokenStatus(next, {
+                  yearly: cycle === "year",
+                  paidTo: sub?.currentPeriodEnd ?? null,
+                  now: input.now,
+                  ending: Boolean(sub?.cancelAtPeriodEnd),
+              })
+            : view.status,
     };
 }
 
@@ -735,6 +848,16 @@ export interface PlanCta {
     primary: boolean;
 }
 
+/** A plan card's launch-offer price (board 5, U11): the regular price struck beside it. */
+export interface OfferStrike {
+    /** The regular price, struck. */
+    was: string;
+    /** The offer price, in the card's large type. */
+    amount: string;
+    /** Under the price: how long the offer price lasts. */
+    line: string;
+}
+
 /** One plan of the plan picker: a card. */
 export interface PickerRow {
     planId: string;
@@ -743,6 +866,8 @@ export interface PickerRow {
     price: string;
     /** The same, in two sizes: "₹111", then "a month + GST" ("" on ₹0). */
     amount: string;
+    /** The regular price, struck beside `amount` when the launch offer prices it (board 5). */
+    was: string | null;
     per: string;
     /** Who it's for: the catalogue's one line. */
     what: string;
@@ -837,6 +962,8 @@ export function pickerRows(input: {
     quotes?: ReadonlyMap<string, RowQuote>;
     /** A change already made that waits for its date. */
     waiting?: WaitingMove | null;
+    /** The launch offer's price per plan on this cycle (token path, `offerStrike`). */
+    strikes?: ReadonlyMap<string, OfferStrike>;
     /** The clock, for "is that date still ahead". */
     now?: Date;
 }): PickerRow[] {
@@ -925,6 +1052,7 @@ export function pickerRows(input: {
                 ? null
                 : timing;
         const pricePaise = planPricePaise(catalog, p, cycle);
+        const strike = free ? undefined : input.strikes?.get(p.id);
         const scheduled = awaited && !givenId ? awaited.iso : null;
         const quiet = (label: string): PlanCta => ({
             label: later ? `${label} from ` : label,
@@ -964,15 +1092,19 @@ export function pickerRows(input: {
             price: free
                 ? planMoney(0)
                 : `${priceWords(pricePaise, cycle)}${plusTax()}`,
-            amount: free ? planMoney(0) : planMoney(pricePaise),
+            amount: free
+                ? planMoney(0)
+                : (strike?.amount ?? planMoney(pricePaise)),
+            was: strike?.was ?? null,
             per: free ? "" : `${per(cycle)}${plusTax()}`,
             what: p.tagline,
-            offer:
-                firstPaise > 0
-                    ? `First month ${planMoney(firstPaise)}${plusTax()}`
-                    : trialDays
-                      ? `${trialDays}-day free trial`
-                      : null,
+            offer: strike
+                ? strike.line
+                : firstPaise > 0
+                  ? `First month ${planMoney(firstPaise)}${plusTax()}`
+                  : trialDays
+                    ? `${trialDays}-day free trial`
+                    : null,
             current,
             cta,
             scheduled,

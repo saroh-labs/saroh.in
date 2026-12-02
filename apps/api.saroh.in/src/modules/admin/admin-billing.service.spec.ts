@@ -193,11 +193,32 @@ describe("the service checks the permission itself", () => {
             taxablePaise: 300,
             taxPaise: 54,
             totalPaise: 354,
+            currency: null,
+            taxed: true,
         });
         expect(page.statusCounts).toEqual({ paid: 1, unpaid: 1, refunded: 1 });
         expect(db.sarohInvoice.findMany).toHaveBeenCalledWith(
             expect.objectContaining({ skip: 50, take: 50 }),
         );
+    });
+
+    // Owner, 1 Dec 2026: admin showed rupees for dollar money.
+    it("says the totals' one currency, and no GST when every invoice is an export", async () => {
+        db.sarohInvoice.findMany
+            .mockResolvedValueOnce([]) // the page
+            .mockResolvedValueOnce([{ currency: "USD" }]); // its currencies
+        db.sarohInvoice.aggregate.mockResolvedValue({
+            _count: { _all: 2 },
+            _sum: { taxablePaise: 12_000, taxPaise: 0, totalPaise: 12_000 },
+        });
+        db.sarohInvoice.count.mockResolvedValue(0);
+        const page = await service.listInvoices(staffAs(AdminRole.Billing), {});
+        expect(page.totals).toMatchObject({ currency: "USD", taxed: false });
+        expect(db.sarohInvoice.count).toHaveBeenCalledWith({
+            where: {
+                AND: [expect.anything(), { taxType: { not: "EXPORT" } }],
+            },
+        });
     });
 
     it("leaves demo businesses out of the attribution export (DEC-188)", async () => {
@@ -209,7 +230,9 @@ describe("the service checks the permission itself", () => {
             expect.objectContaining({
                 where: expect.objectContaining({
                     AND: expect.arrayContaining([
-                        { organization: { isDemo: false } },
+                        {
+                            organization: { isDemo: false, isShowcase: false },
+                        },
                     ]),
                 }),
             }),
@@ -306,7 +329,14 @@ describe("AdminBillingController records every read", () => {
             items: [],
             page: 1,
             limit: 50,
-            totals: { count: 0, taxablePaise: 0, taxPaise: 0, totalPaise: 0 },
+            totals: {
+                count: 0,
+                taxablePaise: 0,
+                taxPaise: 0,
+                totalPaise: 0,
+                currency: null,
+                taxed: false,
+            },
         });
         const controller = new AdminBillingController(
             service,

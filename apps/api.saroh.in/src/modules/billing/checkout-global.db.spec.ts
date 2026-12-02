@@ -12,15 +12,23 @@ import { prisma, writeCatalogueVersion } from "@saroh/database";
 import type { Catalog } from "@saroh/pricing-catalog";
 import { planRows } from "@saroh/pricing-catalog";
 
+import { sampleGlobalCatalog } from "../../../test/fixtures/bill-catalog";
 import { fakeCatalog } from "../../../test/fixtures/pricing-catalog";
+import {
+    installCatalogue,
+    TEST_SELLER,
+    tokenBusiness,
+} from "../../../test/fixtures/token-bills";
 import type { OrganizationContext } from "../../common/types/organization-context";
 import { AddonsService } from "./addons.service";
 import { BillingWebhookService } from "./billing-webhook.service";
+import { CheckoutConfirmService } from "./checkout-confirm.service";
 import { CheckoutService } from "./checkout.service";
 import { BILLING_REFUND_TYPE } from "./double-charge";
 import { MovesApplyHandler } from "./moves-apply.handler";
 import { closeOverduePayments, PAYMENT_DUE_DAYS } from "./payment-due";
 import { PlansService } from "./plans.service";
+import { fakeReturnSignature } from "./providers/fake-tokens";
 import {
     FakeBillingProvider,
     FakeBillingProviderFactory,
@@ -28,6 +36,12 @@ import {
 import { SAROH_BILLS_ONLY_IN_INDIA } from "./saroh-bills";
 import { SarohInvoicesService } from "./saroh-invoices.service";
 import type { SarohSeller } from "./saroh-seller";
+import type {
+    TokenChangeResult,
+    TokenQuoteView,
+} from "./tokens/token-checkout-rules";
+import { OFFER_REFUSED_GLOBAL } from "./tokens/token-checkout-rules";
+import { TokenCheckoutService } from "./tokens/token-checkout.service";
 
 const SECRET = "whsec_fake_platform_secret";
 const DAY = 24 * 60 * 60 * 1000;
@@ -628,5 +642,305 @@ describe("a Global business buys a plan in US dollars (DB, stage 9 U5)", () => {
         });
         expect(quote.totalPaise).toBe(plan.priceCents);
         expect(plan.currency).toBe("USD");
+    });
+});
+
+/**
+ * Global on Saroh's own bills (billing map U16, G1–G3): every bill paid
+ * once by card in dollars, never a token. Sample Global catalogue: `b`
+ * 1,100 and `c` 2,200 cents, offer `c` 1,650, pack 330.
+ */
+describe("a Global business on tokens (billing map U16)", () => {
+    const NOW = new Date("2030-06-16T06:00:00Z");
+    let rows: Map<string, string>;
+    let tokens: TokenCheckoutService;
+    let onTokens: CheckoutService;
+    let addons: AddonsService;
+    let confirmer: CheckoutConfirmService;
+
+    beforeEach(async () => {
+        rows = await installCatalogue(51, sampleGlobalCatalog(), "GLOBAL");
+        await flag(true);
+        await prisma.featureFlag.upsert({
+            where: { key: "SAROH_BILLING_TOKENS" },
+            create: { key: "SAROH_BILLING_TOKENS", enabledByDefault: false },
+            update: {},
+        });
+        fake.tokens.merchant.now = () => NOW;
+        const factory = new FakeBillingProviderFactory(fake);
+        const invoices = new SarohInvoicesService(TEST_SELLER);
+        tokens = new TokenCheckoutService(
+            new PlansService(),
+            factory,
+            invoices,
+        );
+        onTokens = new CheckoutService(
+            new PlansService(),
+            factory,
+            undefined,
+            tokens,
+        );
+        addons = new AddonsService(undefined, onTokens, tokens);
+        confirmer = new CheckoutConfirmService(
+            factory,
+            new BillingWebhookService(factory),
+            invoices,
+        );
+    });
+
+    async function business(): Promise<OrganizationContext> {
+        const b = await tokenBusiness({
+            planRowId: rows.get("a:month")!,
+            edition: "GLOBAL",
+        });
+        await prisma.billingProfile.update({
+            where: { id: b.billingProfileId },
+            data: { phone: "+15550100000" },
+        });
+        await prisma.featureFlagOverride.create({
+            data: {
+                flagKey: "SAROH_BILLING_TOKENS",
+                organizationId: b.organizationId,
+                enabled: true,
+            },
+        });
+        return {
+            organizationId: b.organizationId,
+            userId: b.ownerUserId,
+            role: "OWNER",
+            edition: "GLOBAL",
+        };
+    }
+
+    const buy = (ctx: OrganizationContext, plan: string, cycle = "month") =>
+        onTokens.routeChangePlan(
+            ctx,
+            { plan, cycle: cycle as "month" | "year", autopay: "UPI" },
+            NOW,
+        ) as Promise<TokenChangeResult>;
+
+    async function pay(ctx: OrganizationContext, r: TokenChangeResult) {
+        const orderId = r.handoff!.orderId!;
+        const paymentId = `pay${r.billId}`;
+        fake.tokens.pay(
+            orderId,
+            paymentId,
+            r.handoff!.amountPaise!,
+            "SUCCEEDED",
+            "USD",
+        );
+        return confirmer.confirm(ctx, NOW, {
+            razorpay_order_id: orderId,
+            razorpay_payment_id: paymentId,
+            razorpay_signature: fakeReturnSignature(orderId, paymentId),
+        });
+    }
+
+    it("covers AE6: c in its offer is a ONE_TIME USD order of 1,650 by card, EXPORT, no tax; then 2,200; b 1,100 with no strike; a pack 330 with no discount", async () => {
+        const ctx = await business();
+        const quote = (await onTokens.routeQuote(
+            ctx,
+            { plan: "c", cycle: "month" },
+            NOW,
+        )) as TokenQuoteView;
+        expect(quote).toMatchObject({
+            collection: "TOKENS",
+            kind: "NEW",
+            collect: { by: "ONE_TIME", reason: "NOT_INR", stepPaise: null },
+            next: { postOfferTotalPaise: 2_200 },
+            message: "Each month we email you a bill to pay by card.",
+        });
+        expect(quote.bill!.totals).toMatchObject({
+            totalPaise: 1_650,
+            taxPaise: 0,
+        });
+        const b = (await onTokens.routeQuote(
+            ctx,
+            { plan: "b", cycle: "month" },
+            NOW,
+        )) as TokenQuoteView;
+        expect(b.bill!.totals.totalPaise).toBe(1_100);
+        expect(b.offer.applied).toBe(false);
+
+        const r = await buy(ctx, "c");
+        expect(r.handoff).toMatchObject({
+            amountPaise: 1_650,
+            currency: "USD",
+            cardOnly: true,
+            recurring: false,
+        });
+        const bill = await prisma.sarohBill.findUniqueOrThrow({
+            where: { id: r.billId! },
+        });
+        expect(bill).toMatchObject({ taxType: "EXPORT", currency: "USD" });
+        expect(await pay(ctx, r)).toMatchObject({ state: "completed" });
+        const invoice = await prisma.sarohInvoice.findFirstOrThrow({
+            where: { billId: r.billId },
+        });
+        expect(invoice).toMatchObject({ totalPaise: 1_650, taxPaise: 0 });
+
+        const packs = await addons.set(ctx, "more-things", 1, NOW, "CARD");
+        const charge = await prisma.sarohCharge.findUniqueOrThrow({
+            where: { providerOrderId: packs.payment!.providerOrderId },
+            include: { bill: true },
+        });
+        expect(charge.kind).toBe("ONE_TIME");
+        const pack = (
+            charge.bill.bill as {
+                lines: {
+                    ref: string;
+                    unitPaise: number;
+                    discountPaise: number;
+                }[];
+            }
+        ).lines.find((l) => l.ref === "more-things");
+        expect(pack).toMatchObject({ unitPaise: 330, discountPaise: 0 });
+        expect(
+            await prisma.sarohMandate.count({
+                where: { organizationId: ctx.organizationId },
+            }),
+        ).toBe(0);
+    });
+
+    it("Global yearly c: one USD order, paid once for the year; no token anywhere", async () => {
+        const ctx = await business();
+        const r = await buy(ctx, "c", "year");
+        expect(r.quote.message).toBe("Paid once for the year, by card.");
+        expect(r.handoff).toMatchObject({
+            amountPaise: 19_800,
+            currency: "USD",
+            cardOnly: true,
+        });
+        await pay(ctx, r);
+        expect(
+            await prisma.subscription.findUniqueOrThrow({
+                where: { organizationId: ctx.organizationId },
+            }),
+        ).toMatchObject({ billingCycle: "year", collection: "TOKENS" });
+        expect(
+            await prisma.sarohMandate.count({
+                where: { organizationId: ctx.organizationId },
+            }),
+        ).toBe(0);
+        expect(fake.tokens.calls.some((c) => c.op === "createSetup")).toBe(
+            false,
+        );
+    });
+
+    it("G3: packs on a Global yearly plan are their own ADDONS bill, paid once by card in dollars", async () => {
+        const ctx = await business();
+        await pay(ctx, await buy(ctx, "c", "year"));
+        const packs = await addons.set(ctx, "more-things", 1, NOW, "UPI");
+        expect(packs.payment!.handoff).toMatchObject({
+            amountPaise: 330,
+            currency: "USD",
+            cardOnly: true,
+            recurring: false,
+        });
+        const charge = await prisma.sarohCharge.findUniqueOrThrow({
+            where: { providerOrderId: packs.payment!.providerOrderId },
+            include: { bill: true },
+        });
+        expect(charge.bill).toMatchObject({
+            kind: "FIRST",
+            stream: "ADDONS",
+            collectBy: "ONE_TIME",
+        });
+        fake.tokens.pay(
+            packs.payment!.providerOrderId,
+            "pay_g3",
+            330,
+            "SUCCEEDED",
+            "USD",
+        );
+        await confirmer.confirm(ctx, NOW, {
+            razorpay_order_id: packs.payment!.providerOrderId,
+        });
+        expect(
+            await prisma.subscription.findUniqueOrThrow({
+                where: { organizationId: ctx.organizationId },
+            }),
+        ).toMatchObject({
+            billingCycle: "year",
+            addonPeriodEnd: new Date("2030-07-15T18:30:00.000Z"),
+        });
+        expect(
+            await prisma.sarohMandate.count({
+                where: { organizationId: ctx.organizationId },
+            }),
+        ).toBe(0);
+    });
+
+    it("Set up autopay for a Global business: 409, never a token", async () => {
+        const ctx = await business();
+        await pay(ctx, await buy(ctx, "c"));
+        await expect(
+            tokens.setUpAutopay(ctx, { method: "CARD" }, NOW),
+        ).rejects.toMatchObject({
+            status: 409,
+            response: {
+                message:
+                    "Autopay is for rupee plans. Your bills come by email.",
+            },
+        });
+        expect(fake.tokens.calls.some((c) => c.op === "createSetup")).toBe(
+            false,
+        );
+    });
+
+    it("Razorpay refuses the USD order (international cards off): 409 GLOBAL_CARDS_OFF, the charge FAILED, nothing applied", async () => {
+        const ctx = await business();
+        fake.tokens.failNext("createBillOrder", "REFUSED");
+        await expect(buy(ctx, "c")).rejects.toMatchObject({
+            status: 409,
+            response: {
+                message:
+                    "Card payments in dollars aren't switched on yet, so this plan can't be bought right now. Nothing was charged.",
+                details: { reason: "GLOBAL_CARDS_OFF" },
+            },
+        });
+        const charge = await prisma.sarohCharge.findFirstOrThrow({
+            where: { organizationId: ctx.organizationId },
+        });
+        expect(charge.status).toBe("FAILED");
+        expect(
+            await prisma.subscription.findUniqueOrThrow({
+                where: { organizationId: ctx.organizationId },
+            }),
+        ).toMatchObject({ planId: rows.get("a:month"), collection: null });
+    });
+
+    // DEC-227 amended 1 Dec 2026: the launch offer is once per person per edition.
+    it("the launch offer is once per person per edition: an India plan leaves the Global offer; a Global twin's doesn't", async () => {
+        const ctx = await business();
+        const quoteC = async () =>
+            (await onTokens.routeQuote(
+                ctx,
+                { plan: "c", cycle: "month" },
+                NOW,
+            )) as TokenQuoteView;
+        // The same owner pays for a plan on an India business.
+        await tokenBusiness({
+            planRowId: rows.get("c:month")!,
+            ownerUserId: ctx.userId,
+            edition: "INDIA",
+        });
+        const india = await quoteC();
+        expect(india.offer).toMatchObject({ applied: true, refusal: null });
+        expect(india.bill!.totals.totalPaise).toBe(1_650);
+
+        // ...and on another Global business: refused, in words without GSTIN.
+        await tokenBusiness({
+            planRowId: rows.get("c:month")!,
+            ownerUserId: ctx.userId,
+            edition: "GLOBAL",
+        });
+        const twin = await quoteC();
+        expect(twin.offer).toMatchObject({
+            applied: false,
+            refusal: OFFER_REFUSED_GLOBAL,
+        });
+        expect(twin.offer.refusal).not.toMatch(/GSTIN/);
+        expect(twin.bill!.totals.totalPaise).toBe(2_200);
     });
 });

@@ -1,3 +1,6 @@
+import { withBuildRetries } from "@saroh/marketing/build-retry";
+import type { CalcModel } from "@saroh/marketing/calculator";
+import { calculatorModel } from "@saroh/marketing/calculator-model";
 import type {
     PlanCardView,
     PricingPageModel,
@@ -27,6 +30,9 @@ import { FREE_PLAN_LINE } from "@/content/home";
 import { planWords } from "@/content/plan-words";
 import { PRICING } from "@/content/pricing";
 import { featuresOff } from "@/lib/feature-switches";
+import { formatDate } from "@/lib/tools/dates";
+
+import { findClaims } from "../scripts/claims.mjs";
 
 /** Words of India's catalogue that mean nothing on this edition (`indiaOnlyWord`). */
 const indiaOnly = (text: string) => indiaOnlyWord(text) !== null;
@@ -38,24 +44,58 @@ const indiaOnly = (text: string) => indiaOnlyWord(text) !== null;
  */
 const NOT_ON_GLOBAL_YET: ReadonlySet<string> = new Set(["subscriptions"]);
 
+/** What this site may not claim on /pricing (`check-claims`: Stripe, "who can change", …). */
+const claimed = (text: string | undefined) =>
+    Boolean(text) && findClaims("/pricing", text).length > 0;
+
+/** A text the page may print, or blank. */
+const safe = (text: string) => (claimed(text) ? "" : text);
+
 /**
  * The catalogue as this edition's pricing page may show it (owner, 8 Nov
  * 2026: "filter and flag"): a row whose name says something India-only is
  * hidden, and a plan's words that do are left blank, so the page never
  * prints them. The admin console flags the same words on the draft.
+ *
+ * Every catalogue text /pricing prints also passes this site's claim rules
+ * (30 Nov 2026: the Global catalogue's row descriptions said "Stripe" and
+ * "who can change"): a plan's tagline and button words, a row's
+ * description, menu words and cells are left blank when they break one; a
+ * row whose name or group does is hidden, and so is an add-on so named. The
+ * catalogue is shared words; the claims are this site's. A plan's own name
+ * isn't touched: `check-claims` still fails the build on one.
  */
 export function withoutIndiaWords(catalog: Catalog): Catalog {
+    const hiddenGroups = new Set(
+        catalog.groups.filter((g) => claimed(g.name)).map((g) => g.id),
+    );
     return {
         ...catalog,
+        plans: catalog.plans.map((p) => ({
+            ...p,
+            tagline: safe(p.tagline),
+            cta: safe(p.cta),
+        })),
+        addons: catalog.addons.filter((a) => !claimed(a.name)),
         modules: catalog.modules.map((m) =>
-            NOT_ON_GLOBAL_YET.has(m.id) || indiaOnly(`${m.name} ${m.what}`)
+            NOT_ON_GLOBAL_YET.has(m.id) ||
+            indiaOnly(`${m.name} ${m.what}`) ||
+            claimed(m.name) ||
+            hiddenGroups.has(m.group)
                 ? { ...m, pricing: "hidden" }
                 : {
                       ...m,
+                      what: safe(m.what),
+                      ...(m.menu !== undefined ? { menu: safe(m.menu) } : {}),
+                      ...(m.child !== undefined
+                          ? { child: safe(m.child) }
+                          : {}),
                       cells: Object.fromEntries(
                           Object.entries(m.cells).map(([plan, cell]) => [
                               plan,
-                              cell.inc && indiaOnly(`${cell.text} ${cell.card}`)
+                              cell.inc &&
+                              (indiaOnly(`${cell.text} ${cell.card}`) ||
+                                  claimed(`${cell.text} ${cell.card}`))
                                   ? { ...cell, text: "", card: "" }
                                   : cell,
                           ]),
@@ -68,8 +108,10 @@ export function withoutIndiaWords(catalog: Catalog): Catalog {
 /**
  * The published catalogue, when the page is built, for Free's limits alone.
  * Anything short of a valid answer is null: no `API_URL`, no version published
- * (404), the API down, or a snapshot that doesn't validate. The page then keeps
- * its general lines, so a failed read never stops a deploy or shows a wrong limit.
+ * (404), the API down, or a snapshot that doesn't validate. Locally the page then
+ * keeps its general lines. A deploy's build (`CF_DEPLOY=1`) tries again for about
+ * a minute (the API often redeploys at the same time) and then fails, so a site
+ * without its pricing never goes live (owner, 1 Dec 2026).
  */
 export async function readCatalog(
     api = process.env.API_URL?.trim(),
@@ -87,14 +129,22 @@ export async function readPricing(
     api = process.env.API_URL?.trim(),
     fetcher: typeof fetch = fetch,
 ): Promise<{ catalog: Catalog; offered: boolean; cardOnline: boolean } | null> {
-    if (!api) return null;
-    try {
+    const deploying =
+        process.env.CF_DEPLOY === "1" &&
+        process.env.NEXT_PHASE === "phase-production-build";
+    if (!api) {
+        if (deploying)
+            throw new Error("[pricing] API_URL is unset in a deploy");
+        return null;
+    }
+    const once = async () => {
         const res = await fetcher(`${api}/public/pricing`, {
             headers: { accept: "application/json" },
             cache: "force-cache",
             signal: AbortSignal.timeout(5000),
         });
-        if (res.status === 404) return null;
+        // A deploy needs a published catalogue: no 404 fallback there.
+        if (res.status === 404 && !deploying) return null;
         if (!res.ok) throw new Error(`GET /public/pricing: ${res.status}`);
         const body = (await res.json()) as {
             catalog?: unknown;
@@ -106,6 +156,10 @@ export async function readPricing(
             offered: body.offered === true,
             cardOnline: body.cardOnline === true,
         };
+    };
+    if (deploying) return withBuildRetries(once);
+    try {
+        return await once();
     } catch (err) {
         console.warn(
             "[pricing] the catalogue could not be read; Free keeps its general lines",
@@ -248,16 +302,19 @@ export function freeUsage(
  * Coming soon and Tell me when until billing is on (`components/pricing`).
  * Never an India catalogue, which is in rupees; with no catalogue, Free's
  * general lines and paid plans with no price. A yearly offer (struck price,
- * "save up to X%") shows only once paid plans are on sale (`on`, DEC-211).
+ * "save up to X%") and the launch offer show only once paid plans are on
+ * sale (`on`, DEC-211).
  */
 export function pricingModel(
     whole: Catalog | null = null,
     on = false,
 ): PricingPageModel {
+    // Not on sale: no yearly offer and no launch offer on a Coming soon card.
     const catalog =
         whole && !on
             ? {
                   ...whole,
+                  offer: undefined,
                   plans: whole.plans.map(
                       ({ yearlyOfferPaise: _offer, ...plan }) => plan,
                   ),
@@ -275,6 +332,8 @@ export function pricingModel(
                 money: (minor) => formatMinor(minor, money.currency),
                 count: (n) => n.toLocaleString("en-US"),
                 tax: null,
+                // The offer's last day, a calendar day (no GSTIN here).
+                date: formatDate,
             },
             // A feature's rows wait on its release switch, as on saroh.in.
             featuresOff(),
@@ -308,6 +367,7 @@ export function pricingModel(
         plans: model.views["month-excl"].plans.map(words),
         usage: null,
         footnote: limits ? "" : PRICING.footnote,
+        notice: null,
     };
     return {
         ...model,
@@ -338,4 +398,28 @@ export function freeCardModel(catalog: Catalog | null): PricingPageModel {
             "year-incl": free,
         },
     };
+}
+
+/**
+ * The cost calculator's numbers (board PROPricingGlobal): the catalogue in
+ * its own money with no tax, as the page shows it. Before paid plans are
+ * on sale (`on`) the answer is a planned price, with no offer and no
+ * yearly. Null without a dollar catalogue with a paid price.
+ */
+export function calculatorFor(
+    whole: Catalog | null,
+    on = false,
+): CalcModel | null {
+    const money = whole ? catalogMoney(whole) : null;
+    if (!whole || money?.tax !== "none") return null;
+    return calculatorModel(
+        withoutIndiaWords(whole),
+        {
+            money: (minor) => formatMinor(minor, money.currency),
+            count: (n) => n.toLocaleString("en-US"),
+            tax: null,
+            date: formatDate,
+        },
+        { planned: !on },
+    );
 }

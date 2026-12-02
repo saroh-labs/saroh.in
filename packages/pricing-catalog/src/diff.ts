@@ -171,6 +171,21 @@ function offersDiff(a: Catalog, b: Catalog): string[] {
     if (ca !== cb) {
         out.push(`One autopay covers ${ca} → ${cb} monthly charges`);
     }
+    if (
+        JSON.stringify(a.autopay.stepsPaise ?? []) !==
+        JSON.stringify(b.autopay.stepsPaise ?? [])
+    ) {
+        out.push("Autopay steps changed");
+    }
+    if (!a.offer && b.offer) out.push(`Launch offer on: ${b.offer.id}`);
+    else if (a.offer && !b.offer) out.push("Launch offer off");
+    else if (
+        a.offer &&
+        b.offer &&
+        canonicalJson(a.offer) !== canonicalJson(b.offer)
+    ) {
+        out.push(`Launch offer changed: ${b.offer.id}`);
+    }
     if (a.gst.show !== b.gst.show) {
         out.push(
             `Pricing page shows prices ${b.gst.show === "incl" ? "with" : "without"} GST first`,
@@ -185,6 +200,23 @@ function offersDiff(a: Catalog, b: Catalog): string[] {
                     ? `${p.name}: yearly offer ${o.yearlyOfferPaise ? `${formatInr(o.yearlyOfferPaise)} → ` : ""}${formatInr(p.yearlyOfferPaise)} a year`
                     : `${p.name}: yearly offer off`,
             );
+        }
+        if (o.hidden !== p.hidden) {
+            out.push(
+                p.hidden
+                    ? `${p.name} hidden: not shown or sold to new businesses`
+                    : `${p.name} shown again`,
+            );
+        }
+        if (o.yearlyOff !== p.yearlyOff) {
+            out.push(
+                p.yearlyOff
+                    ? `${p.name}: no yearly price`
+                    : `${p.name}: yearly price back`,
+            );
+        }
+        if (o.autopayStepPaise !== p.autopayStepPaise) {
+            out.push(`${p.name}: autopay step changed`);
         }
         const ta = o.trial ?? { on: false, days: 0 };
         const tb = p.trial ?? { on: false, days: 0 };
@@ -235,4 +267,15 @@ function offersDiff(a: Catalog, b: Catalog): string[] {
         }
     }
     return out;
+}
+
+/** JSON with object keys sorted, so key order never reads as a change. */
+function canonicalJson(v: unknown): string {
+    return JSON.stringify(v, (_k, x: unknown) =>
+        x && typeof x === "object" && !Array.isArray(x)
+            ? Object.fromEntries(
+                  Object.entries(x).sort(([p], [q]) => p.localeCompare(q)),
+              )
+            : x,
+    );
 }

@@ -79,7 +79,7 @@ describe("AdminDeploymentsService.start (#886)", () => {
         expect(started).toMatchObject({ ref: "development" });
         const [url, init] = fetchFn.mock.calls[0] as [string, RequestInit];
         expect(url).toBe(
-            "https://api.github.com/repos/saroh-labs/saroh.in/actions/workflows/deploy-frontends.yml/dispatches",
+            "https://api.github.com/repos/saroh-labs/saroh/actions/workflows/deploy-frontends.yml/dispatches",
         );
         expect(JSON.parse(init.body as string)).toEqual({
             ref: "development",

@@ -1,12 +1,14 @@
-import { Inject, Injectable, Logger } from "@nestjs/common";
+import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
 import { prisma } from "@saroh/database";
 import { catalogPlanIdForKey } from "@saroh/pricing-catalog";
 
 import type { OrganizationContext } from "../../common/types/organization-context";
+import { CommissionQueue } from "../commission/commission-queue";
 import { FixedWindowRateLimiter } from "../enquiry/rate-limiter";
 import { authorize } from "../organizations/organization-policy";
 import { isOneTime } from "./billing-term";
 import { BillingWebhookService } from "./billing-webhook.service";
+import { CATALOGUE_BILLING_PROVIDER } from "./provider-plan-sync.service";
 import type {
     BillingProviderFactory,
     ParsedBillingEvent,
@@ -16,24 +18,12 @@ import {
     BillingProviderError,
 } from "./providers/billing-provider.port";
 import { assertSarohKeeps } from "./saroh-bills";
+import { SarohInvoicesService } from "./saroh-invoices.service";
+import type { CheckoutReturn, ConfirmView } from "./tokens/token-confirm";
+import { confirmTokenCheckout } from "./tokens/token-confirm";
+import { tokensForNewCheckout } from "./tokens/tokens";
 
-/**
- * `POST …/billing/checkout/confirm`: where the business's checkout stands.
- *
- * - `completed`: it's on the plan now.
- * - `scheduled`: authorised (or paid ahead) and starting on `startAt`.
- * - `waiting`: the provider hasn't seen it paid or authorised yet — the
- *   page keeps checking for a short while, and never offers a second
- *   checkout meanwhile.
- * - `failed`: the provider says it was declined or ended; nothing changed.
- * - `none`: no checkout is waiting (it already went through, or none was
- *   started); the page reads the plan again.
- */
-export interface ConfirmView {
-    state: "completed" | "scheduled" | "waiting" | "failed" | "none";
-    plan: { id: string; name: string } | null;
-    startAt: string | null;
-}
+export type { ConfirmView } from "./tokens/token-confirm";
 
 /**
  * Coming back from paying Saroh (DEC-093, UX-003): the plan moves as soon
@@ -61,14 +51,30 @@ export class CheckoutConfirmService {
         @Inject(BILLING_PROVIDER_FACTORY)
         private readonly providers: BillingProviderFactory,
         private readonly webhooks: BillingWebhookService,
+        @Optional() private readonly invoices?: SarohInvoicesService,
+        @Optional() private readonly commission?: CommissionQueue,
     ) {}
 
     async confirm(
         ctx: OrganizationContext,
         now: Date = new Date(),
+        returned: CheckoutReturn = {},
     ): Promise<ConfirmView> {
         authorize(ctx, "billing:manage");
         await assertSarohKeeps(ctx, now);
+        // Switch point 2 (billing map U7): a token checkout is confirmed by its order.
+        const tokens = await this.tokensFor(ctx.organizationId);
+        if (tokens && this.invoices) {
+            return confirmTokenCheckout(ctx, returned, now, {
+                tokens,
+                invoices: this.invoices,
+                commission: this.commission,
+                allowed: this.tries.take(
+                    `org:${ctx.organizationId}`,
+                    now.getTime(),
+                ),
+            });
+        }
         const open = await prisma.billingCheckout.findFirst({
             where: { organizationId: ctx.organizationId, status: "OPEN" },
             include: { plan: { select: { key: true, name: true } } },
@@ -134,5 +140,28 @@ export class CheckoutConfirmService {
             default:
                 return { state: "waiting", plan, startAt: null };
         }
+    }
+
+    /** The token adapter when this business checks out on tokens, or has a token checkout open. */
+    private async tokensFor(organizationId: string) {
+        if (!this.invoices) return null;
+        let tokens;
+        try {
+            tokens = this.providers.get(CATALOGUE_BILLING_PROVIDER).tokens;
+        } catch {
+            return null;
+        }
+        if (!tokens) return null;
+        const open = await prisma.sarohBill.count({
+            where: {
+                organizationId,
+                status: "OPEN",
+                kind: { in: ["FIRST", "CHANGE"] },
+            },
+        });
+        return open > 0 ||
+            (await tokensForNewCheckout(prisma, organizationId, this.providers))
+            ? tokens
+            : null;
     }
 }

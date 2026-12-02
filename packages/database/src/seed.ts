@@ -15,8 +15,9 @@
  * confident, wrong findings.
  *
  * IDEMPOTENT and REVERSIBLE. Every row is upserted on a `seed_`-prefixed id, so
- * re-running changes nothing and `--reset` removes exactly what was seeded and
- * nothing a developer added by hand.
+ * re-running changes nothing and `--reset` removes what was seeded, with
+ * everything made inside the seeded businesses, in one transaction; a
+ * business a developer made by hand is never touched.
  *
  *   pnpm --filter @saroh/database db:seed
  *   pnpm --filter @saroh/database db:seed:showcase   # + five businesses for the film

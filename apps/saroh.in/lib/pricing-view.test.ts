@@ -8,7 +8,12 @@ import { describe, expect, it } from "vitest";
 
 import { PRICE_PLACEHOLDER } from "@/content/types";
 
-import { placeholderPricingModel, pricingPageModel } from "./pricing-view";
+import {
+    placeholderPricingModel,
+    PRICING_SITE,
+    pricingCalculatorModel,
+    pricingPageModel,
+} from "./pricing-view";
 import { fakeCatalog } from "./pricing.fixture";
 
 /** A currency sign (written as an escape: no sign in the repo) or a digit. */
@@ -31,19 +36,19 @@ describe("pricingPageModel", () => {
         const m = pricingPageModel(fakeCatalog()).views["month-excl"];
         expect(m.plans[1]).toMatchObject({
             price: formatInr(11_100),
-            per: "a month",
-            sub: "+ GST",
+            per: "a month + GST",
+            sub: "",
         });
-        expect(m.plans[0].sub).toBe("Free for good");
+        expect(m.plans[0].sub).toBe("Free with no end date. No card needed.");
         expect(m.footnote).toBe(
-            `Billed monthly. Prices before GST (${GST_PERCENT}%).`,
+            `Prices are before GST. ${GST_PERCENT}% GST is added at checkout and shown on your tax invoice.`,
         );
     });
 
     it("with GST: prices include it and the footnote says so", () => {
         const m = pricingPageModel(fakeCatalog()).views["month-incl"];
         expect(m.plans[1].price).toBe(formatInr(withGstPaise(11_100)));
-        expect(m.plans[1].sub).toBe("Incl. GST");
+        expect(m.plans[1].per).toBe("a month incl. GST");
         expect(m.footnote).toContain(`Prices include ${GST_PERCENT}% GST.`);
     });
 
@@ -52,6 +57,7 @@ describe("pricingPageModel", () => {
         expect(model.yearly).toEqual({
             freeMonths: 2,
             label: "Yearly · 2 months free",
+            intro: "Plan B and Plan C can be paid once for the year.",
         });
         const y = model.views["year-excl"];
         expect(y.plans[1]).toMatchObject({
@@ -71,7 +77,7 @@ describe("pricingPageModel", () => {
             }),
         );
         expect(model.yearly).toBeNull();
-        expect(model.views["year-excl"].plans[1].per).toBe("a month");
+        expect(model.views["year-excl"].plans[1].per).toBe("a month + GST");
     });
 
     it("starts with GST shown when the catalogue says so", () => {
@@ -80,7 +86,7 @@ describe("pricingPageModel", () => {
                 c.gst = { show: "incl" };
             }),
         );
-        expect(model.tax).toEqual({ toggle: true, initial: true });
+        expect(model.tax).toMatchObject({ toggle: true, initial: true });
     });
 
     it("a trial: the card says so and the CTA gets its days", () => {
@@ -166,5 +172,16 @@ describe("placeholderPricingModel", () => {
         expect(plans.every((p) => p.price === PRICE_PLACEHOLDER)).toBe(true);
         expect(model.views["month-excl"].usage).toBeNull();
         expect(JSON.stringify(model)).not.toMatch(NO_PRICE);
+    });
+});
+
+describe("the calculator's reassurance (owner, 1 Dec 2026)", () => {
+    it("monthly: cancel any time only, no autopay mechanics; yearly: nothing", () => {
+        const model = pricingCalculatorModel(fakeCatalog());
+        expect(model?.reassure).toEqual({
+            month: "Cancel or move down any time, and your records stay.",
+            year: "",
+        });
+        expect(model?.tokens).toBe(PRICING_SITE.tokens);
     });
 });

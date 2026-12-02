@@ -43,11 +43,83 @@ export const PRICING = {
     usageTitle: "What each plan includes",
     usageLead:
         "How much each plan includes, and what happens when you reach it.",
+    /** Under the cards (owner, 20 Nov 2026: an email, no call). */
+    talk: "A chain of places, or something set up for you? Tell us what you need.",
+    faqTitle: "Questions about paying",
+    freeFaq: {
+        q: "Is Free really free?",
+        a: "Yes. Free has no end date and needs no card.",
+    },
     /** What a screen reader hears in a table cell with no catalogue. */
     priceNote: "Prices aren't available right now",
     usageNotes: [
         "Saroh warns you as you near a limit, and it never deletes what you already have.",
-        "A limit counted by the month starts again on the 1st, in your business's time zone.",
+        "On Free, a limit counted by the month starts again on the 1st, in your business's time zone.",
         "Bookings you add yourself and the sessions of a course don't count towards online bookings.",
+    ],
+} as const;
+
+/**
+ * The cost calculator's words (board PROPricingGlobal). The presets are a
+ * business's typical numbers, never a plan's: what they cost comes from the
+ * catalogue.
+ */
+export const CALCULATOR = {
+    title: "What would Saroh cost you?",
+    lede: "Pick a business like yours or set your own numbers; we'll show which plan you'd need and what it would cost.",
+    fields: {
+        places: {
+            label: "Places customers visit",
+            hint: "Studios, shops or clinics with an address",
+        },
+        people: {
+            label: "People who change things",
+            hint: "Everyone who sells, books or edits",
+        },
+        orders: {
+            label: "Orders a month",
+            hint: "From your site and the counter",
+        },
+        bookings: {
+            label: "Bookings a month",
+            hint: "Shoots, sessions and appointments",
+        },
+    },
+    presets: [
+        {
+            id: "photographer",
+            label: "Photographer",
+            about: "a photographer",
+            icon: "camera",
+            values: { places: 1, people: 2, orders: 10, bookings: 60 },
+        },
+        {
+            id: "shop",
+            label: "Shop",
+            about: "a shop",
+            icon: "shop",
+            values: { places: 1, people: 2, orders: 150, bookings: 0 },
+        },
+        {
+            id: "studio",
+            label: "Studio",
+            about: "a studio",
+            icon: "gym",
+            values: { places: 1, people: 4, orders: 20, bookings: 300 },
+        },
+        {
+            id: "clinic",
+            label: "Clinic",
+            about: "a clinic",
+            icon: "clinic",
+            values: { places: 1, people: 3, orders: 0, bookings: 250 },
+        },
+        {
+            id: "start",
+            label: "Just starting",
+            about: "a business just starting",
+            icon: "start",
+            values: { places: 1, people: 1, orders: 5, bookings: 10 },
+        },
     ],
 } as const;

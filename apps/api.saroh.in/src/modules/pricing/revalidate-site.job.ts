@@ -38,7 +38,7 @@ export const REVALIDATE_PATH = "/api/revalidate";
 export const SITE_DEPLOY_WORKFLOW = "deploy-frontends.yml";
 
 /** The repository it lives in, unless `SITE_DEPLOY_GITHUB_REPO` says otherwise. */
-export const SITE_DEPLOY_REPO = "saroh-labs/saroh.in";
+export const SITE_DEPLOY_REPO = "saroh-labs/saroh";
 
 /** How long one call may take before it counts as failed (and is retried). */
 const CALL_TIMEOUT_MS = 10_000;

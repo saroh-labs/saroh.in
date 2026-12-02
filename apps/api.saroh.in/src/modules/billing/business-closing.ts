@@ -18,6 +18,15 @@ import {
     BILLING_PROVIDER_FACTORY,
     BillingProviderError,
 } from "./providers/billing-provider.port";
+import { chargeInFlight } from "./tokens/bill-state";
+import { ChargeInFlight, voidBillInTx } from "./tokens/bills";
+import { collectionOf } from "./tokens/collection";
+import {
+    endTokensInTx,
+    lockSubInTx,
+    openBillsInTx,
+} from "./tokens/token-moves";
+import { failPendingSetupInTx, markTokenForCancelInTx } from "./tokens/tokens";
 
 type Tx = Prisma.TransactionClient;
 type Db = Pick<Tx, "organization">;
@@ -172,7 +181,16 @@ export interface StoppedRenewals {
 export async function stopRenewalsInTx(
     tx: Tx,
     organizationId: string,
+    now: Date = new Date(),
 ): Promise<StoppedRenewals> {
+    // Read without a lock first: the token path takes billing-cycle before the row.
+    const peek = await tx.subscription.findUnique({
+        where: { organizationId },
+        select: { collection: true, providerSubscriptionId: true },
+    });
+    if (collectionOf(peek) === "TOKENS") {
+        return stopTokenRenewalsInTx(tx, organizationId, now);
+    }
     await tx.$queryRaw`SELECT "id" FROM "Subscription" WHERE "organizationId" = ${organizationId} FOR UPDATE`;
     const checkoutsDropped = await dropLiveCheckoutsInTx(
         tx,
@@ -251,8 +269,12 @@ export class DeletedBusinessBilling {
                 status: true,
                 provider: true,
                 providerSubscriptionId: true,
+                collection: true,
             },
         });
+        if (collectionOf(sub) === "TOKENS") {
+            return endDeletedTokens(organizationId);
+        }
         let cancelledAtProvider = false;
         if (
             sub?.provider &&
@@ -358,4 +380,117 @@ export class DeletedBusinessBilling {
             };
         });
     }
+}
+
+/**
+ * Deletion scheduled (switch point 9): no renewal is charged during the
+ * window. Autopay ends (`BUSINESS_CLOSED`), the plan is set to end with
+ * its cycle, the open renewal bill is voided and open checkouts with it.
+ * A bill whose charge is with Razorpay is left to settle.
+ */
+export async function stopTokenRenewalsInTx(
+    tx: Tx,
+    organizationId: string,
+    now: Date,
+): Promise<StoppedRenewals> {
+    const sub = await lockSubInTx(tx, organizationId);
+    let checkoutsDropped = await dropLiveCheckoutsInTx(
+        tx,
+        organizationId,
+        "business-closing",
+    );
+    for (const b of await openBillsInTx(tx, organizationId)) {
+        if (b.charges.some(chargeInFlight)) continue;
+        if (await voidBillInTx(tx, b.id, "PLAN_ENDED", now)) {
+            checkoutsDropped += 1;
+        }
+    }
+    const providerCancels = await endTokensInTx(
+        tx,
+        organizationId,
+        "BUSINESS_CLOSED",
+        now,
+    );
+    if (!sub.cancelAtPeriodEnd && sub.status !== "CANCELLED") {
+        await tx.subscription.update({
+            where: { id: sub.id },
+            data: { cancelAtPeriodEnd: true },
+        });
+    }
+    return { providerCancels, checkoutsDropped };
+}
+
+/**
+ * The deletion window ended (switch point 9): every open bill voided,
+ * every live token marked `BUSINESS_CLOSED`, the subscription CANCELLED.
+ * A charge with Razorpay throws, and the clean-up job tries again: never
+ * a cancelled subscription with a debit coming.
+ */
+export async function endDeletedTokens(
+    organizationId: string,
+    now: Date = new Date(),
+): Promise<EndedBilling> {
+    return prisma.$transaction(async (tx) => {
+        const sub = await lockSubInTx(tx, organizationId);
+        const organization = await tx.organization.findUnique({
+            where: { id: organizationId },
+            select: { lifecycleStatus: true },
+        });
+        if (
+            organization?.lifecycleStatus !==
+            OrganizationLifecycleStatus.DeletedRetained
+        ) {
+            return {
+                cancelledAtProvider: false,
+                subscriptionCancelled: false,
+                checkoutsDropped: 0,
+            };
+        }
+        let checkoutsDropped = await dropLiveCheckoutsInTx(
+            tx,
+            organizationId,
+            "business-deleted",
+        );
+        for (const b of await openBillsInTx(tx, organizationId)) {
+            if (b.charges.some(chargeInFlight)) throw new ChargeInFlight(b.id);
+            await voidBillInTx(tx, b.id, "PLAN_ENDED", now);
+            checkoutsDropped += 1;
+        }
+        const live = await tx.sarohMandate.findMany({
+            where: {
+                organizationId,
+                status: { in: ["ACTIVE", "PAUSED", "PENDING"] },
+            },
+            orderBy: { id: "asc" },
+        });
+        for (const m of live) {
+            if (m.status === "PENDING") {
+                await failPendingSetupInTx(tx, m.id, "setup_abandoned", now);
+            } else {
+                await markTokenForCancelInTx(tx, m.id, "BUSINESS_CLOSED", now);
+            }
+        }
+        if (sub.status === "CANCELLED") {
+            return {
+                cancelledAtProvider: false,
+                subscriptionCancelled: false,
+                checkoutsDropped,
+            };
+        }
+        await clearAddonsInTx(tx, sub.id);
+        await tx.subscription.update({
+            where: { id: sub.id },
+            data: {
+                status: "CANCELLED",
+                cancelAtPeriodEnd: true,
+                pendingPlanId: null,
+                pendingFrom: null,
+            },
+        });
+        return {
+            cancelledAtProvider: false,
+            subscriptionCancelled: true,
+            checkoutsDropped,
+        };
+    });
 }

@@ -237,9 +237,11 @@ export function trackerHelpHref(
     kind: TrackerKind,
     now: Date = new Date(),
 ): string {
-    if (helpHasMoved(now)) {
-        return `${helpArticleUrl(SEARCH_TRACKING_ARTICLE)}#${TRACKER_STEP}`;
-    }
+    const article = helpHasMoved(now)
+        ? helpArticleUrl(SEARCH_TRACKING_ARTICLE)
+        : null;
+    if (article) return `${article}#${TRACKER_STEP}`;
+    if (helpHasMoved(now)) return helpUrl(HELP_TOPICS.website, now);
     return `${helpUrl(HELP_TOPICS.website, now)}#trackers-${kind}`;
 }
 

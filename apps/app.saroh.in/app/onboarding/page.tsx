@@ -28,10 +28,11 @@ import { readInviteIntent } from "@/lib/saroh-billing/invite-intent";
 import { inviteNote, inviteToTake } from "@/lib/saroh-billing/launch-offer";
 import {
     checkoutIntent,
+    planChangeHref,
     planIntentNote,
 } from "@/lib/saroh-billing/plan-checkout";
 import { readPlanIntent } from "@/lib/saroh-billing/plan-intent";
-import { plansShown } from "@/lib/saroh-billing/plans-shown";
+import { plansMaySell, plansShown } from "@/lib/saroh-billing/plans-shown";
 import { requireSession } from "@/lib/session";
 import { templateChoiceOn } from "@/lib/sites/templates-switch";
 import { listTemplates } from "@saroh/templates";
@@ -59,10 +60,11 @@ export const metadata: Metadata = { title: "Set up Saroh" };
  *
  * A plan picked on saroh.in arrives from sign-up as `?plan=&cycle=` (plan
  * U27). It is checked against the live catalogue and said in one line under
- * the heading; once the business exists, a paid plan goes on to its checkout
- * and anything else stays on Free, where every business starts. It is for a
- * first business only: someone who already has one and follows a plan link
- * here goes to their workspace rather than making another.
+ * the heading; once the business exists, a paid plan goes on to Plan and
+ * billing with that plan picked, and anything else stays on Free, where
+ * every business starts. Someone who already has a business and follows a
+ * plan link here goes straight there for the active one (a paid plan), or
+ * to their workspace, rather than making another.
  *
  * An opening-day invite arrives as `?invite=` (plan U31). It wins over a
  * plan: the business takes the launch offer instead of a checkout, and the
@@ -71,8 +73,9 @@ export const metadata: Metadata = { title: "Set up Saroh" };
  *
  * While plans aren't shown (DEC-136) neither is read: no plan is named
  * under the heading, nothing goes on to a checkout, and no offer is taken.
- * On Global (Free only, DEC-211) the invite is still read: it names the
- * business and marks the waitlist entry joined, with no offer promised.
+ * On Global (DEC-211) the plan follows `NEXT_PUBLIC_PLANS` alone
+ * (`plansMaySell`) and the catalogue decides; the invite is still read: it
+ * names the business and marks the waitlist entry joined, no offer promised.
  *
  * A template picked in the public gallery arrives as `?template=` (DEC-216),
  * by id or slug. Setup names it on its first step and starts on its trade,
@@ -109,13 +112,15 @@ export default async function OnboardingPage({
         plans || !PROFILE.sarohBilling
             ? await readInviteIntent(query)
             : ({ kind: "none" } as const);
-    if (hasOrgs && query.plan !== undefined && invite.kind === "none") {
-        redirect("/");
-    }
     const intent =
-        !plans || hasOrgs || invite.kind !== "none"
+        !plansMaySell() || invite.kind !== "none"
             ? ({ kind: "none" } as const)
             : await readPlanIntent(query);
+    const checkout = checkoutIntent(intent);
+    if (hasOrgs && query.plan !== undefined && invite.kind === "none") {
+        // A paid plan is bought in Plan and billing (owner, 1 Dec 2026).
+        redirect(checkout ? planChangeHref(checkout) : "/");
+    }
     const note = inviteNote(invite) ?? planIntentNote(intent);
     // A template picked in the gallery (DEC-216), while templates are
     // offered (DEC-135): it picks the trade and the business keeps it.
@@ -187,7 +192,7 @@ export default async function OnboardingPage({
                     another={hasOrgs}
                     billingProfiles={profileOptions(billingProfiles)}
                     backTo={hasOrgs ? "/" : undefined}
-                    checkout={checkoutIntent(intent)}
+                    checkout={checkout}
                     invite={inviteToTake(invite)}
                     gallery={gallery}
                     defaultTrade={triedTrade}

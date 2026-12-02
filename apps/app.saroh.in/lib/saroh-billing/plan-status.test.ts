@@ -173,3 +173,71 @@ describe("a new price to approve (DEC-161)", () => {
         expect((message as PlanNote).kind).toBe("authorise");
     });
 });
+
+describe("planMessage on Saroh's own bills (U11, U2's one-message order)", () => {
+    // U2's order, most pressing first (closing and plan ending are banners).
+    const ORDER: PlanNoteKind[] = [
+        "paymentFailed",
+        "billToPay",
+        "addonBillToPay",
+        "raiseLimit",
+        "cardExpiring",
+        "setUpAutopay",
+        "collecting",
+        "settingUp",
+        "scheduled",
+        "offerEnding",
+    ];
+
+    it("every pair resolves to U2's order, whichever is written first", () => {
+        ORDER.forEach((a, i) => {
+            ORDER.slice(i + 1).forEach((b) => {
+                for (const notes of [
+                    [note(a), note(b)],
+                    [note(b), note(a)],
+                ]) {
+                    const { message } = planMessage({ notes, path: "tokens" });
+                    expect(message === "pending" ? null : message?.kind).toBe(
+                        a,
+                    );
+                }
+            });
+        });
+    });
+
+    it("a checkout waiting for its payment comes before every note", () => {
+        const notes = ORDER.map((k) => note(k));
+        const { message, rest } = planMessage({
+            notes,
+            path: "tokens",
+            pending: true,
+        });
+        expect(message).toBe("pending");
+        expect(rest).toEqual(notes);
+    });
+
+    it("says one message and keeps the rest in the order written", () => {
+        const notes = [
+            note("offerEnding"),
+            note("cardExpiring"),
+            note("paymentFailed"),
+            note("settingUp"),
+        ];
+        const { message, rest } = planMessage({ notes, path: "tokens" });
+        expect(message).toBe(notes[2]);
+        expect(rest.map((n) => n.kind)).toEqual([
+            "offerEnding",
+            "cardExpiring",
+            "settingUp",
+        ]);
+    });
+
+    it("leaves the old path's order as it was", () => {
+        const { message } = planMessage({
+            notes: [note("renewed"), note("move"), note("overdue")],
+        });
+        expect(message === "pending" ? null : message?.kind).toBe("overdue");
+        // A token kind on the old path is never the message.
+        expect(planMessage({ notes: [note("billToPay")] }).message).toBeNull();
+    });
+});

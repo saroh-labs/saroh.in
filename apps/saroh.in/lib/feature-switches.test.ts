@@ -187,13 +187,20 @@ describe("the claim switches", () => {
         for (const name of Object.values(CLAIM_SWITCHES)) {
             for (const file of [
                 "apps/saroh.in/env.ts",
-                "apps/saroh.in/lib/browser/env.ts",
+                // Read literally once, for both sites (DEC-195).
+                "packages/marketing/src/env.ts",
                 "apps/saroh.in/.env.example",
-                "apps/saroh.tech/lib/feature-switches.ts",
                 "turbo.json",
             ]) {
                 expect(read(file), `${name} in ${file}`).toContain(name);
             }
+        }
+        // Both sites' switch reads take the shared one.
+        for (const file of [
+            "apps/saroh.in/lib/browser/env.ts",
+            "apps/saroh.tech/lib/feature-switches.ts",
+        ]) {
+            expect(read(file), file).toContain("...claimEnv()");
         }
     });
 

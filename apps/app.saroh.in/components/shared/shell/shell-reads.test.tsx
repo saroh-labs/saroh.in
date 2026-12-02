@@ -14,7 +14,17 @@ import { shellLiveRead, shellSettingsRead } from "@/lib/shell/queries";
 import { AskAiButton } from "@/components/ask-ai/ask-ai-button";
 import { OPEN_ASK_AI } from "@/components/ask-ai/open";
 
-import { ShellAskAi, ShellSidebar, ShellTabBar } from "./shell-reads";
+import {
+    ShellAskAi,
+    ShellPlanBanners,
+    ShellSidebar,
+    ShellTabBar,
+} from "./shell-reads";
+
+const plans = vi.hoisted(() => ({ shown: false }));
+vi.mock("@/lib/saroh-billing/plans-shown", () => ({
+    plansShown: () => plans.shown,
+}));
 
 // Their own suites draw them; here they'd pull server actions into jsdom.
 vi.mock("@/components/ask-ai/ask-ai-host", () => ({
@@ -52,6 +62,7 @@ const SETTINGS = {
     storefronts: null,
     stockTracked: false,
     paymentDue: null,
+    sarohBill: null,
     planEnding: null,
     paused: null,
     accountManager: null,
@@ -142,6 +153,52 @@ describe("the shell's chrome", () => {
         });
         expect(host.textContent).toBe("host:locked");
         unmount();
+    });
+});
+
+describe("the shell's plan banners (U11): one at a time", () => {
+    const ending = {
+        planName: "Plan B",
+        endsAt: "2030-07-30T00:00:00.000Z",
+        nextPlanName: "Plan A",
+    };
+    const draw = async (closing: boolean, settings: object) => {
+        const r = renderWithQuery(<ShellPlanBanners closing={closing} />);
+        await act(async () => {
+            r.client.setQueryData(shellSettingsRead.key("org_1", {}), {
+                ...SETTINGS,
+                ...settings,
+            });
+            await new Promise((res) => setTimeout(res, 0));
+        });
+        return r;
+    };
+
+    beforeEach(() => {
+        plans.shown = true;
+    });
+    afterEach(() => {
+        plans.shown = false;
+    });
+
+    it("a bill to pay beats the plan ending; closing beats both", async () => {
+        const both = {
+            planEnding: ending,
+            tokenBilling: true,
+            sarohBill: {
+                why: "billToPay",
+                words: "Your Saroh bill is ready. Pay ₹98.24 by 16 Jul.",
+                action: "pay",
+            },
+        };
+        const open = await draw(false, both);
+        expect(open.host.textContent).toContain("Your Saroh bill is ready");
+        expect(open.host.querySelectorAll("[data-why]")).toHaveLength(1);
+        expect(open.host.textContent).not.toContain("plan ends in");
+        open.unmount();
+        const closing = await draw(true, both);
+        expect(closing.host.textContent).toBe("");
+        closing.unmount();
     });
 });
 

@@ -23,6 +23,7 @@ const SETTINGS: ShellSettings = {
     storefronts: null,
     stockTracked: false,
     paymentDue: null,
+    sarohBill: null,
     planEnding: null,
     paused: null,
     accountManager: null,

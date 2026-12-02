@@ -611,6 +611,49 @@ admin console's flags, or an override for it).
 For tests with no Google at all, `GOOGLE_CALENDAR_FAKE=1` (with `CI` set
 or `NODE_ENV=test`) runs an in-memory Google.
 
+## Saroh billing by tokens, test mode
+
+Saroh's own billing (billing map U13) is checked against Razorpay's Test
+mode by hand, never in CI. Names only; the values stay on your machine.
+
+**The test-mode suite.** Three variables, in `apps/api.saroh.in/.env.local`
+or resolved at run time with `asm-exec` and
+`{{resolve:secretsmanager:…}}` (`docs/patterns/devops-secrets.md`):
+`SAROH_RAZORPAY_TEST_KEY_ID` (must start `rzp_test_`, or nothing runs),
+`SAROH_RAZORPAY_TEST_KEY_SECRET`, `SAROH_RAZORPAY_TEST_WEBHOOK_SECRET`. The
+suite never reads the platform key. Run one case at a time:
+
+```bash
+U13_CASE=T1 pnpm --filter @saroh/api test:testmode
+```
+
+T1 card setup (pay with Razorpay's domestic test Visa; its Mastercard test
+cards count as international and are refused), T2 a renewal debit, T3 UPI
+(only with `U13_UPI=on`, once UPI Autopay is on in Test), T4 above the
+token's maximum, T5 cancel, T6 a USD bill order, T7 a wrong-secret webhook
+to the local API (`U13_API_URL`, default `https://api.saroh.localhost`;
+Node needs `NODE_EXTRA_CA_CERTS=~/.portless/ca.pem`), T8 the dashboard's
+"Send test webhook" (read from the local inbox), T9 a renewal after a
+one-time payment. A run without the keys is skipped and says why. It prints
+ids (last four) and statuses only; results go in the private billing notes,
+never a payload. In Test mode card recurring debits are off and test card
+tokens last about a day, so T2, T4 and T9's debits are checked on Live
+during rollout.
+
+**Webhooks to your machine.** Point a Razorpay Test webhook at a tunnel to
+`https://api.saroh.localhost/public/billing/webhooks/razorpay` (any HTTPS
+tunnel you run), with the same secret as the API's
+`SAROH_RAZORPAY_WEBHOOK_SECRET`, and the API's `SAROH_RAZORPAY_KEY_ID` a
+test key.
+
+**The dev renewal tool.** With `SAROH_BILLING_DEV_TOOLS=on` and a
+`rzp_test_` `SAROH_RAZORPAY_KEY_ID`, a business's Billing tab in the console
+shows "Run renewal now (dev)" to Platform owners and Billing. It runs that
+business's renewal as the job would at the time you pick: freeze the bill,
+charge (Razorpay's own clock still decides when it debits), or lapse to Free,
+without waiting days. Unset or `off`, the route doesn't exist (404); with a
+live key every call is refused (403). Production leaves it unset.
+
 ## Databases
 
 `packages/database/src/database-target.ts` refuses to migrate or seed a

@@ -32,6 +32,7 @@ const row = (over: Partial<PickerRow> & { planId: string }): PickerRow => ({
     name: `Plan ${over.planId.toUpperCase()}`,
     price: "₹111 a month + GST",
     amount: "₹111",
+    was: null,
     per: "a month + GST",
     what: `For ${over.planId.toUpperCase()}.`,
     offer: null,
@@ -100,6 +101,14 @@ const buttons = (html: string) =>
     ).map(untagged);
 
 describe("PlanChooser", () => {
+    it("says once, above the cards, why there is no launch offer", () => {
+        const why = "The launch offer has already been used.";
+        const html = chooser(rows, { offerRefused: why });
+        expect(html.split(why)).toHaveLength(2);
+        expect(html.indexOf(why)).toBeLessThan(html.indexOf("<li data-plan="));
+        expect(chooser(rows)).not.toContain("offer-refused");
+    });
+
     it("draws each plan as a card: its name, its price largest, who it's for and every line", () => {
         const many = [
             rows[0],
@@ -134,6 +143,24 @@ describe("PlanChooser", () => {
         expect(html).toMatch(
             /href="https:\/\/[^"]+\/pricing"[^>]*>Compare everything on the pricing page/,
         );
+    });
+
+    it("strikes the regular price before the launch offer's, and none on a card without one (board 5)", () => {
+        const html = chooser([
+            rows[0],
+            row({
+                planId: "c",
+                amount: "₹83.25",
+                was: "₹111",
+                offer: "₹83.25 a month for 6 months, then ₹111 + GST.",
+                cta: { label: "Upgrade to Plan C", iso: null, primary: true },
+            }),
+        ]);
+        const [a, c] = cards(html);
+        expect(c).toMatch(/<s [^>]*>.*Regular price.*₹111<\/s>/);
+        expect(c).toMatch(/text-\[32px\][^>]*>₹83\.25</);
+        expect(c).toContain("₹83.25 a month for 6 months, then ₹111 + GST.");
+        expect(a).not.toContain("<s ");
     });
 
     it("says where the business stands under a plan given for a while", () => {
@@ -255,6 +282,14 @@ describe("PlanChooser", () => {
                 },
             }),
         ).toContain("Yearly · 2 months free");
+    });
+
+    it("says a code and the launch offer don't stack, only while the offer prices a plan (R12)", () => {
+        const line = "Your code or the launch offer, whichever saves more.";
+        expect(chooser(rows)).not.toContain(line);
+        expect(chooser([...rows, row({ planId: "c", was: "₹222" })])).toContain(
+            line,
+        );
     });
 
     it("says the plans couldn't be read, never an empty picker", () => {
@@ -491,5 +526,20 @@ describe("CheckoutPending", () => {
         );
         expect(html).toContain("Checking your payment for Plan B with");
         expect(html).not.toMatch(/start again/i);
+    });
+
+    it("a pack's checkout is said as packs, never as a move to the plan", () => {
+        const html = renderToStaticMarkup(
+            <CheckoutPending
+                pending={{
+                    planName: "Plan B",
+                    addons: true,
+                    expiresAt: "2026-10-08T00:00:00.000Z",
+                    handoff: null,
+                }}
+            />,
+        );
+        expect(html).toContain("Checking your payment for your packs with");
+        expect(html).not.toContain("Plan B");
     });
 });

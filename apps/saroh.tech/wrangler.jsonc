@@ -32,7 +32,13 @@
             // scripts/cf-global-dev.mjs); "NEXT_PUBLIC_ASK_AI",
             // "NEXT_PUBLIC_DEVELOPERS" and "NEXT_PUBLIC_TEMPLATES" wait for
             // Global's paid plans (DEC-225).
-            "vars": { "GLOBAL_PRODUCTION_HOSTS": "on" },
+            // API_URL: the build reads Global's catalogue from it, and a deploy fails
+            // without it (lib/plans.ts). Never api.saroh.in: the API picks the
+            // edition by host, so that would give India's catalogue.
+            "vars": {
+                "GLOBAL_PRODUCTION_HOSTS": "on",
+                "API_URL": "https://api.saroh.tech",
+            },
             "assets": {
                 "directory": "out",
                 "binding": "ASSETS",

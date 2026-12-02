@@ -16,6 +16,7 @@ import type {
 } from "./billing-words";
 import { adminFetch, getJson } from "./control-plane";
 import type { BillingHistoryPage, HistoryShow } from "./subscription-sheet";
+import type { AdminTokenBilling } from "./token-billing-words";
 
 /**
  * Admin › Billing's reads (DEC-179). Server-only: each forwards the
@@ -147,4 +148,16 @@ export function listProviderEvents(filters: {
 /** One invoice's PDF, as the API sent it. */
 export function fetchInvoicePdf(invoiceId: string): Promise<Response> {
     return adminFetch(`/billing/invoices/${encodeURIComponent(invoiceId)}/pdf`);
+}
+
+/**
+ * A business's Saroh billing on tokens (billing map U10, board 8): `null`
+ * is the API's refusal (no `saroh-billing:read`); a throw is an outage.
+ */
+export function getTokenBilling(
+    organizationId: string,
+): Promise<AdminTokenBilling | null> {
+    return getJson<AdminTokenBilling>(
+        `/billing/organizations/${encodeURIComponent(organizationId)}/tokens`,
+    );
 }

@@ -1,11 +1,11 @@
 import "@saroh/search-pages/styles.css";
 
+import { PlanLine } from "@saroh/marketing/kit/plan-line";
 import type { SearchPageData } from "@saroh/search-pages";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 
 import { SITE_FONTS } from "@/components/feature-pages/reach/site-fonts";
-import { PricingCards } from "@/components/pricing/pricing-cards";
 import { CtaClickArea } from "@/components/shared/buttons/cta-click-area";
 import { JsonLd } from "@/components/shared/layout/json-ld";
 import { TradePage } from "@/components/solution/trade-page";
@@ -18,9 +18,8 @@ import { env } from "@/env";
 import { demoHref, demoTradeOf } from "@/lib/demos";
 import { claimOn, featuresOff } from "@/lib/feature-switches";
 import { cta, LAUNCH_MODE } from "@/lib/links";
-import { freePlanLine } from "@/lib/plan-teasers";
+import { freePlanLine, plansLine } from "@/lib/plan-teasers";
 import { readLivePricingVersion } from "@/lib/pricing";
-import { pricingPageModel } from "@/lib/pricing-view";
 import {
     builtSearchPages,
     FOR_HUB,
@@ -147,16 +146,17 @@ export default async function ForPage({ params }: Props) {
                                 ? free
                                 : undefined
                         }
+                        // The plans in a line; the cards are /pricing's alone.
                         pricing={
                             catalog ? (
-                                <PricingCards
-                                    model={pricingPageModel(
-                                        catalog,
-                                        read?.offers,
-                                    )}
-                                    src={`for-${slug}-pricing`}
-                                    compare
-                                />
+                                <PlanLine
+                                    compare={{
+                                        label: "Compare plans",
+                                        href: "/pricing",
+                                    }}
+                                >
+                                    {plansLine(catalog)}
+                                </PlanLine>
                             ) : undefined
                         }
                         template={

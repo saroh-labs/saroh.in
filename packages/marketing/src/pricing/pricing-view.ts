@@ -6,11 +6,14 @@ import {
     monthlyEquivalentPaise,
     NO_REFUNDS_LINE,
     offeredPlans,
+    planYearlySold,
     regularYearlyPaise,
     trialFirstPaise,
     yearlySwitchLabel,
 } from "@saroh/pricing-catalog";
 
+import { sentenceList } from "../sentence-list";
+import { offerHeadline, shownOffer } from "./launch-offer";
 import type {
     CompareRow,
     PlanCardView,
@@ -22,7 +25,7 @@ import type {
     ViewKey,
 } from "./pricing-model";
 import { viewKey } from "./pricing-model";
-import { usageView } from "./pricing-usage";
+import { packsView, usageView } from "./pricing-usage";
 
 /**
  * The pricing page as words, worked out on the server from the catalogue
@@ -44,8 +47,14 @@ function planViews(
     const { money, tax } = site;
     const taxed = (p: number) => (withTax && tax ? tax.add(p) : p);
     const after = withTax ? tax?.afterIncl : tax?.afterExcl;
+    // The catalogue's launch offer (U3, billing map U11) replaces the
+    // automatic coupons wherever the catalogue has one.
+    const block = shownOffer(catalog);
     return offeredPlans(catalog).map((p) => {
         const paid = p.pricePaise > 0;
+        if (block && paid) {
+            return offerCard(catalog, p, block, yearly, taxed, site, after);
+        }
         const year = yearly && paid;
         const charge = taxed(
             year ? chargedYearlyPaise(catalog, p) : p.pricePaise,
@@ -53,10 +62,10 @@ function planViews(
         // A yearly offer leads, the regular year struck beside it (DEC-239).
         const yearOffer = year && p.yearlyOfferPaise !== undefined;
         let sub: string;
-        if (!paid) sub = "Free for good";
+        if (!paid) sub = FREE_SUB;
         else if (year) {
             sub = `About ${money(monthlyEquivalentPaise(charge))} a month${after ?? ""}`;
-        } else sub = (withTax ? tax?.subIncl : tax?.subExcl) ?? "";
+        } else sub = "";
         // DEC-093: the offer is monthly only (yearly is one payment), and
         // a first month that costs something is said with its amount.
         const trialOn = paid && !year && p.trial?.on === true;
@@ -67,16 +76,36 @@ function planViews(
             paid && !yearOffer
                 ? offers.find((o) => o.planId === p.id && o.discountPaise > 0)
                 : undefined;
+        // A month's launch offer leads, the regular price struck beside it
+        // (owner, 20 Nov 2026); on a year it stays a line (`offerLine`).
+        const off =
+            offer && !year ? Math.min(offer.discountPaise, p.pricePaise) : 0;
+        const regularYear = taxed(regularYearlyPaise(catalog, p));
+        const monthsAtRegular = taxed(12 * p.pricePaise);
+        const save = monthsAtRegular - charge;
         return {
             id: p.id,
             name: p.name,
             tagline: p.tagline,
             featured: p.featured,
-            price: money(charge),
+            price: money(off ? taxed(p.pricePaise - off) : charge),
             was: yearOffer
-                ? money(taxed(regularYearlyPaise(catalog, p)))
-                : undefined,
-            per: year ? "a year, paid once" : "a month",
+                ? money(regularYear)
+                : off
+                  ? money(charge)
+                  : undefined,
+            tag: yearOffer ? "Yearly offer" : off ? "Launch offer" : undefined,
+            then: off
+                ? `then ${money(charge)}${after ?? ""} a month`
+                : yearOffer && save > 0
+                  ? `Save ${money(save)}${after ?? ""} (${Math.floor((100 * save) / monthsAtRegular)}%) against paying monthly`
+                  : undefined,
+            // A month's tax words sit beside it ("a month + GST", the boards).
+            per: year
+                ? "a year, paid once"
+                : paid
+                  ? `a month${after ?? ""}`
+                  : "a month",
             sub,
             cta: {
                 plan: p.id,
@@ -96,6 +125,84 @@ function planViews(
             lines: cl.lines,
         };
     });
+}
+
+/**
+ * A paid plan's card in the catalogue's launch offer (billing map U11):
+ * a month's offer price with the regular one struck, "for your first ‹n›
+ * months, then ‹regular›"; a year's offer price when the offer has one,
+ * with "Year 2: ‹regular yearly›", else the regular year ("pay ‹n› months,
+ * get 12"). No strike where the offer price is the regular one.
+ */
+function offerCard(
+    catalog: Catalog,
+    p: Catalog["plans"][number],
+    block: NonNullable<Catalog["offer"]>,
+    yearly: boolean,
+    taxed: (p: number) => number,
+    site: PricingSite,
+    after = "",
+): PlanCardView {
+    const { money } = site;
+    const entry = p.id in block.plans ? block.plans[p.id] : null;
+    const cl = cardLines(catalog, p.id);
+    const months =
+        block.months === 1 ? "first month" : `first ${block.months} months`;
+    const regularYear = taxed(regularYearlyPaise(catalog, p));
+    const monthly = taxed(p.pricePaise);
+    let price: string;
+    let was: string | undefined;
+    let then: string;
+    let lead = "";
+    let head: string | undefined;
+    if (yearly) {
+        const offerYear =
+            entry?.yearlyPaise !== undefined ? taxed(entry.yearlyPaise) : null;
+        const off = offerYear !== null && offerYear < regularYear;
+        price = money(off ? offerYear : regularYear);
+        was = off ? money(regularYear) : undefined;
+        then = off
+            ? `Year 2: ${money(regularYear)}${after}`
+            : `Pay ${catalog.yearly.paid} months, get 12`;
+    } else {
+        const offerMonth = entry ? taxed(entry.monthlyPaise) : null;
+        const off = offerMonth !== null && offerMonth < monthly;
+        price = money(off ? offerMonth : monthly);
+        was = off ? money(monthly) : undefined;
+        // Board PRP: "20% off for your first N months · then ₹X + GST a month".
+        if (off && entry) {
+            const pct = Math.round(
+                (100 * (p.pricePaise - entry.monthlyPaise)) / p.pricePaise,
+            );
+            lead = `${pct}% off for your ${months}`;
+            head = `${months[0].toUpperCase()}${months.slice(1)}, then ${money(monthly)}${after} a month`;
+        }
+        then = off ? `then ${money(monthly)}${after} a month` : "";
+    }
+    return {
+        id: p.id,
+        name: p.name,
+        tagline: p.tagline,
+        featured: p.featured,
+        price,
+        was,
+        tag: was ? "Launch offer" : undefined,
+        then: then || undefined,
+        per: yearly ? "a year, paid once" : `a month${after}`,
+        sub: yearly
+            ? `About ${money(monthlyEquivalentPaise(regularYear))} a month${after}`
+            : "",
+        cta: {
+            plan: p.id,
+            planName: p.name,
+            paid: true,
+            cycle: yearly ? "year" : "month",
+        },
+        lead: cl.lead,
+        trial: lead,
+        ...(head ? { head } : {}),
+        lines: cl.lines,
+    };
 }
 
 /**
@@ -129,6 +236,115 @@ function offerLine(
         : `${each} off a month for your first ${offer.months} months`;
 }
 
+/** Free's line under its price. */
+export const FREE_SUB = "Free with no end date. No card needed.";
+
+/**
+ * The note at the controls' end: the launch offer on a month (its percent
+ * and months when every offer shares them, its end date when set), the
+ * yearly offer on a year; null when neither shows.
+ */
+function notice(
+    catalog: Catalog,
+    yearly: boolean,
+    site: PricingSite,
+    offers: readonly PlanOffer[],
+): PricingView["notice"] {
+    const paid = offeredPlans(catalog).filter((p) => p.pricePaise > 0);
+    const block = shownOffer(catalog);
+    if (block) {
+        // The catalogue's launch offer (U11): its headline when every plan
+        // shares one percent, the last day to sign up, once per person.
+        const by = site.date
+            ? `Sign up by ${site.date(block.lastSignupDay)}. `
+            : "";
+        return {
+            title: offerHeadline(catalog) ?? offerLineOf(catalog, block),
+            body: `${by}${site.offerTerms ?? "Once per person."}`,
+        };
+    }
+    if (yearly) {
+        const on = paid.filter((p) => p.yearlyOfferPaise !== undefined);
+        if (!on.length) return null;
+        // The card says "a year, paid once"; the launch offer is named only
+        // when there is one to keep off it.
+        const launch = offers.some(
+            (o) => o.discountPaise > 0 && paid.some((p) => p.id === o.planId),
+        );
+        return {
+            title: `Yearly offer · ${sentenceList(on.map((p) => p.name))}`,
+            body: launch ? "The launch offer doesn't come off it." : "",
+        };
+    }
+    const mine = offers.filter(
+        (o) => o.discountPaise > 0 && paid.some((p) => p.id === o.planId),
+    );
+    if (!mine.length) return null;
+    const ends = mine
+        .map((o) => o.endsAt)
+        .filter((e): e is string => !!e)
+        .sort()[0];
+    const title =
+        ends && site.date
+            ? `Launch offer · ends ${site.date(ends)}`
+            : "Launch offer";
+    const [first] = mine;
+    const same = mine.every(
+        (o) =>
+            o.percentOff !== undefined &&
+            o.percentOff === first.percentOff &&
+            o.months === first.months,
+    );
+    const names = sentenceList(
+        paid
+            .filter((p) => mine.some((o) => o.planId === p.id))
+            .map((p) => p.name),
+    );
+    const which = mine.length === paid.length ? "every paid plan" : names;
+    const months =
+        first.months === 1 ? "first month" : `first ${first.months} months`;
+    return {
+        title,
+        body: same
+            ? `${first.percentOff}% off ${which}, your ${months}. No code.`
+            : `Off ${which} for your first months. No code.`,
+    };
+}
+
+/**
+ * The launch offer's own line when its percent isn't one for everything
+ * (Global's packs take none): the plans it really lowers, with their one
+ * percent when they share it ("20% off Pro and Max for your first 6
+ * months"), else just their names; a plan whose offer price is its regular
+ * price isn't named.
+ */
+function offerLineOf(
+    catalog: Catalog,
+    block: NonNullable<Catalog["offer"]>,
+): string {
+    const lowered = offeredPlans(catalog).filter((p) => {
+        const entry = p.id in block.plans ? block.plans[p.id] : null;
+        return p.pricePaise > 0 && !!entry && entry.monthlyPaise < p.pricePaise;
+    });
+    if (!lowered.length) return "Launch offer";
+    const pcts = new Set(
+        lowered.map((p) =>
+            Math.round(
+                (100 * (p.pricePaise - block.plans[p.id].monthlyPaise)) /
+                    p.pricePaise,
+            ),
+        ),
+    );
+    const months =
+        block.months === 1
+            ? "your first month"
+            : `your first ${block.months} months`;
+    const names = sentenceList(lowered.map((p) => p.name));
+    return pcts.size === 1
+        ? `${[...pcts][0]}% off ${names} for ${months}`
+        : `Launch offer on ${names} for ${months}`;
+}
+
 function compareRows(catalog: Catalog): CompareRow[] {
     const plans = offeredPlans(catalog);
     const rows: CompareRow[] = [];
@@ -143,6 +359,7 @@ function compareRows(catalog: Catalog): CompareRow[] {
                 kind: "line",
                 label: m.name,
                 soon: m.pricing === "soon",
+                what: m.what || undefined,
                 cells: plans.map((p) => {
                     const c = cellOf(m, p.id);
                     return c.inc
@@ -166,11 +383,16 @@ function footnote(
     const offerOn = offeredPlans(catalog).some(
         (p) => p.pricePaise > 0 && p.yearlyOfferPaise !== undefined,
     );
-    const billed = !yearly
-        ? "Billed monthly."
-        : offerOn
-          ? "Billed yearly, one payment for the year."
-          : `Billed yearly, pay for ${catalog.yearly.paid} months and get 12.`;
+    // With tax words, the hero says a month is billed monthly (board PRP);
+    // the cards' line is the tax alone.
+    const billed =
+        site.tax && !yearly
+            ? undefined
+            : !yearly
+              ? "Billed monthly."
+              : offerOn
+                ? "Billed yearly."
+                : `Billed yearly, pay for ${catalog.yearly.paid} months and get 12.`;
     const tax = withTax ? site.tax?.footnoteIncl : site.tax?.footnoteExcl;
     const parts = [billed, tax, yearly ? NO_REFUNDS_LINE : undefined];
     return parts.filter(Boolean).join(" ");
@@ -205,6 +427,43 @@ export function withoutSwitchedOff(
     return { ...catalog, modules: catalog.modules.filter((m) => !hide(m.id)) };
 }
 
+/**
+ * The Monthly/Yearly switch's yearly side (board PRP): "save up to N%",
+ * the best a plan's yearly price saves against 12 regular months, taking
+ * the launch offer's yearly price where it has one, rounded down; the
+ * catalogue's own words when no plan's year is offered below its rule.
+ */
+function yearlyLabel(catalog: Catalog): string {
+    const offer = shownOffer(catalog);
+    let best: number | null = null;
+    for (const p of offeredPlans(catalog)) {
+        if (p.pricePaise <= 0 || !planYearlySold(catalog, p.id)) continue;
+        const offered =
+            offer?.plans[p.id]?.yearlyPaise ?? p.yearlyOfferPaise ?? null;
+        if (offered === null) continue;
+        const months = 12 * p.pricePaise;
+        const save = Math.floor((100 * (months - offered)) / months);
+        best = Math.max(best ?? 0, save);
+    }
+    return best !== null
+        ? `Yearly · save up to ${best}%`
+        : yearlySwitchLabel(catalog);
+}
+
+/** "Grow and Pro can be paid once for the year, at the yearly offer price." */
+function yearlyIntro(catalog: Catalog): string {
+    const offer = shownOffer(catalog);
+    const sold = offeredPlans(catalog).filter(
+        (p) => p.pricePaise > 0 && planYearlySold(catalog, p.id),
+    );
+    const offered = sold.some(
+        (p) =>
+            offer?.plans[p.id]?.yearlyPaise !== undefined ||
+            p.yearlyOfferPaise !== undefined,
+    );
+    return `${sentenceList(sold.map((p) => p.name))} can be paid once for the year${offered ? ", at the yearly offer price" : ""}.`;
+}
+
 /** The pricing page for a catalogue: the design's every state, worked out. */
 export function pricingPageModel(
     whole: Catalog,
@@ -223,7 +482,9 @@ export function pricingPageModel(
             views[viewKey(yearly, withTax)] = {
                 plans: planViews(catalog, y, withTax, site, offers),
                 usage: usageView(catalog, withTax, site),
+                packs: packsView(catalog, withTax, site),
                 footnote: footnote(catalog, y, withTax, site),
+                notice: notice(catalog, y, site, offers),
             };
         }
     }
@@ -232,11 +493,16 @@ export function pricingPageModel(
         yearly: yearlyOn
             ? {
                   freeMonths: 12 - catalog.yearly.paid,
-                  label: yearlySwitchLabel(catalog),
+                  label: yearlyLabel(catalog),
+                  intro: yearlyIntro(catalog),
               }
             : null,
         tax: site.tax
-            ? { toggle: true, initial: catalog.gst.show === "incl" }
+            ? {
+                  toggle: true,
+                  initial: catalog.gst.show === "incl",
+                  on: site.tax.toggleOn,
+              }
             : { toggle: false, initial: false },
         views,
         rows: compareRows(catalog),
@@ -274,6 +540,7 @@ export function placeholderPricingModel(
         })),
         usage: null,
         footnote: "",
+        notice: null,
     };
     return {
         placeholder: true,

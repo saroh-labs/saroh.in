@@ -11,6 +11,7 @@ import { LiveRefresh } from "@/components/shared/live-refresh/live-refresh";
 import { CommandMenu } from "@/components/shared/navigation/command-menu";
 import { WebsiteAreaProvider } from "@/components/sites/website-area";
 import { useOrgId } from "@/lib/query/org";
+import { shellBanner } from "@/lib/shell/plan-banner";
 import { shellLiveRead, shellSettingsRead } from "@/lib/shell/queries";
 
 import { AppHeader } from "./app-header";
@@ -133,16 +134,52 @@ export function ShellLiveRefresh({ inbox }: { inbox: boolean }) {
     return <LiveRefresh unread={inbox ? (live?.unread ?? 0) : null} />;
 }
 
-/** The plan banners, one plan message at a time, the payment due first. */
-export function ShellPlanBanners() {
+/**
+ * Saroh's own bill banner at the desk (board 7): full width under the top
+ * bar, above the rail and the page. Its phone card is `ShellPlanBanners`'.
+ */
+export function ShellBillBannerDesk({
+    closing = false,
+}: {
+    closing?: boolean;
+}) {
     const settings = useShellSettings();
     if (!settings) return null;
+    const shown = shellBanner({
+        closing,
+        tokenBilling: settings.tokenBilling ?? false,
+        token: settings.sarohBill ?? null,
+        paymentDue: Boolean(settings.paymentDue),
+        planEnding: Boolean(settings.planEnding),
+    });
+    return shown === "token" && settings.sarohBill ? (
+        <PaymentDueBanner {...settings.sarohBill} at="desk" />
+    ) : null;
+}
+
+/** The plan banners, one plan message at a time, the payment due first. */
+export function ShellPlanBanners({ closing = false }: { closing?: boolean }) {
+    const settings = useShellSettings();
+    if (!settings) return null;
+    // One plan banner at a time, in U2's order (U11); closing is drawn above.
+    const shown = shellBanner({
+        closing,
+        tokenBilling: settings.tokenBilling ?? false,
+        token: settings.sarohBill ?? null,
+        paymentDue: Boolean(settings.paymentDue),
+        planEnding: Boolean(settings.planEnding),
+    });
     return (
         <>
-            <PaymentDueBanner due={settings.paymentDue ?? undefined} />
-            {settings.paymentDue ? null : (
+            {shown === "paymentDue" ? (
+                <PaymentDueBanner due={settings.paymentDue ?? undefined} />
+            ) : null}
+            {shown === "token" && settings.sarohBill ? (
+                <PaymentDueBanner {...settings.sarohBill} at="phone" />
+            ) : null}
+            {shown === "planEnding" ? (
                 <PlanEndingBanner ending={settings.planEnding ?? undefined} />
-            )}
+            ) : null}
             <PausedBanner view={settings.paused} />
         </>
     );

@@ -48,19 +48,21 @@ describe("sendWaitlistLaunchInviteEmail without SMTP", () => {
 
     it("logs it and sends nothing anywhere (SITE_CODES_EMAIL_FAKE=log)", async () => {
         const mail = load({ SITE_CODES_EMAIL_FAKE: "log" }, "test");
-        await expect(mail.send("a@example.test", DETAILS)).resolves.toBe(
+        await expect(mail.send("a@mail.saroh.dev", DETAILS)).resolves.toBe(
             "sent",
         );
         expect(mail.createTransport).not.toHaveBeenCalled();
         expect(mail.sendMail).not.toHaveBeenCalled();
         expect(info).toHaveBeenCalledWith(
-            expect.stringContaining("[Saroh invite] (no SMTP) a@example.test"),
+            expect.stringContaining(
+                "[Saroh invite] (no SMTP) a@mail.saroh.dev",
+            ),
         );
     });
 
     it("fails it, still sending nothing (SITE_CODES_EMAIL_FAKE=fail)", async () => {
         const mail = load({ SITE_CODES_EMAIL_FAKE: "fail" }, "test");
-        await expect(mail.send("a@example.test", DETAILS)).resolves.toBe(
+        await expect(mail.send("a@mail.saroh.dev", DETAILS)).resolves.toBe(
             "failed",
         );
         expect(mail.createTransport).not.toHaveBeenCalled();
@@ -69,7 +71,7 @@ describe("sendWaitlistLaunchInviteEmail without SMTP", () => {
 
     it("is not configured in production, and never fakes it", async () => {
         const mail = load({ SITE_CODES_EMAIL_FAKE: "log" }, "production");
-        await expect(mail.send("a@example.test", DETAILS)).resolves.toBe(
+        await expect(mail.send("a@mail.saroh.dev", DETAILS)).resolves.toBe(
             "not-configured",
         );
         expect(mail.createTransport).not.toHaveBeenCalled();
@@ -85,14 +87,14 @@ describe("sendWaitlistLaunchInviteEmail with SMTP", () => {
             { SMTP_HOST: "smtp.example.test", SMTP_USER: "u", SMTP_PASS: "p" },
             "test",
         );
-        await expect(mail.send("a@example.test", DETAILS)).resolves.toBe(
+        await expect(mail.send("a@mail.saroh.dev", DETAILS)).resolves.toBe(
             "sent",
         );
         expect(mail.sendMail).toHaveBeenCalledTimes(1);
         const [message] = mail.sendMail.mock.calls[0] as [
             { to: string; subject: string; html: string },
         ];
-        expect(message.to).toBe("a@example.test");
+        expect(message.to).toBe("a@mail.saroh.dev");
         expect(message.subject).toBe("Your Saroh invite");
         expect(message.html).toContain("Asha&#39;s &lt;Salon&gt;");
         expect(message.html).not.toContain("<Salon>");

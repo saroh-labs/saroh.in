@@ -20,6 +20,7 @@
     "test": "jest",
     "test:unit": "jest",
     "test:int": "jest -c jest.integration.config.js",
+    "test:testmode": "jest -c jest.testmode.config.js",
     "test:watch": "jest --watch",
     "test:cov": "jest --coverage"
   },

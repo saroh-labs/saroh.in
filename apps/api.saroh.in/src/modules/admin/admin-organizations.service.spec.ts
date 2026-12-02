@@ -27,6 +27,8 @@ import { AdminOrganizationsService } from "./admin-organizations.service";
 import { businessesWaitingOnRefunds } from "./deletion-trail";
 
 const findMany = prisma.organization.findMany as jest.Mock;
+/** Real businesses: the directory's default (DEC-284). */
+const REAL = { isDemo: false, isShowcase: false };
 const jobGroupBy = prisma.job.groupBy as jest.Mock;
 
 function record(id: string, overrides: Record<string, unknown> = {}) {
@@ -88,6 +90,7 @@ describe("AdminOrganizationsService.directory", () => {
                         },
                     },
                 },
+                REAL,
             ],
         });
     });
@@ -270,11 +273,40 @@ describe("AdminOrganizationsService.directory", () => {
         );
     });
 
+    it("lists real businesses, demos or both (DEC-284)", async () => {
+        findMany.mockResolvedValue([]);
+        await service.directory({ kind: "demo" }, { canReadPii: false });
+        await service.directory({ kind: "all" }, { canReadPii: false });
+        await service.directory({}, { canReadPii: false });
+        expect(findMany.mock.calls.map((c) => c[0].where)).toEqual([
+            { AND: [{ OR: [{ isDemo: true }, { isShowcase: true }] }] },
+            {},
+            { AND: [REAL] },
+        ]);
+    });
+
+    it("says which demo a business is: showcase or public (DEC-284)", async () => {
+        findMany.mockResolvedValue([
+            record("a", { isShowcase: true, isDemo: false }),
+            record("b", { isShowcase: false, isDemo: true }),
+            record("c", { isShowcase: false, isDemo: false }),
+        ]);
+        const page = await service.directory(
+            { kind: "all" },
+            { canReadPii: false },
+        );
+        expect(page.items.map((row) => row.demo)).toEqual([
+            "showcase",
+            "public",
+            null,
+        ]);
+    });
+
     it("filters to businesses without a plan", async () => {
         findMany.mockResolvedValue([]);
         await service.directory({ planKey: "none" }, { canReadPii: false });
         expect(findMany.mock.calls[0][0].where).toEqual({
-            AND: [{ subscription: { is: null } }],
+            AND: [{ subscription: { is: null } }, REAL],
         });
     });
 

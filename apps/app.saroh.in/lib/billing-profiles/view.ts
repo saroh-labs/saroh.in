@@ -3,7 +3,11 @@ import type {
     BillingProfileOption,
     BillingValues,
 } from "@/lib/organizations/setup-billing";
-import { addressLine, NO_BILLING } from "@/lib/organizations/setup-billing";
+import {
+    addressLine,
+    NO_BILLING,
+    postcodeOf,
+} from "@/lib/organizations/setup-billing";
 import type { CheckoutHandoff } from "@/lib/saroh-billing/plan-view";
 
 /**
@@ -28,6 +32,10 @@ export interface OwnBillingProfile {
     postalCode: string | null;
     billingEmail: string;
     phone: string | null;
+    /** ISO 3166-1 alpha-2; absent from an older API: India. */
+    country?: string;
+    /** A tax number outside India (VAT, EIN, ABN). */
+    taxId?: string | null;
     /** Businesses billed to it. */
     businesses: number;
 }
@@ -128,6 +136,9 @@ export function profileValues(
         billCity: p.city ?? "",
         billPin: p.postalCode ?? "",
         billState: p.gstState ?? "",
+        billCountry: p.country ?? "",
+        billTaxId: p.taxId ?? "",
+        billPhone: p.phone ?? "",
     };
 }
 
@@ -140,6 +151,9 @@ export interface ProfileEdit {
     addressLine1?: string;
     city?: string;
     postalCode?: string;
+    country?: string;
+    taxId?: string;
+    phone?: string;
 }
 
 const EDITED: [BillingField, keyof ProfileEdit][] = [
@@ -150,6 +164,9 @@ const EDITED: [BillingField, keyof ProfileEdit][] = [
     ["billAddress", "addressLine1"],
     ["billCity", "city"],
     ["billPin", "postalCode"],
+    ["billCountry", "country"],
+    ["billTaxId", "taxId"],
+    ["billPhone", "phone"],
 ];
 
 /**
@@ -164,9 +181,14 @@ export function profileEdit(
     const out: ProfileEdit = {};
     for (const [field, key] of EDITED) {
         let now = (values[field] ?? "").trim();
-        if (field === "billGstin") now = now.toUpperCase();
-        if (field === "billPin") now = now.replace(/\s+/g, "");
-        if (now !== before[field].trim()) out[key] = now;
+        if (field === "billGstin" || field === "billCountry") {
+            now = now.toUpperCase();
+        }
+        if (field === "billPin") now = postcodeOf(now);
+        const was = before[field].trim();
+        if (now !== (field === "billPin" ? postcodeOf(was) : was)) {
+            out[key] = now;
+        }
     }
     return out;
 }

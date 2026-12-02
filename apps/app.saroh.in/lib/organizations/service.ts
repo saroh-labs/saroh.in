@@ -38,6 +38,8 @@ export interface Organization {
     id: string;
     name: string;
     slug: string;
+    /** When the business was made (ISO). Absent from an older API. */
+    createdAt?: string;
     /** Which edition it runs under. Absent from an older API: India. */
     edition?: Edition;
     /** The currency a Global business chose at setup. */

@@ -15,6 +15,7 @@ import type { Edition } from "@saroh/edition";
 import { editionProfile } from "@saroh/edition";
 import type { Catalog } from "@saroh/pricing-catalog";
 import { diff, planPriceOf, validateCatalog } from "@saroh/pricing-catalog";
+import { istDayOf } from "../billing/bill-dates";
 import { couponMonthPaise } from "../billing/checkout-quote";
 import { FeatureFlagService } from "../feature-flags/feature-flags.service";
 import { FlagKey } from "../feature-flags/flags";
@@ -113,6 +114,8 @@ export interface AdminPlanCount {
     planId: string;
     name: string;
     retired: boolean;
+    /** Not shown or sold; businesses on it keep it (billing map U3). */
+    hidden: boolean;
     businesses: number;
     /** Of those, on a catalogue version other than the live one. */
     olderVersion: number;
@@ -140,6 +143,11 @@ export interface AdminPricing {
      * (DEC-177), as this build has them.
      */
     styles: FreeStyleChoices;
+    /**
+     * `SAROH_BILLING_TOKENS` is on (billing map U10): new checkouts are
+     * Saroh's own bills, so a coupon needs no Razorpay Offer.
+     */
+    tokensOn: boolean;
 }
 
 /** `GET /admin/pricing/impact`. */
@@ -218,11 +226,28 @@ export class CatalogueService {
         };
     }
 
+    /**
+     * The visitor's catalogue, with the launch offer only while checkout
+     * charges it: `SAROH_BILLING_TOKENS` on for everyone (the old
+     * Subscriptions path charges list price) and not past its last sign-up
+     * day, IST (review #1, #7).
+     */
+    private async visitorCatalog(c: Catalog, now: Date): Promise<Catalog> {
+        const catalog = publicCatalog(c);
+        if (!catalog.offer) return catalog;
+        const shown =
+            istDayOf(now) <= catalog.offer.lastSignupDay &&
+            (await this.flags.isEnabled(FlagKey.SAROH_BILLING_TOKENS));
+        if (shown) return catalog;
+        const { offer: _offer, ...rest } = catalog;
+        return rest;
+    }
+
     /** `GET /public/pricing`: the live catalogue as a visitor sees it. */
     async publicPricing(edition: Edition, now: Date): Promise<PublicPricing> {
         const live = await this.live(edition, now);
         if (!live) throw new NotFoundException("No pricing is published yet");
-        const catalog = publicCatalog(live.catalog);
+        const catalog = await this.visitorCatalog(live.catalog, now);
         const monthly = new Map(
             catalog.plans
                 .filter((p) => p.pricePaise > 0)
@@ -291,7 +316,7 @@ export class CatalogueService {
             version: null,
             goLiveAt: null,
             preview: true,
-            catalog: publicCatalog(r.catalog),
+            catalog: await this.visitorCatalog(r.catalog, now),
             offers: [],
         };
     }
@@ -476,6 +501,7 @@ export class CatalogueService {
                     planId: p.id,
                     name: p.name,
                     retired: p.retired,
+                    hidden: p.hidden,
                     businesses: list.length,
                     olderVersion: list.filter(
                         (b) =>
@@ -510,6 +536,7 @@ export class CatalogueService {
             usage,
             businesses: { total: businesses.length, measured: [...measured] },
             styles: freeStyleChoices(),
+            tokensOn: await this.flags.isEnabled(FlagKey.SAROH_BILLING_TOKENS),
         };
     }
 

@@ -151,6 +151,18 @@ export const planSchema = z.object({
      * no offer, the regular yearly price is charged.
      */
     yearlyOfferPaise: paise.positive().optional(),
+    /**
+     * Not shown on any pricing page or picker, and refused to a business
+     * not already on it; businesses on it keep it and renew at its price.
+     */
+    hidden: z.boolean().default(false),
+    /** No yearly price for this plan, whatever `yearly.on` says. */
+    yearlyOff: z.boolean().default(false),
+    /**
+     * The autopay limit a business on this plan approves on the token path:
+     * one of `autopay.stepsPaise`. Absent: the smallest step. INR only.
+     */
+    autopayStepPaise: paise.positive().optional(),
 });
 
 export const groupSchema = z.object({ id, name: z.string().min(1) });
@@ -188,6 +200,47 @@ export const autopaySchema = z.object({
             AUTOPAY_CHARGES_MAX,
             `An autopay covers at most ${AUTOPAY_CHARGES_MAX} monthly charges (Razorpay's limit)`,
         ),
+    /**
+     * The autopay limits a token-path business approves, ascending (INR
+     * only: tokens are rupee-only). Absent: no autopay on the token path.
+     */
+    stepsPaise: z
+        .array(paise.positive("An autopay step must be more than 0"))
+        .min(1)
+        .max(5, "Autopay has at most 5 steps")
+        .optional(),
+});
+
+const OFFER_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** A real calendar day written YYYY-MM-DD. */
+function isCalendarDay(s: string): boolean {
+    if (!DAY.test(s)) return false;
+    const d = new Date(`${s}T00:00:00Z`);
+    return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+}
+
+/**
+ * The launch offer: a business whose first paid plan starts on or before
+ * `lastSignupDay` (IST, inclusive) pays these prices for `months` from its
+ * first payment. `id` is stamped on the subscription; a new offer gets a
+ * new id. Read on the token path only; `yearlyOfferPaise` is the old path's.
+ */
+export const offerSchema = z.object({
+    id: z.string().regex(OFFER_ID, "Use lower-case letters, digits and dashes"),
+    plans: z.record(
+        z.string(),
+        z.object({
+            monthlyPaise: paise.positive(),
+            yearlyPaise: paise.positive().optional(),
+        }),
+    ),
+    addonPercentOff: z.number().int().min(0).max(90),
+    months: z.number().int().min(1).max(24),
+    lastSignupDay: z
+        .string()
+        .refine(isCalendarDay, "Use a real day, written YYYY-MM-DD"),
 });
 
 export const addonSchema = z.object({
@@ -280,6 +333,8 @@ const catalogShape = z.object({
             ),
         ),
     freeStyles: freeStylesSchema.optional(),
+    /** The launch offer (token path). Absent: none. */
+    offer: offerSchema.optional(),
     /**
      * What one Saroh-sent verification message costs the business, in paise,
      * by channel (DEC-191). Absent, or a channel left out: that channel has
@@ -361,7 +416,12 @@ export const catalogSchema = catalogShape.superRefine((c, ctx) => {
                 "firstPaise",
             ]);
         }
-        if (
+        if (p.yearlyOff && p.yearlyOfferPaise !== undefined) {
+            issue(
+                `${p.name} has no yearly price, so it can't have a yearly offer`,
+                ["plans", i, "yearlyOfferPaise"],
+            );
+        } else if (
             p.yearlyOfferPaise !== undefined &&
             p.yearlyOfferPaise >= p.pricePaise * c.yearly.paid
         ) {
@@ -371,6 +431,77 @@ export const catalogSchema = catalogShape.superRefine((c, ctx) => {
             );
         }
     });
+
+    // Autopay steps (token path): rupees only, going up, a plan's on the ladder.
+    const steps = c.autopay.stepsPaise;
+    const usd = c.currency !== "INR";
+    if (steps && usd) {
+        issue("Autopay steps are for rupee plans only", [
+            "autopay",
+            "stepsPaise",
+        ]);
+    }
+    if (steps?.some((x, i) => i > 0 && x <= steps[i - 1])) {
+        issue("Autopay steps must go up", ["autopay", "stepsPaise"]);
+    }
+    c.plans.forEach((p, i) => {
+        if (p.autopayStepPaise === undefined) return;
+        if (usd) {
+            issue("Autopay steps are for rupee plans only", [
+                "plans",
+                i,
+                "autopayStepPaise",
+            ]);
+        } else if (!steps?.includes(p.autopayStepPaise)) {
+            issue(`${p.name}'s autopay step must be one of the steps`, [
+                "plans",
+                i,
+                "autopayStepPaise",
+            ]);
+        }
+    });
+
+    if (c.offer) {
+        for (const [planId, o] of Object.entries(c.offer.plans)) {
+            const path = ["offer", "plans", planId];
+            const p = c.plans.find((x) => x.id === planId);
+            if (!p) {
+                issue(
+                    `The offer names a plan that doesn't exist: ${planId}`,
+                    path,
+                );
+                continue;
+            }
+            if (p.retired) {
+                issue(`${p.name} is retired, so it can't have an offer`, path);
+                continue;
+            }
+            if (p.pricePaise === 0) {
+                issue(`${p.name} is free, so it can't have an offer`, path);
+                continue;
+            }
+            if (o.monthlyPaise > p.pricePaise) {
+                issue(
+                    `${p.name}'s offer must not cost more than its regular price`,
+                    [...path, "monthlyPaise"],
+                );
+            }
+            if (o.yearlyPaise === undefined) continue;
+            // planYearlySold (offer.ts) inlined: offer.ts imports this file.
+            // A retired plan was turned away above.
+            if (!(c.yearly.on && !p.yearlyOff)) {
+                issue(
+                    `${p.name} has no yearly price, so it can't have a yearly offer`,
+                    [...path, "yearlyPaise"],
+                );
+            } else if (o.yearlyPaise > p.pricePaise * c.yearly.paid) {
+                issue(
+                    `${p.name}'s offer must not cost more than its regular price`,
+                    [...path, "yearlyPaise"],
+                );
+            }
+        }
+    }
 
     const planIds = new Set(c.plans.map((p) => p.id));
     const groupIds = new Set(c.groups.map((g) => g.id));
@@ -489,6 +620,7 @@ export type Addon = z.infer<typeof addonSchema>;
 export type Yearly = z.infer<typeof yearlySchema>;
 export type Trial = z.infer<typeof trialSchema>;
 export type Autopay = z.infer<typeof autopaySchema>;
+export type CatalogOffer = z.infer<typeof offerSchema>;
 export type FreeStyles = z.infer<typeof freeStylesSchema>;
 
 /**
@@ -654,7 +786,7 @@ export function freeOnlyCatalog(
 ): Catalog {
     const plans = catalog.plans
         .filter((p) => p.pricePaise === 0 && !p.retired)
-        .map(({ trial: _trial, ...p }) => p);
+        .map(({ trial: _trial, autopayStepPaise: _step, ...p }) => p);
     const ids = new Set(plans.map((p) => p.id));
     return parseCatalog({
         ...catalog,
@@ -667,6 +799,9 @@ export function freeOnlyCatalog(
             ),
         })),
         yearly: { ...catalog.yearly, on: false },
+        // Autopay steps are rupees only; an offer has no free plan to price.
+        autopay: { charges: catalog.autopay.charges },
+        offer: undefined,
         addons: [],
         messagePrices: undefined,
         messagePacks: undefined,

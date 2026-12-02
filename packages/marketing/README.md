@@ -65,4 +65,5 @@ start buttons (`cta()`), switches and a world's facts as props, and hold
 none. Their purposes and rules are in `apps/saroh.in/DESIGN.md`; every one
 is drawn on saroh.in's `/dev/kit` under `next dev`. The claim switches
 (`CLAIM_SWITCHES`, `claimsOffSet`) sit beside the release switches in
-`src/content/feature-switches.ts`.
+`src/content/feature-switches.ts`; their values are read once, in `src/env.ts`
+(`@saroh/marketing/claim-env`), which both sites spread so Next inlines them.

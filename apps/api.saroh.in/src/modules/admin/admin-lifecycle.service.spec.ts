@@ -34,9 +34,14 @@ jest.mock("@saroh/database", () => {
     return { prisma };
 });
 
+jest.mock("./own-business", () => ({
+    assertNotOwnBusiness: jest.fn(async () => undefined),
+}));
+
 import {
     BadRequestException,
     ConflictException,
+    ForbiddenException,
     NotFoundException,
 } from "@nestjs/common";
 import { prisma } from "@saroh/database";
@@ -50,6 +55,7 @@ import {
     LEGAL_HOLD_BLOCKS_DELETION,
     LEGAL_HOLD_BLOCKS_REINSTATE,
 } from "./admin-lifecycle.service";
+import { assertNotOwnBusiness } from "./own-business";
 
 const orgFind = prisma.organization.findUnique as jest.Mock;
 const orgUpdateMany = prisma.organization.updateMany as jest.Mock;
@@ -841,5 +847,44 @@ describe("AdminLifecycleService — modules", () => {
                 enabled: true,
             }),
         ).rejects.toBeInstanceOf(NotFoundException);
+    });
+});
+
+describe("AdminLifecycleService - never on the operator's own business (DEC-283)", () => {
+    const base = { staff, organizationId: "org_1", reason: "Checking it" };
+
+    it.each([
+        [
+            "changePlan",
+            (s: AdminLifecycleService) =>
+                s.changePlan({ ...base, planId: "plan_pro" }),
+        ],
+        [
+            "trial",
+            (s: AdminLifecycleService) =>
+                s.trial({ ...base, days: 7, planId: "plan_pro" }),
+        ],
+        [
+            "raiseLimit",
+            (s: AdminLifecycleService) =>
+                s.raiseLimit({ ...base, key: "sites", value: 5, days: 7 }),
+        ],
+        [
+            "setShowcase",
+            (s: AdminLifecycleService) =>
+                s.setShowcase({ ...base, showcase: true }),
+        ],
+        ["reinstate", (s: AdminLifecycleService) => s.reinstate(base)],
+    ])("%s is refused and writes nothing", async (_name, run) => {
+        (assertNotOwnBusiness as jest.Mock).mockRejectedValueOnce(
+            new ForbiddenException("You belong to this business"),
+        );
+        const { service, audit } = build();
+        await expect(run(service)).rejects.toBeInstanceOf(ForbiddenException);
+        expect(assertNotOwnBusiness).toHaveBeenCalledWith(staff, "org_1");
+        expect(subUpsert).not.toHaveBeenCalled();
+        expect(overrideCreate).not.toHaveBeenCalled();
+        expect(orgUpdateMany).not.toHaveBeenCalled();
+        expect(audit.write).not.toHaveBeenCalled();
     });
 });

@@ -209,6 +209,8 @@ export class MandateCallError extends Error {
     constructor(
         message: string,
         readonly outcome: "REFUSED" | "UNKNOWN" | "NOT_YET",
+        /** The provider's short machine reason code, when it gave one. */
+        readonly reason?: string,
     ) {
         super(message);
         this.name = "MandateCallError";
@@ -289,6 +291,14 @@ export interface CreateMandateSetupInput {
      * reference.
      */
     handoff?: MandateSetupHandoff;
+    /** When the first charge may come (the token's `start_time`). Absent: none sent. */
+    startAt?: Date;
+    /** The provider's customer, already made: no customer call. Absent: one is made. */
+    providerCustomerId?: string;
+    /** The set-up order's receipt. Absent: `reference`. */
+    receipt?: string;
+    /** The set-up order's notes, replacing the default `{ saroh_mandate_id }`. */
+    notes?: Record<string, string>;
     credentials: ProviderCredentials;
 }
 
@@ -375,6 +385,13 @@ export interface PrepareMandateChargeInput {
     currency: string;
     /** When Saroh wants the debit; not before the notice's lead time. */
     debitAt: Date;
+    /**
+     * `ORDER`: the order carries the pre-debit notice; `NONE`: it doesn't.
+     * Absent: by the method (the adapter's own list).
+     */
+    notice?: "ORDER" | "NONE";
+    /** The order's notes, replacing the default `{ saroh_charge }`. */
+    notes?: Record<string, string>;
     credentials: ProviderCredentials;
 }
 
@@ -398,6 +415,18 @@ export interface MandateChargeInput {
     providerCustomerId: string | null;
     amountCents: number;
     currency: string;
+    /** The debit's notes, replacing the default `{ saroh_charge }`. */
+    notes?: Record<string, string>;
+    credentials: ProviderCredentials;
+}
+
+/** A plain one-time order (Saroh billing's bill order): no token, captured on payment. */
+export interface PlainOrderInput {
+    amountCents: number;
+    currency: string;
+    /** Also the idempotency key: an order with this receipt is reused. */
+    receipt: string;
+    notes: Record<string, string>;
     credentials: ProviderCredentials;
 }
 

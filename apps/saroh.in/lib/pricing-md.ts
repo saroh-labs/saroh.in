@@ -25,7 +25,7 @@ export const cell = (t: string) =>
     t.replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\s+/g, " ");
 
 const priceLine = (p: PlanCardView) =>
-    `**${p.price}**${p.was ? ` ~~${p.was}~~` : ""} ${p.per} (${p.sub})`;
+    `**${p.price}**${p.was ? ` ~~${p.was}~~` : ""} ${p.per}${p.sub ? ` (${p.sub})` : ""}`;
 
 /** The file's text, its links absolute on `base` (`SITE_URL`). */
 export function pricingMarkdown(
@@ -50,7 +50,7 @@ export function pricingMarkdown(
     const monthly = model.views["month-excl"];
     const yearly = model.yearly ? model.views["year-excl"] : null;
     out.push(
-        `${PRICING_COPY.intro} The same plans, drawn for people: ${base}/pricing`,
+        `${PRICING_COPY.intro} ${yearly ? PRICING_COPY.introBoth : PRICING_COPY.introMonthly} The same plans, drawn for people: ${base}/pricing`,
     );
 
     monthly.plans.forEach((plan, i) => {

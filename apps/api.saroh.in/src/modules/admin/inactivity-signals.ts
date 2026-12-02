@@ -46,7 +46,7 @@ export type { InactivitySignalKind };
 export interface BusinessFacts {
     createdAt: Date;
     lifecycleStatus: string;
-    /** A demo business (DEC-188): never flagged. */
+    /** A public demo (DEC-188) or a showcase business (DEC-284): never flagged. */
     isDemo?: boolean;
     /** Its team's latest recorded action (the directory's `lastActiveAt`). */
     lastActiveAt: Date | null;
@@ -146,6 +146,7 @@ async function readFacts(ids: string[]): Promise<Map<string, BusinessFacts>> {
                 createdAt: true,
                 lifecycleStatus: true,
                 isDemo: true,
+                isShowcase: true,
                 organizationModules: {
                     where: {
                         status: "ENABLED",
@@ -200,7 +201,7 @@ async function readFacts(ids: string[]): Promise<Map<string, BusinessFacts>> {
                 {
                     createdAt: org.createdAt,
                     lifecycleStatus: org.lifecycleStatus,
-                    isDemo: org.isDemo,
+                    isDemo: org.isDemo || org.isShowcase,
                     lastActiveAt: lastActive.get(org.id) ?? null,
                     trades: org.organizationModules.length > 0,
                     lastTradeAt: lastTrade.get(org.id) ?? null,

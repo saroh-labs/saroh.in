@@ -25,6 +25,13 @@ jest.mock("@saroh/database", () => {
         updateMany: jest.fn(() => ({ count: 0 })),
     };
     const subscriptionAddon = { upsert: jest.fn() };
+    // Saroh's bills on tokens (billing map U9): routed before the above.
+    const sarohMandate = { findFirst: jest.fn(() => null) };
+    const sarohCharge = {
+        findUnique: jest.fn(() => null),
+        findUniqueOrThrow: jest.fn(),
+    };
+    const sarohInvoice = { findFirst: jest.fn(() => null) };
     // Merchant delegates — present ONLY so we can assert billing never uses them.
     const merchantPaymentProvider = { findUnique: jest.fn() };
     const paymentIntent = { findFirst: jest.fn(), update: jest.fn() };
@@ -40,6 +47,9 @@ jest.mock("@saroh/database", () => {
         messagingTopup,
         subscriptionAddonCharge,
         subscriptionAddon,
+        sarohMandate,
+        sarohCharge,
+        sarohInvoice,
         // The row lock the reconcile takes.
         $queryRaw: jest.fn(() => []),
         merchantPaymentProvider,
@@ -56,14 +66,16 @@ jest.mock("@saroh/database", () => {
 
 import { createHmac } from "node:crypto";
 
-import { UnauthorizedException } from "@nestjs/common";
+import { Logger, UnauthorizedException } from "@nestjs/common";
 import { prisma } from "@saroh/database";
 
+import { signatureFailuresInWindow } from "./billing-webhook-health";
 import { BillingWebhookService } from "./billing-webhook.service";
 import {
     FakeBillingProvider,
     FakeBillingProviderFactory,
 } from "./providers/fake.provider";
+import { SarohInvoicesService } from "./saroh-invoices.service";
 
 const subFindFirst = prisma.subscription.findFirst as jest.Mock;
 const subFindOne = prisma.subscription.findUniqueOrThrow as jest.Mock;
@@ -205,6 +217,120 @@ describe("BillingWebhookService signature verification", () => {
             service.handle("razorpay", raw, {}),
         ).rejects.toBeInstanceOf(UnauthorizedException);
         expect(bweCreate).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ["a bad signature", false, "warn", "reason=bad", "bad"],
+        [
+            "a missing secret",
+            true,
+            "error",
+            "reason=missing_secret",
+            "missingSecret",
+        ],
+    ] as const)(
+        "%s: 401, the named line and the counter move; no parse, no inbox (U9)",
+        async (_, missing, level, words, counter) => {
+            const { service, fake } = makeService();
+            Object.assign(fake, { webhookSecretMissing: () => missing });
+            const parse = jest.spyOn(fake, "parseWebhook");
+            const log = jest
+                .spyOn(Logger.prototype, level)
+                .mockImplementation(() => undefined);
+            const before = await signatureFailuresInWindow();
+            const raw = bodyOf();
+            await expect(
+                service.handle("razorpay", raw, {
+                    "x-fake-signature": sign(raw, "the-wrong-secret"),
+                }),
+            ).rejects.toBeInstanceOf(UnauthorizedException);
+            const line = log.mock.calls
+                .map((c) => String(c[0]))
+                .find((l) => l.startsWith("billing_webhook_signature_failed"));
+            expect(line).toBe(
+                `billing_webhook_signature_failed provider=RAZORPAY ${words}`,
+            );
+            const after = await signatureFailuresInWindow();
+            expect(after[counter]).toBe(before[counter] + 1);
+            expect(parse).not.toHaveBeenCalled();
+            expect(bweCreate).not.toHaveBeenCalled();
+            log.mockRestore();
+        },
+    );
+});
+
+describe("BillingWebhookService token branch (billing map U9)", () => {
+    const p = prisma as unknown as Record<string, Record<string, jest.Mock>>;
+
+    it("routes a Saroh bill's order before any checkout or subscription lookup; nothing is unmatched", async () => {
+        const service = new BillingWebhookService(
+            new FakeBillingProviderFactory(
+                new FakeBillingProvider("RAZORPAY", SECRET),
+            ),
+            undefined,
+            new SarohInvoicesService(),
+        );
+        bweCreate.mockResolvedValue({ count: 1 });
+        p.sarohCharge.findUnique.mockResolvedValueOnce({
+            id: "charge_1",
+            billId: "bill_1",
+            organizationId: "org_1",
+        });
+        p.sarohCharge.findUniqueOrThrow.mockResolvedValueOnce({
+            id: "charge_1",
+            organizationId: "org_1",
+            kind: "ONE_TIME",
+            providerOrderId: "order_saroh_1",
+            bill: { organizationId: "org_1" },
+            mandate: null,
+        });
+        const raw = bodyOf({
+            providerEventId: "evt_saroh_1",
+            type: "payment.authorized",
+            providerSubscriptionId: "order_saroh_1",
+            providerOrderId: "order_saroh_1",
+            status: "IGNORED",
+        });
+        const result = await service.handle("razorpay", raw, {
+            "x-fake-signature": sign(raw),
+        });
+        expect(result).toEqual({ status: "ignored", changed: false });
+        expect(p.billingCheckout.findUnique).not.toHaveBeenCalled();
+        expect(subFindFirst).not.toHaveBeenCalled();
+        expect(p.billingAction.createMany).not.toHaveBeenCalled();
+        expect(bweCreate).toHaveBeenCalledWith(
+            expect.objectContaining({
+                data: [expect.objectContaining({ organizationId: "org_1" })],
+            }),
+        );
+        expect(bweUpdate).toHaveBeenCalled();
+        expectNoMerchantAccess();
+    });
+
+    it("keeps a token event for a token no row has yet, processed", async () => {
+        const { service } = makeService();
+        bweCreate.mockResolvedValue({ count: 1 });
+        const raw = bodyOf({
+            providerEventId: "evt_tok_1",
+            type: "token.confirmed",
+            providerSubscriptionId: undefined,
+            status: "IGNORED",
+            token: {
+                status: "ACTIVE",
+                providerTokenId: "token_unknown",
+                method: "UPI",
+                maxAmountPaise: 20_000,
+                expiresAt: null,
+                displayHint: null,
+                failureReason: null,
+            },
+        });
+        const result = await service.handle("razorpay", raw, {
+            "x-fake-signature": sign(raw),
+        });
+        expect(result).toEqual({ status: "ignored", changed: false });
+        expect(subFindFirst).not.toHaveBeenCalled();
+        expect(bweUpdate).toHaveBeenCalled();
     });
 });
 

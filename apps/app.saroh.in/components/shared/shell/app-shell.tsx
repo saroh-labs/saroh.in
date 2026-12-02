@@ -21,6 +21,7 @@ import { askAiOn } from "@/lib/ask-ai/ask-ai-switch";
 import { mayChangePlan } from "@/lib/billing/plan-access";
 import { businessZone } from "@/lib/format/business-zone";
 import { RAIL_COLLAPSED, RAIL_COOKIE } from "@/lib/nav/rail-cookie";
+import { closingBanner } from "@/lib/organizations/closing";
 import { closingOrNull } from "@/lib/organizations/closing-service";
 import type { Organization } from "@/lib/organizations/service";
 import {
@@ -37,6 +38,7 @@ import { JoinedNotice } from "./joined-notice";
 import { SetupFirst } from "./setup-first";
 import {
     ShellAskAi,
+    ShellBillBannerDesk,
     ShellCommandMenu,
     ShellHeader,
     ShellLiveRefresh,
@@ -210,6 +212,8 @@ export async function AppShell({ children }: { children: React.ReactNode }) {
                 askAiShown={askAiShown}
                 inbox={inbox}
             />
+            {/* Saroh's bill banner runs the full width at the desk (board 7). */}
+            <ShellBillBannerDesk closing={closingBanner(closing) !== null} />
             <div className="flex min-h-0 flex-1">
                 <ShellSidebar
                     userId={session.user.id}
@@ -281,7 +285,11 @@ export async function AppShell({ children }: { children: React.ReactNode }) {
                                     {/* Scheduled for deletion (#921). */}
                                     <ClosingBanner view={closing} />
                                     {/* The plan's banners (DEC-210, #805, #800). */}
-                                    <ShellPlanBanners />
+                                    <ShellPlanBanners
+                                        closing={
+                                            closingBanner(closing) !== null
+                                        }
+                                    />
                                     <BusinessCurrencyProvider
                                         value={activeOrg.currency ?? null}
                                     >

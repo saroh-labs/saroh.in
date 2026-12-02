@@ -13,6 +13,7 @@
         "check:openapi": "tsx packages/api-contract/scripts/openapi.ts --check",
         "check:docs-links": "node scripts/check-docs-links.mjs",
         "check:native-selects": "node scripts/check-native-selects.mjs",
+        "check:admin-money": "node scripts/check-admin-money.mjs",
         "check:overlays": "node scripts/check-overlays.mjs",
         "check:choices": "node scripts/check-choices.mjs",
         "check:db-teardown": "node scripts/check-db-teardown.mjs",
@@ -26,6 +27,7 @@
         "check:copy": "node scripts/check-app-copy.mjs",
         "check:draft-words": "node apps/saroh.in/scripts/check-draft-words.mjs",
         "check:dupes": "node --test scripts/check-dupes.test.mjs && node scripts/check-dupes.mjs",
+        "check:private-terms": "node --test scripts/check-private-terms.test.mjs",
         "check:e2e-covers": "node --test scripts/e2e-affected.test.mjs && node scripts/e2e-affected.mjs --check",
         "check:e2e-signed-in-request": "node scripts/check-e2e-signed-in-request.mjs",
         "check:formats": "node scripts/check-formats.mjs",
@@ -140,7 +142,8 @@
             "katex@>=0.11.0 <0.18.2": "0.18.2",
             "multer@<2.5.0": "2.5.0",
             "postcss-selector-parser@<7.1.6": "7.1.6",
-            "sharp@<0.35.5": "0.35.5"
+            "sharp@<0.35.5": "0.35.5",
+            "cross-spawn@>=7.0.0 <7.1.0": "7.1.0"
         },
         "patchedDependencies": {
             "nextra-theme-docs@4.6.1": "patches/nextra-theme-docs@4.6.1.patch"

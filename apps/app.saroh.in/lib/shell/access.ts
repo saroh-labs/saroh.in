@@ -18,7 +18,12 @@ import {
 import { toWire } from "@/lib/query/define-read";
 import type { Access, ServerRead } from "@/lib/query/route";
 import { plansShown } from "@/lib/saroh-billing/plans-shown";
-import { billingAccessOrNull, pausedOrNull } from "@/lib/saroh-billing/service";
+import {
+    billingAccessOrNull,
+    getNextBill,
+    pausedOrNull,
+} from "@/lib/saroh-billing/service";
+import { tokenBanner } from "@/lib/saroh-billing/token-view";
 import { listSites } from "@/lib/sites/service";
 import { websiteAreaOn } from "@/lib/sites/website-area-switch";
 import { stockTrackingOnce } from "@/lib/stock/access";
@@ -47,6 +52,7 @@ export async function readShellSettings(): Promise<ShellSettings> {
         accountManager,
         askAi,
         websiteArea,
+        nextBills,
     ] = await Promise.all([
         modulesOrUnknown(),
         // The palette wants a name and an id, not the site's blob.
@@ -70,6 +76,13 @@ export async function readShellSettings(): Promise<ShellSettings> {
             )
             .catch(() => null),
         websiteAreaOn(),
+        // Saroh's own bills (U11): the owner's banner; anyone else, or a
+        // business off the token path, has none. An aid: unread is none.
+        plansShown()
+            ? getNextBill()
+                  .then((r) => (r.status === "ok" ? r.data : null))
+                  .catch(() => null)
+            : null,
     ]);
     // Shut only by the plan: locked, not off, so they stay in the rail
     // with a lock (U14). None while plans aren't shown (DEC-136).
@@ -89,6 +102,14 @@ export async function readShellSettings(): Promise<ShellSettings> {
         storefronts,
         stockTracked: stock?.tracked ?? null,
         paymentDue: billing?.paymentDue ?? null,
+        sarohBill:
+            nextBills?.collection === "TOKENS"
+                ? tokenBanner(nextBills, {
+                      planName: billing?.plan?.name ?? "your plan",
+                      now: new Date(),
+                  })
+                : null,
+        tokenBilling: nextBills?.collection === "TOKENS",
         planEnding: billing?.planEnding ?? null,
         paused,
         accountManager,

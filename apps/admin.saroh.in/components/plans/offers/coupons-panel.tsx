@@ -480,6 +480,8 @@ function CouponFields({
     disabled?: boolean;
 }) {
     const id = useId();
+    // Saroh's own bills (U10): a coupon needs no Razorpay Offer; U12 removes the field.
+    const tokensOn = usePlans().pricing.tokensOn === true;
     const err = (f: CouponField) =>
         errors[f] ? `${id}-${f}-error` : undefined;
     const set = (patch: Partial<CouponForm>) => onForm({ ...form, ...patch });
@@ -689,37 +691,39 @@ function CouponFields({
                     )}
                 </span>
             </Field>
-            <Field
-                label="Razorpay offer ID"
-                htmlFor={`${id}-offer`}
-                error={errors.razorpayOfferId}
-                errorId={err("razorpayOfferId")}
-                hint="Razorpay's Offer is made in the Razorpay Dashboard. If you change the discount, months or plans here, change the Offer to match."
-                hintId={`${id}-offer-hint`}
-                className="w-[13.5rem]"
-            >
-                <input
-                    id={`${id}-offer`}
-                    value={form.offerId}
-                    disabled={disabled}
-                    placeholder="offer_…"
-                    aria-invalid={!!errors.razorpayOfferId}
-                    aria-describedby={
-                        [`${id}-offer-hint`, err("razorpayOfferId")]
-                            .filter(Boolean)
-                            .join(" ") || undefined
-                    }
-                    autoComplete="off"
-                    spellCheck={false}
-                    onChange={(e) =>
-                        set({ offerId: e.target.value.replace(/\s/g, "") })
-                    }
-                    className={cn(
-                        fieldClass,
-                        "h-8 w-full min-w-0 px-[9px] font-mono text-[12.5px]",
-                    )}
-                />
-            </Field>
+            {!tokensOn && (
+                <Field
+                    label="Razorpay offer ID"
+                    htmlFor={`${id}-offer`}
+                    error={errors.razorpayOfferId}
+                    errorId={err("razorpayOfferId")}
+                    hint="Razorpay's Offer is made in the Razorpay Dashboard. If you change the discount, months or plans here, change the Offer to match."
+                    hintId={`${id}-offer-hint`}
+                    className="w-[13.5rem]"
+                >
+                    <input
+                        id={`${id}-offer`}
+                        value={form.offerId}
+                        disabled={disabled}
+                        placeholder="offer_…"
+                        aria-invalid={!!errors.razorpayOfferId}
+                        aria-describedby={
+                            [`${id}-offer-hint`, err("razorpayOfferId")]
+                                .filter(Boolean)
+                                .join(" ") || undefined
+                        }
+                        autoComplete="off"
+                        spellCheck={false}
+                        onChange={(e) =>
+                            set({ offerId: e.target.value.replace(/\s/g, "") })
+                        }
+                        className={cn(
+                            fieldClass,
+                            "h-8 w-full min-w-0 px-[9px] font-mono text-[12.5px]",
+                        )}
+                    />
+                </Field>
+            )}
             <Field
                 label="Applies automatically"
                 htmlFor={`${id}-automatic`}

@@ -76,6 +76,7 @@ import { PlatformPermissionGuard } from "../../common/guards/platform-permission
 import { IdempotencyService } from "../../common/idempotency/idempotency.service";
 import { validationPipeOptions } from "../../common/validation";
 import { CheckoutService } from "../billing/checkout.service";
+import { BILLING_PROVIDER_FACTORY } from "../billing/providers/billing-provider.port";
 import { SarohInvoicesService } from "../billing/saroh-invoices.service";
 import { AdminAccessService } from "./admin-access.service";
 import { AdminAuditService } from "./admin-audit.service";
@@ -184,6 +185,8 @@ beforeAll(async () => {
             IdempotencyService,
             // The queue's reads never reach the checkout.
             { provide: CheckoutService, useValue: {} },
+            { provide: BILLING_PROVIDER_FACTORY, useValue: {} },
+            { provide: SarohInvoicesService, useValue: {} },
             AdminAuditService,
             AdminAccessService,
             PlatformAdminGuard,
@@ -410,6 +413,55 @@ describe("Admin › Billing: who may read it", () => {
         const text = await detail.text();
         expect(text).toContain("subscription.cancelled");
         expect(text).not.toContain("never-returned");
+    });
+
+    // Owner, 1 Dec 2026: a Global business's checkouts read "₹… before GST".
+    it("sends the business's money with its sheet: rupees with GST in India, dollars with none on Global", async () => {
+        const india = await get(
+            `/billing/subscriptions/${subscriptionA}`,
+            people.billing,
+        );
+        expect(((await india.json()) as { money: unknown }).money).toEqual({
+            currency: "INR",
+            tax: "gst",
+        });
+
+        const global = await prisma.organization.create({
+            data: {
+                name: "Billing Global",
+                slug: `billing-g-${tag}`,
+                edition: "GLOBAL",
+            },
+        });
+        const plan = await prisma.plan.create({
+            data: {
+                key: `spec.usd.${tag}`,
+                version: 1,
+                name: "Plan U",
+                priceCents: 7_000,
+                currency: "USD",
+                interval: "month",
+                entitlements: {},
+            },
+        });
+        const sub = await prisma.subscription.create({
+            data: {
+                organizationId: global.id,
+                planId: plan.id,
+                status: "ACTIVE",
+            },
+        });
+        const res = await get(
+            `/billing/subscriptions/${sub.id}`,
+            people.billing,
+        );
+        expect(res.status).toBe(200);
+        const detail = (await res.json()) as {
+            money: unknown;
+            price: { currency: string };
+        };
+        expect(detail.money).toEqual({ currency: "USD", tax: "none" });
+        expect(detail.price.currency).toBe("USD");
     });
 
     it("records each Billing read on the admin ledger", async () => {

@@ -276,6 +276,27 @@ describe("a business's Overview (U3)", () => {
         expect(plan.offers[0]).not.toHaveProperty("reason");
     });
 
+    it("a custom price that hasn't started isn't shown as the price now (review 30 Nov)", async () => {
+        const org = await business("grow", {
+            provider: "RAZORPAY",
+            providerSubscriptionId: `sub_overview_future_${tag}`,
+            currentPeriodEnd: new Date(Date.now() + 10 * DAY),
+        });
+        await prisma.entitlementOverride.create({
+            data: {
+                organizationId: org,
+                kind: "price",
+                key: "price",
+                value: 12_345,
+                startsAt: new Date(Date.now() + 30 * DAY),
+                reason: "made-up later price for the spec",
+                grantedByUserId: staff.support,
+            },
+        });
+        const plan = ok((await read(org)).body.plan);
+        expect(plan.customPrice).toBeNull();
+    });
+
     it("shows a plan override and when it ends", async () => {
         const org = await business("free");
         const until = new Date(Date.now() + 20 * DAY);

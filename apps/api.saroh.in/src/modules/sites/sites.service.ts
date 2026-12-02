@@ -3212,7 +3212,7 @@ export class SitesService {
                 currentPublication: {
                     select: { snapshot: true, publishedAt: true },
                 },
-                organization: { select: { isDemo: true } },
+                organization: { select: { isDemo: true, isShowcase: true } },
             },
         });
         if (!site?.currentPublication) {
@@ -3245,6 +3245,8 @@ export class SitesService {
             // A demo business (DEC-188): its pages say "This is a demo"
             // where Book and Pay would be. Absent otherwise.
             ...(site.organization.isDemo ? { demo: true as const } : {}),
+            // A showcase business (DEC-284): its pages say noindex.
+            ...(site.organization.isShowcase ? { noindex: true as const } : {}),
         };
     }
 

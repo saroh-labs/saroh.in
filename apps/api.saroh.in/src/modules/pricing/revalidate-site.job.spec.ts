@@ -102,7 +102,7 @@ describe("saroh.in revalidation (KTD-10)", () => {
 
             const [url, init] = fetchFn.mock.calls[0] as [string, RequestInit];
             expect(url).toBe(
-                "https://api.github.com/repos/saroh-labs/saroh.in/actions/workflows/deploy-frontends.yml/dispatches",
+                "https://api.github.com/repos/saroh-labs/saroh/actions/workflows/deploy-frontends.yml/dispatches",
             );
             const headers = init.headers as Record<string, string>;
             expect(headers.authorization).toBe(

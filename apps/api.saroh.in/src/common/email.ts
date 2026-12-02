@@ -18,6 +18,7 @@ import {
 import type { WelcomeMail } from "./email-welcome";
 import { welcomeEmail } from "./email-welcome";
 import { structuredLogger } from "./logging/structured-logger";
+import { withoutReservedRecipients } from "./reserved-email";
 import {
     siteCodesFakeAllowed,
     writeSiteCodeOutbox,
@@ -161,10 +162,24 @@ export async function send(
     edition: Edition,
     mail: OutgoingMail,
     stream: MailStream = "identity",
-): Promise<void> {
+): Promise<"sent" | "skipped"> {
     const via = stream === "site-codes" ? siteCodesTransporter : transporter;
     if (!via) throw new Error(`No ${stream} mail transport`);
-    const { fromName, ...rest } = mail;
+    // Reserved and test names (example.com, *.test, …) never take mail: a
+    // send there only bounces and costs SES reputation (DEC-284). Dropped
+    // quietly; with nobody left the send is skipped, not failed, so nothing
+    // retries it.
+    const guarded = withoutReservedRecipients(mail);
+    if (guarded.dropped.length > 0) {
+        structuredLogger.info("email_reserved_recipients_dropped", {
+            stream,
+            count: guarded.dropped.length,
+            domains: [...new Set(guarded.dropped)].join(","),
+            skipped: !guarded.kept,
+        });
+        if (!guarded.kept) return "skipped";
+    }
+    const { fromName, ...rest } = guarded.mail;
     try {
         await via.sendMail({
             ...rest,
@@ -182,6 +197,7 @@ export async function send(
         structuredLogger.error("email_global_sender_fallback", { stream });
         await via.sendMail({ ...rest, from: fallback });
     }
+    return "sent";
 }
 
 /**
@@ -1419,6 +1435,39 @@ export async function sendAiOwnerAlertEmail(
                 "",
                 ...alert.lines,
                 ...(base ? ["", `${base}${alert.path ?? "/ask-ai"}`] : []),
+            ].join("\n"),
+        });
+        return "sent";
+    } catch {
+        return "failed";
+    }
+}
+
+/**
+ * A Saroh billing alert (billing map U14) to one address of
+ * `SAROH_BILLING_ALERT_EMAILS`: counts and ids only, plain text, never a
+ * business's details. Without SMTP it prints the subject only in
+ * development; elsewhere nothing leaves.
+ */
+export async function sendBillingAlertEmail(
+    to: string,
+    alert: { subject: string; lines: string[]; path?: string },
+): Promise<EmailOutcome> {
+    if (!transporter) {
+        if (env.NODE_ENV === "development") {
+            console.info(`[Billing alert] (no SMTP) ${alert.subject}`);
+            return "sent";
+        }
+        return "not-configured";
+    }
+    const base = adminBase(env);
+    try {
+        await send("INDIA", {
+            to,
+            subject: alert.subject,
+            text: [
+                ...alert.lines,
+                ...(base ? ["", `${base}${alert.path ?? "/"}`] : []),
             ].join("\n"),
         });
         return "sent";

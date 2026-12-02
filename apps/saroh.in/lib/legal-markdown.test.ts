@@ -1,8 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { PRIVACY } from "@/content/privacy";
-import { REFUNDS } from "@/content/refunds";
-import { TERMS } from "@/content/terms";
+import { PRIVACY, PRIVACY_TOKEN_BILLING } from "@/content/privacy";
+import { REFUNDS, REFUNDS_TOKEN_BILLING } from "@/content/refunds";
+import {
+    LEGAL_PAGES,
+    legalUpdatedOn,
+    TOKEN_BILLING_TERMS_DAY,
+} from "@/content/resources";
+import { TERMS, TERMS_TOKEN_BILLING } from "@/content/terms";
 
 import { inlineRuns, parseLegal, slugify } from "./legal-markdown";
 
@@ -156,5 +161,67 @@ describe("the Terms and the Refund and Cancellation Policy", () => {
                 /\bterm of 12|your term|next term|price doesn't change|only from your next/i,
             );
         }
+    });
+});
+
+describe("the accepted billing text, drawn with the token-billing switch (U14)", () => {
+    const headings = (body: string) =>
+        parseLegal(body).flatMap((b) => (b.kind === "heading" ? [b.text] : []));
+
+    it("the Terms gain Unpaid bills after Moving to a lower plan, and drop the 12-charge autopay and the first month", () => {
+        const h = headings(TERMS_TOKEN_BILLING.body);
+        expect(h[h.indexOf("Moving to a lower plan") + 1]).toBe("Unpaid bills");
+        expect(h.length).toBe(headings(TERMS.body).length + 1);
+        for (const gone of [
+            "12 monthly charges",
+            "approve the next one",
+            "introductory first month",
+            "don't approve the next autopay",
+        ]) {
+            expect(TERMS_TOKEN_BILLING.body).not.toContain(gone);
+        }
+        expect(TERMS_TOKEN_BILLING.body).toContain(
+            "- Monthly plans in India are paid by UPI Autopay or card. You approve autopay once, up to a monthly limit shown before you approve, and we only ever charge your bill.",
+        );
+        expect(TERMS_TOKEN_BILLING.body).toContain(
+            "If a bill isn't paid by its date, or autopay fails, you have 7 days to pay; after that your plan moves to Free, as above.",
+        );
+        expect(TERMS_TOKEN_BILLING.body).toContain(
+            "You can cancel at any time in Settings › Plan, or by writing to contact@saroh.in.",
+        );
+    });
+
+    it("the refund policy credits a change and drops the first month", () => {
+        expect(headings(REFUNDS_TOKEN_BILLING.body)).not.toContain(
+            "Introductory first month",
+        );
+        expect(REFUNDS_TOKEN_BILLING.body).toContain(
+            "When you change your plan or packs, the unused days of your paid cycle are credited on your next invoice; that credit is never paid out.",
+        );
+    });
+
+    it("the privacy policy says what Razorpay keeps of the autopay token", () => {
+        expect(PRIVACY_TOKEN_BILLING.body).toContain(
+            "For autopay, Razorpay keeps a payment token for your UPI or card; we keep only its status, limit and a masked hint (the last four digits, or a masked UPI handle).",
+        );
+        expect(PRIVACY_TOKEN_BILLING.body).toContain(
+            "Razorpay stores the payment token.",
+        );
+    });
+
+    it("names no price, rate or limit figure", () => {
+        for (const body of [
+            TERMS_TOKEN_BILLING.body,
+            REFUNDS_TOKEN_BILLING.body,
+        ]) {
+            expect(body).not.toMatch(/₹|Rs\.?\s?\d|INR|\d+\s?%|15,?000/);
+        }
+    });
+
+    it("moves Last updated only while the token text is drawn", () => {
+        const terms = LEGAL_PAGES.find((p) => p.id === "terms");
+        if (!terms) throw new Error("no Terms page");
+        expect(legalUpdatedOn(terms, false)).toBe(terms.publishOn);
+        expect(legalUpdatedOn(terms, true)).toBe(TOKEN_BILLING_TERMS_DAY);
     });
 });

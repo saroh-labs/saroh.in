@@ -15,6 +15,7 @@ import {
 } from "@saroh/ui/sheet";
 import { useId, useState, useTransition } from "react";
 
+import { beforeTax, currencyWord } from "@/lib/billing-words";
 import {
     moduleOverrideAction,
     planOverrideAction,
@@ -179,7 +180,7 @@ function OfferForm({
 
     const available = options.kinds[kind].available;
     const parsed = available
-        ? draftFrom(kind, fields)
+        ? draftFrom(kind, fields, options.money)
         : { draft: null, error: options.kinds[kind].why };
     const { state, draftKey } = useOfferPreview(
         organizationId,
@@ -277,7 +278,7 @@ function OfferForm({
                     disabled={pending}
                 />
 
-                <WhatTheyllSee state={state} />
+                <WhatTheyllSee state={state} money={options.money} />
 
                 {error && (
                     <p className="text-sm text-destructive" role="alert">
@@ -298,7 +299,7 @@ function OfferForm({
                     {pending
                         ? "Working…"
                         : preview
-                          ? confirmLabel(preview)
+                          ? confirmLabel(preview, options.money)
                           : "Give the offer"}
                 </Button>
             </SheetFooter>
@@ -306,7 +307,7 @@ function OfferForm({
     );
 }
 
-/** Each kind's own fields. Dates are India's day; amounts are rupees. */
+/** Each kind's own fields. Dates are India's day; amounts are in the business's money. */
 function KindFields({
     id,
     kind,
@@ -365,14 +366,14 @@ function KindFields({
                 <div className="grid gap-3">
                     <div className="grid gap-1.5">
                         <Label htmlFor={`${id}-price`}>
-                            Their price a month, before GST (₹)
+                            {`Their price a month${beforeTax(options.money.tax)} (${currencyWord(options.money.currency)})`}
                         </Label>
                         <Input
                             id={`${id}-price`}
                             inputMode="decimal"
                             autoComplete="off"
-                            value={fields.rupees}
-                            onChange={(e) => set({ rupees: e.target.value })}
+                            value={fields.price}
+                            onChange={(e) => set({ price: e.target.value })}
                             disabled={disabled}
                         />
                     </div>

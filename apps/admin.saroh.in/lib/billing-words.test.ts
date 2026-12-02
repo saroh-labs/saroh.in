@@ -12,7 +12,9 @@ const {
 } = await import("./billing");
 const words = await import("./billing-words");
 const {
+    beforeTax,
     billingHref,
+    currencyWord,
     currentIstMonth,
     endingLine,
     formatPaise,
@@ -76,10 +78,26 @@ describe("months", () => {
 
 describe("money and dates", () => {
     it("says paise as rupees with the paise, grouped the Indian way", () => {
-        expect(formatPaise(0)).toBe("₹0.00");
-        expect(formatPaise(13_098)).toBe("₹130.98");
-        expect(formatPaise(12_345_678_9)).toBe("₹12,34,567.89");
-        expect(formatPaise(-150)).toBe("-₹1.50");
+        expect(formatPaise(0, "INR")).toBe("₹0.00");
+        expect(formatPaise(13_098, "INR")).toBe("₹130.98");
+        expect(formatPaise(12_345_678_9, "INR")).toBe("₹12,34,567.89");
+        expect(formatPaise(-150, "INR")).toBe("-₹1.50");
+    });
+
+    it("says another currency by its code, never as rupees", () => {
+        expect(formatPaise(7_000, "USD")).toBe("USD 70.00");
+        expect(formatPaise(-150, "USD")).toBe("-USD 1.50");
+    });
+
+    it("puts the tax words only after money that carries GST", () => {
+        expect(beforeTax("gst")).toBe(" before GST");
+        expect(beforeTax("none")).toBe("");
+    });
+
+    it("names what an amount is typed in by its currency", () => {
+        expect(currencyWord("INR")).toBe("rupees");
+        expect(currencyWord("USD")).toBe("US dollars");
+        expect(currencyWord("EUR")).toBe("EUR");
     });
 
     it("says the day as it is in India", () => {

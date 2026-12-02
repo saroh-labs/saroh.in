@@ -1,7 +1,7 @@
 # ADR-008 — An invoice for every order, GST, staff and the kitchen flow
 
 **Status:** Accepted — 2026-09-23 (DEC-023, DEC-024)
-**Part of:** [#506](https://github.com/saroh-labs/saroh.in/issues/506) — billing, bookings, orders and customers to the design
+**Part of:** [#506](https://github.com/saroh-labs/saroh/issues/506) — billing, bookings, orders and customers to the design
 **Amends:** [ADR-007](./ADR-007-subscriptions-invoices-classes.md) (store orders are now invoiced; issued invoices are credited, not voided, by a GST-registered business) · DEC-020 (Members move kitchen stages)
 **Builds on:** [ADR-001](./ADR-001-organization-tenant-root.md) (Organization is the tenant root) · [ADR-003](./ADR-003-organization-modules.md) (modules) · DEC-010 (merchant payments on the business's own providers)
 **Superseded in part (2026-09-26):**

@@ -29,6 +29,7 @@ import type { AdminAuditInput } from "./admin-audit.service";
 import { AdminAuditOutcome, AdminAuditService } from "./admin-audit.service";
 import { AdminPermission } from "./admin-permissions";
 import { enqueueDeletionCleanup } from "./organization-deletion-cleanup.handler";
+import { assertNotOwnBusiness } from "./own-business";
 
 type Tx = Prisma.TransactionClient;
 
@@ -193,6 +194,42 @@ export class AdminLifecycleService {
     }
 
     /**
+     * Mark a business a showcase, or clear the mark (DEC-284). It changes
+     * only which numbers count the business; it works as before either way.
+     * On the admin ledger with the operator's reason.
+     */
+    async setShowcase(command: OperatorCommand & { showcase: boolean }) {
+        const reason = requireReason(command.reason);
+        // DEC-283: never on a business the staff member belongs to.
+        await assertNotOwnBusiness(command.staff, command.organizationId);
+        return prisma.$transaction(async (tx) => {
+            const organization = await tx.organization.findUnique({
+                where: { id: command.organizationId },
+                select: { id: true, isShowcase: true },
+            });
+            if (!organization)
+                throw new NotFoundException("Organization not found");
+            if (organization.isShowcase === command.showcase) {
+                return { ok: true, changed: false };
+            }
+            await tx.organization.update({
+                where: { id: organization.id },
+                data: { isShowcase: command.showcase },
+            });
+            await this.ledger(tx, {
+                command: { ...command, reason },
+                permission: AdminPermission.OrganizationLifecycleWrite,
+                action: command.showcase
+                    ? "organization.showcase.marked"
+                    : "organization.showcase.cleared",
+                targetType: "organization",
+                targetId: organization.id,
+            });
+            return { ok: true, changed: true };
+        });
+    }
+
+    /**
      * Lift a legal hold (DEC-122): a Platform Owner's, with a reason
      * (`organization:legal-hold:lift`, which no other role carries). The
      * business stays in the state it is in. A deleted one gets its clean-up
@@ -245,6 +282,8 @@ export class AdminLifecycleService {
 
     /** Lift a suspension, or cancel a scheduled deletion: back to active. */
     async reinstate(command: OperatorCommand) {
+        // DEC-283: never on a business the staff member belongs to.
+        await assertNotOwnBusiness(command.staff, command.organizationId);
         return this.transition(command, OrganizationLifecycleStatus.Active, {
             data: () => ({
                 suspendedAt: null,
@@ -313,6 +352,8 @@ export class AdminLifecycleService {
      */
     async changePlan(command: OperatorCommand & { planId: string }) {
         const reason = requireReason(command.reason);
+        // DEC-283: never on a business the staff member belongs to.
+        await assertNotOwnBusiness(command.staff, command.organizationId);
         const plan = await prisma.plan.findUnique({
             where: { id: command.planId },
             select: {
@@ -402,6 +443,8 @@ export class AdminLifecycleService {
      */
     async trial(command: OperatorCommand & { days: number; planId?: string }) {
         const reason = requireReason(command.reason);
+        // DEC-283: never on a business the staff member belongs to.
+        await assertNotOwnBusiness(command.staff, command.organizationId);
         if (
             !Number.isInteger(command.days) ||
             command.days < 1 ||
@@ -510,6 +553,8 @@ export class AdminLifecycleService {
         command: OperatorCommand & { key: string; value: number; days: number },
     ) {
         const reason = requireReason(command.reason);
+        // DEC-283: never on a business the staff member belongs to.
+        await assertNotOwnBusiness(command.staff, command.organizationId);
         if (
             !Number.isInteger(command.days) ||
             command.days < 1 ||

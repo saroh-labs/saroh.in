@@ -1,3 +1,4 @@
+import { PROFILE } from "@/lib/edition";
 import { GST_STATES } from "@/lib/invoices/gst";
 import { gstinProblem } from "@/lib/invoices/gstin";
 
@@ -112,6 +113,8 @@ export function addressLine(profile: {
 export function billingProblems(
     values: BillingValues,
     billing: SetupBilling,
+    /** A payer abroad (the edition): a phone, and a free postcode. */
+    abroad: boolean = PROFILE.address !== "indian-state-and-pin",
 ): [BillingField, string][] {
     const choice = values.billingChoice ?? "";
     const known =
@@ -154,6 +157,20 @@ export function billingProblems(
     if ((values.billCity ?? "").trim().length > 60) {
         out.push(["billCity", "Keep this under 60 characters."]);
     }
+    if (abroad) {
+        // Every payment from abroad refuses without one (the API's
+        // `missingBillingDetails`), so it is asked for here, in its words.
+        const phone = (values.billPhone ?? "").trim();
+        if (!phone) {
+            out.push([
+                "billPhone",
+                "Add a phone for Saroh's billing: card payments from abroad need one.",
+            ]);
+        } else if (!phone.startsWith("+")) {
+            out.push(["billPhone", "Start with + and the country code."]);
+        }
+        return out;
+    }
     const pin = (values.billPin ?? "").replace(/\s+/g, "");
     if (pin && !PIN.test(pin)) {
         out.push(["billPin", "A PIN code is six digits, like 560038."]);
@@ -175,6 +192,14 @@ export interface NewBillingProfileInput {
     phone?: string;
 }
 
+/**
+ * A postcode as sent: India's six-digit PIN loses its spaces; one from
+ * abroad ("LS1 1AA") keeps them.
+ */
+export function postcodeOf(typed: string): string {
+    return /^[\d\s]+$/.test(typed) ? typed.replace(/\s+/g, "") : typed;
+}
+
 /** What the create sends of the step's answers. */
 export function billingSent(
     values: BillingValues,
@@ -192,7 +217,7 @@ export function billingSent(
         gstState: typed(values.billState),
         addressLine1: typed(values.billAddress),
         city: typed(values.billCity),
-        postalCode: typed(values.billPin)?.replace(/\s+/g, ""),
+        postalCode: postcodeOf(typed(values.billPin) ?? "") || undefined,
         country: typed(values.billCountry),
         taxId: typed(values.billTaxId),
         phone: typed(values.billPhone),

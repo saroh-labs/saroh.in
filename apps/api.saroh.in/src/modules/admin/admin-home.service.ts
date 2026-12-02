@@ -6,9 +6,10 @@ import type { PlatformAdminInfo } from "../../common/decorators/platform-admin-c
 import {
     byBusinessIds,
     editionWhere,
+    kindWhere,
     reportInEdition,
-    viaBusiness,
     viaBusinessOrNone,
+    viaRealBusiness,
 } from "./admin-edition";
 import type { AdminPermission } from "./admin-permissions";
 import { AdminPermission as P } from "./admin-permissions";
@@ -116,18 +117,25 @@ export class AdminHomeService {
                 paying,
                 jobsFailedToday,
             ] = await Promise.all([
-                prisma.organization.count({ where: editionWhere(edition) }),
+                // Real businesses only (DEC-284): no showcase, no public demo.
+                prisma.organization.count({
+                    where: { ...editionWhere(edition), ...kindWhere() },
+                }),
                 prisma.organization.count({
                     where: {
                         createdAt: { gte: week },
                         ...editionWhere(edition),
+                        ...kindWhere(),
                     },
                 }),
                 // No business yet: on neither edition, so shown on both.
                 prisma.user.count({ where: { memberships: { none: {} } } }),
                 may(P.SarohBillingRead)
                     ? prisma.subscription.count({
-                          where: { status: "ACTIVE", ...viaBusiness(edition) },
+                          where: {
+                              status: "ACTIVE",
+                              ...viaRealBusiness(edition),
+                          },
                       })
                     : Promise.resolve(null),
                 may(P.JobsRead)

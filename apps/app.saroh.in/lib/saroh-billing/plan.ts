@@ -44,6 +44,11 @@ export interface SarohSubscription {
     cancelAtPeriodEnd: boolean;
     /** "month" | "year" (plans catalogue U16). */
     billingCycle?: string;
+    /**
+     * How Saroh collects (billing map U5): "TOKENS" for Saroh's own bills,
+     * "SUBSCRIPTIONS", or null (never paid). Absent from an older API.
+     */
+    collection?: string | null;
     plan: SarohPlan;
 }
 

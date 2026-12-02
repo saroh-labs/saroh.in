@@ -116,6 +116,8 @@
         "PRICING_REVALIDATE_SECRET",
         // Set by Next itself while building; saroh.in's pricing read checks it.
         "NEXT_PHASE",
+        // A Cloudflare deploy's build: saroh.tech fails without its pricing.
+        "CF_DEPLOY",
         "VERCEL_ENV",
         "AUTH_COOKIE_PREFIX",
         "DEV_ACCESS_KEY",
@@ -163,6 +165,7 @@
         "NEXT_PUBLIC_CLAIM_SITE_SHOP",
         "NEXT_PUBLIC_CLAIM_SITE_TEST_RELEASES",
         "NEXT_PUBLIC_CLAIM_SHARE_INSIGHTS",
+        "NEXT_PUBLIC_CLAIM_TOKEN_BILLING",
         "NEXT_PUBLIC_API_AREA",
         // The redesigned Website area (plan 2026-11-18-001): the api's
         // switch, the only one; the app asks the api (DEC-240).
@@ -211,6 +214,11 @@
         "E2E_PAUSED_SITE",
         // A page on that site with a Class packs or Plans block (#800).
         "E2E_PAUSED_PRICES_PATH",
+        // Saroh's own bills on the fake token provider in the stack's api
+        // (test only, refused in production), and the runner's switch for
+        // the journeys that need it (billing map U11).
+        "SAROH_TOKENS_FAKE",
+        "E2E_SAROH_TOKENS",
         "npm_package_version"
     ],
     "tasks": {

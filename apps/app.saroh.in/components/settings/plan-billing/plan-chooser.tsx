@@ -20,6 +20,7 @@ import { beforeTax, planMoney } from "@/lib/saroh-billing/money";
 import { Segmented } from "@saroh/ui/segmented";
 import type { PickedPlan } from "./change-plan-dialog";
 import { ChangePlanDialog } from "./change-plan-dialog";
+import type { DetailsDraft } from "./invoice-details";
 import { PlanCard } from "./plan-card";
 import { RefreshButton } from "./refresh-button";
 import { BILLING_HREF, card } from "./styles";
@@ -60,6 +61,7 @@ export function PlanChooser({
     initialCycle,
     canChange,
     currentPlan,
+    offerRefused = null,
 }: {
     /** Per cycle; null when Saroh's price list couldn't be read. */
     rows: Record<Cycle, PickerRow[]> | null;
@@ -69,6 +71,8 @@ export function PlanChooser({
     canChange: boolean;
     /** The plan it's on now, for the quote's "you stay on …". */
     currentPlan: string;
+    /** Why the cards show no launch offer (R36); said once, above them. */
+    offerRefused?: string | null;
 }) {
     const router = useRouter();
     const pathname = usePathname();
@@ -77,6 +81,8 @@ export function PlanChooser({
         yearly.on ? initialCycle : "month",
     );
     const [picked, setPicked] = useState<PickedPlan | null>(null);
+    // Details typed in a checkout that Escape closed, for the next one (DEC-285).
+    const [keptDetails, setKeptDetails] = useState<DetailsDraft | null>(null);
     const [couponIn, setCouponIn] = useState("");
     const [coupon, setCoupon] = useState("");
     const [couponErr, setCouponErr] = useState("");
@@ -84,6 +90,9 @@ export function PlanChooser({
     const [checking, startCheck] = useTransition();
 
     const shown = rows?.[cycle] ?? [];
+    // A struck price is the token path's launch offer for this business
+    // (`offerStrike`); a code never stacks on it, the better one applies (R12).
+    const launch = shown.some((r) => r.was !== null);
 
     // An "Upgrade" from elsewhere in the app (`?plan=&cycle=`): open that
     // plan's change once per arrival — adjusted while rendering, as React
@@ -98,7 +107,12 @@ export function PlanChooser({
         const row = rows[want].find((r) => r.planId === wanted);
         if (row) {
             setCycle(want);
-            setPicked({ planId: row.planId, name: row.name, cycle: want });
+            setPicked({
+                planId: row.planId,
+                name: row.name,
+                cycle: want,
+                offer: row.offer,
+            });
         }
     }
     // Tidied away: the same link may open it again later.
@@ -176,28 +190,39 @@ export function PlanChooser({
                         className={card}
                     />
                 ) : (
-                    <ul
-                        className={cn(
-                            "grid gap-3",
-                            COLUMNS[shown.length] ?? COLUMNS[3],
-                        )}
-                    >
-                        {shown.map((row) => (
-                            <PlanCard
-                                key={row.planId}
-                                row={row}
-                                beside={shown.length}
-                                canChange={canChange}
-                                onPick={() =>
-                                    setPicked({
-                                        planId: row.planId,
-                                        name: row.name,
-                                        cycle,
-                                    })
-                                }
-                            />
-                        ))}
-                    </ul>
+                    <>
+                        {offerRefused ? (
+                            <p
+                                data-testid="offer-refused"
+                                className="text-pretty text-[13px] text-muted-foreground"
+                            >
+                                {offerRefused}
+                            </p>
+                        ) : null}
+                        <ul
+                            className={cn(
+                                "grid gap-3",
+                                COLUMNS[shown.length] ?? COLUMNS[3],
+                            )}
+                        >
+                            {shown.map((row) => (
+                                <PlanCard
+                                    key={row.planId}
+                                    row={row}
+                                    beside={shown.length}
+                                    canChange={canChange}
+                                    onPick={() =>
+                                        setPicked({
+                                            planId: row.planId,
+                                            name: row.name,
+                                            cycle,
+                                            offer: row.offer,
+                                        })
+                                    }
+                                />
+                            ))}
+                        </ul>
+                    </>
                 )}
                 <p className="text-center text-[13px]">
                     <TextLink
@@ -221,6 +246,14 @@ export function PlanChooser({
                     >
                         Coupon
                     </span>
+                    {launch ? (
+                        <p
+                            data-ph-unmask=""
+                            className="text-[12.5px] text-muted-foreground"
+                        >
+                            Your code or the launch offer, whichever saves more.
+                        </p>
+                    ) : null}
                     {coupon ? (
                         <div className="flex flex-wrap items-center gap-2.5">
                             <span className="text-[13px]">
@@ -305,6 +338,8 @@ export function PlanChooser({
                 // details and quote start over.
                 key={picked ? `${picked.planId}:${picked.cycle}` : "closed"}
                 picked={picked}
+                keptDetails={keptDetails}
+                onKeepDetails={setKeptDetails}
                 coupon={coupon}
                 currentPlan={currentPlan}
                 onCouponRefused={(error) => {
@@ -318,6 +353,8 @@ export function PlanChooser({
                 // stands.
                 onChanged={() => router.push(BILLING_HREF)}
                 returnTo={BILLING_HREF}
+                // "Pay N months, get 12": the catalogue's own months.
+                yearlyPaid={yearly.on ? 12 - yearly.freeMonths : null}
             />
         </>
     );

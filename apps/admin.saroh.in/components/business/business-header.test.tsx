@@ -42,6 +42,7 @@ vi.mock("@/lib/business-actions", () => ({
     scheduleDeletionAction: vi.fn(),
     placeLegalHoldAction: vi.fn(),
     liftLegalHoldAction: vi.fn(),
+    setShowcaseAction: vi.fn(),
 }));
 vi.mock("@saroh/ui/toast", () => toast);
 // The ⋯ menu, open in place: its rows are what a press would show.
@@ -140,6 +141,7 @@ describe("BusinessHeader", () => {
             "Copy id",
             "Suspend…",
             "Schedule deletion…",
+            "Mark as showcase…",
         ]);
     });
 
@@ -170,6 +172,40 @@ describe("BusinessHeader", () => {
             />,
         );
         expect(menuRows()).toEqual(["Copy id", "Lift legal hold…"]);
+    });
+
+    it("badges a demo and says which it is (DEC-284)", () => {
+        render(
+            <BusinessHeader
+                summary={{ ...summary, demo: "showcase" }}
+                session="closed"
+                {...nobody}
+                canLifecycle
+            />,
+        );
+        expect(screen.getByText("Demo")).toBeTruthy();
+        expect(screen.getByText(/^Showcase business · /)).toBeTruthy();
+        expect(menuRows()).toContain("Clear showcase mark…");
+        cleanup();
+        render(
+            <BusinessHeader
+                summary={{ ...summary, demo: "public" }}
+                session="closed"
+                {...nobody}
+                canLifecycle
+            />,
+        );
+        expect(screen.getByText("Demo")).toBeTruthy();
+        expect(screen.getByText(/^Public demo · /)).toBeTruthy();
+        // A public demo is a demo already: nothing to mark.
+        expect(menuRows().some((row) => row.includes("showcase"))).toBe(false);
+    });
+
+    it("shows no Demo badge on a real business", () => {
+        render(
+            <BusinessHeader summary={summary} session="closed" {...nobody} />,
+        );
+        expect(screen.queryByText("Demo")).toBeNull();
     });
 
     it("copies the business's id", async () => {

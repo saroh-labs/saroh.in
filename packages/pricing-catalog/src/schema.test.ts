@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { resolveAccess, resolveAllAccess } from "./access";
 import { cardLines } from "./card-lines";
-import { edit, fixture, fixtureInput } from "./catalog.fixture";
+import { edit, fixture, fixtureInput, legacyInput } from "./catalog.fixture";
 import { entitlementsFor } from "./plan-rows";
 import {
     addonMaxQuantity,
@@ -37,7 +37,7 @@ describe("a catalogue's currency and tax (stage 9)", () => {
 
     it("takes dollars with no tax", () => {
         const r = validateCatalog({
-            ...fixtureInput(),
+            ...legacyInput(),
             currency: "USD",
             tax: "none",
         });
@@ -94,7 +94,7 @@ describe("a catalogue's currency and tax (stage 9)", () => {
 describe("the catalogue schema", () => {
     it("accepts a whole catalogue and fills the defaults", () => {
         const c = fixture();
-        expect(c.plans.map((p) => p.id)).toEqual(["a", "b", "c"]);
+        expect(c.plans.map((p) => p.id)).toEqual(["a", "b", "c", "d"]);
         expect(c.plans[0].retired).toBe(false);
         expect(c.modules[0].pricing).toBe("show");
     });
@@ -347,7 +347,7 @@ describe("the catalogue schema", () => {
 
     describe("how many monthly charges one autopay covers (DEC-161)", () => {
         it("is 12 for a version published before the setting", () => {
-            const input = fixtureInput() as Record<string, unknown>;
+            const input = legacyInput() as Record<string, unknown>;
             delete input.autopay;
             const c = parseCatalog(input);
             expect(c.autopay).toEqual({ charges: 12 });
@@ -356,7 +356,7 @@ describe("the catalogue schema", () => {
         });
 
         it("takes another count the provider accepts", () => {
-            const input = fixtureInput();
+            const input = legacyInput();
             input.autopay = { charges: 60 };
             expect(autopayCharges(parseCatalog(input))).toBe(60);
             input.autopay = { charges: AUTOPAY_CHARGES_MAX };
@@ -374,6 +374,146 @@ describe("the catalogue schema", () => {
         it("reads a draft or snapshot without it as 12", () => {
             expect(autopayCharges({})).toBe(12);
             expect(autopayCharges(null)).toBe(12);
+        });
+    });
+
+    describe("the launch offer, autopay steps, hidden and no yearly (U3)", () => {
+        // The sample offer and steps (never the real figures).
+        const sample = () => {
+            const input = fixtureInput();
+            input.offer = {
+                id: "sample-launch",
+                plans: {
+                    b: { monthlyPaise: 8_325, yearlyPaise: 88_800 },
+                    c: { monthlyPaise: 16_650, yearlyPaise: 177_600 },
+                },
+                addonPercentOff: 25,
+                months: 5,
+                lastSignupDay: "2030-12-31",
+            };
+            input.autopay = {
+                charges: 12,
+                stepsPaise: [20_000, 40_000, 60_000],
+            };
+            input.plans[1].autopayStepPaise = 20_000;
+            input.plans[2].autopayStepPaise = 40_000;
+            return input;
+        };
+        const offerOf = (input: ReturnType<typeof sample>) => {
+            if (!input.offer) throw new Error("no offer");
+            return input.offer;
+        };
+        const offerB = (input: ReturnType<typeof sample>) =>
+            offerOf(input).plans.b;
+
+        it("accepts the sample and reads hidden and no yearly as false", () => {
+            const c = parseCatalog(sample());
+            expect(c.offer?.id).toBe("sample-launch");
+            expect(c.plans[1]).toMatchObject({
+                hidden: false,
+                yearlyOff: false,
+            });
+        });
+
+        it("refuses an offer above the regular price and accepts one equal to it", () => {
+            const input = sample();
+            offerB(input).monthlyPaise = 11_101;
+            expect(errorsOf(input)).toContain(
+                "offer.plans.b.monthlyPaise: Plan B's offer must not cost more than its regular price",
+            );
+            offerB(input).monthlyPaise = 11_100;
+            expect(errorsOf(input)).toEqual([]);
+        });
+
+        it("refuses a yearly offer above price × yearly.paid", () => {
+            const input = sample();
+            offerB(input).yearlyPaise = 11_100 * 9 + 1;
+            expect(errorsOf(input)).toContain(
+                "offer.plans.b.yearlyPaise: Plan B's offer must not cost more than its regular price",
+            );
+            offerB(input).yearlyPaise = 11_100 * 9;
+            expect(errorsOf(input)).toEqual([]);
+        });
+
+        it("refuses a yearly offer on a plan with no yearly", () => {
+            const input = sample();
+            input.plans[1].yearlyOff = true;
+            expect(errorsOf(input)).toContain(
+                "offer.plans.b.yearlyPaise: Plan B has no yearly price, so it can't have a yearly offer",
+            );
+            delete offerB(input).yearlyPaise;
+            expect(errorsOf(input)).toEqual([]);
+            input.plans[1].yearlyOfferPaise = 50_000;
+            expect(errorsOf(input)).toContain(
+                "plans.1.yearlyOfferPaise: Plan B has no yearly price, so it can't have a yearly offer",
+            );
+            // yearly.on false: no yearly offer price anywhere.
+            const off = sample();
+            off.yearly = { on: false, paid: 9 };
+            expect(errorsOf(off).join()).toMatch(/Plan B has no yearly price/);
+        });
+
+        it("refuses steps that don't go up, more than 5, or on a USD catalogue", () => {
+            const input = sample();
+            input.autopay = {
+                charges: 12,
+                stepsPaise: [20_000, 20_000, 60_000],
+            };
+            input.plans[2].autopayStepPaise = 20_000;
+            expect(errorsOf(input)).toContain(
+                "autopay.stepsPaise: Autopay steps must go up",
+            );
+            input.autopay = { charges: 12, stepsPaise: [1, 2, 3, 4, 5, 6] };
+            expect(errorsOf(input).length).toBeGreaterThan(0);
+            const usd = sample();
+            usd.currency = "USD";
+            usd.tax = "none";
+            expect(errorsOf(usd)).toContain(
+                "autopay.stepsPaise: Autopay steps are for rupee plans only",
+            );
+            expect(errorsOf(usd)).toContain(
+                "plans.1.autopayStepPaise: Autopay steps are for rupee plans only",
+            );
+        });
+
+        it("refuses a plan step that isn't on the ladder", () => {
+            const input = sample();
+            input.plans[1].autopayStepPaise = 30_000;
+            expect(errorsOf(input)).toContain(
+                "plans.1.autopayStepPaise: Plan B's autopay step must be one of the steps",
+            );
+        });
+
+        it("refuses an offer naming an unknown, retired or free plan", () => {
+            const input = sample();
+            offerOf(input).plans.zz = { monthlyPaise: 100 };
+            expect(errorsOf(input).join()).toMatch(/doesn't exist: zz/);
+            delete offerOf(input).plans.zz;
+            input.plans[2].retired = true;
+            expect(errorsOf(input).join()).toMatch(/Plan C is retired/);
+            input.plans[2].retired = false;
+            offerOf(input).plans.a = { monthlyPaise: 100 };
+            expect(errorsOf(input).join()).toMatch(/Plan A is free/);
+        });
+
+        it("refuses a last signup day that isn't a real day, and a bad id", () => {
+            const input = sample();
+            offerOf(input).lastSignupDay = "2030-02-30";
+            expect(errorsOf(input).join()).toMatch(/offer.lastSignupDay/);
+            offerOf(input).lastSignupDay = "2032-02-29";
+            expect(errorsOf(input)).toEqual([]);
+            offerOf(input).id = "-launch";
+            expect(errorsOf(input).join()).toMatch(/offer.id/);
+        });
+
+        it("parses a catalogue with none of the new fields as before", () => {
+            const c = parseCatalog(legacyInput());
+            expect(c.offer).toBeUndefined();
+            expect(c.autopay).toEqual({ charges: 12 });
+            expect(c.plans.every((p) => !p.hidden && !p.yearlyOff)).toBe(true);
+            expect(c.plans.every((p) => p.autopayStepPaise === undefined)).toBe(
+                true,
+            );
         });
     });
 

@@ -104,7 +104,7 @@ describe("diff", () => {
 
     it("words a change to how many charges one autopay covers", () => {
         const b = edit(fixture(), (c) => {
-            c.autopay = { charges: 60 };
+            c.autopay = { ...c.autopay, charges: 60 };
         });
         expect(diff(fixture(), b)).toEqual([
             "One autopay covers 12 → 60 monthly charges",
@@ -204,5 +204,33 @@ describe("diff", () => {
                 }),
             ),
         ).toEqual([]);
+    });
+});
+
+describe("diff of the token path's fields (billing map U3)", () => {
+    it("words hiding a plan, no yearly, steps and the launch offer", () => {
+        const a = fixture();
+        const b = edit(a, (c) => {
+            c.plans[1].hidden = true;
+            c.plans[2].yearlyOff = true;
+            delete c.plans[2].autopayStepPaise;
+            c.autopay.stepsPaise = [20_000, 40_000];
+            if (c.offer) c.offer.months = 6;
+        });
+        expect(diff(a, b)).toEqual(
+            expect.arrayContaining([
+                "Plan B hidden: not shown or sold to new businesses",
+                "Plan C: no yearly price",
+                "Plan C: autopay step changed",
+                "Autopay steps changed",
+                "Launch offer changed: sample-launch",
+            ]),
+        );
+        const off = edit(a, (c) => {
+            delete c.offer;
+        });
+        expect(diff(a, off)).toContain("Launch offer off");
+        expect(diff(off, a)).toContain("Launch offer on: sample-launch");
+        expect(diff(a, a)).toEqual([]);
     });
 });

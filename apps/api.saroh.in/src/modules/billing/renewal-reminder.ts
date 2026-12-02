@@ -2,6 +2,7 @@ import type { Prisma } from "@saroh/database";
 
 import { dayWords, moneyWordsMinor } from "../../common/words-format";
 import { businessTimezone } from "../bookings/staff-availability";
+import { istStartOf } from "./bill-dates";
 import type { RenderedEmail } from "./billing-emails";
 import { renewalReminderEmail } from "./billing-emails";
 import type { TermCheckout } from "./billing-term";
@@ -11,12 +12,15 @@ import {
     termCheckoutOf,
     termOf,
 } from "./billing-term";
+import { periodBillSchema } from "./period-bill";
 import type { SarohLineInput } from "./saroh-invoice-terms";
 import {
     FIRST_MONTH_KEY,
     samePeriodWindow,
     taxSarohLines,
 } from "./saroh-invoice-terms";
+import { billDueSoon } from "./tokens/bill-emails";
+import { collectionOf } from "./tokens/collection";
 
 type Tx = Prisma.TransactionClient;
 
@@ -155,6 +159,58 @@ export interface RenewalReminder {
     renewsAt: Date;
     totalPaise: number;
     withAddons: boolean;
+    /** The token path (billing map U8): how its frozen bill is collected. */
+    collectBy?: "AUTOPAY" | "PAY_LINK";
+    /** PAY_LINK: the day to pay by. */
+    payBy?: Date | null;
+    /** The frozen renewal bill. */
+    billId?: string;
+}
+
+/**
+ * A `TOKENS` business's reminder: its OPEN renewal bill (the plan's, else
+ * the packs') renewing within the reminder's days, frozen. Never a yearly
+ * plan's bill by link (it has its 30, 7 and 1 day reminders), never a bill
+ * whose charge is already with Razorpay.
+ */
+export async function tokenRenewalReminderOf(
+    db: Tx,
+    subscriptionId: string,
+    now: Date,
+): Promise<RenewalReminder | null> {
+    const horizon = new Date(now.getTime() + RENEWAL_REMINDER_DAYS * DAY_MS);
+    const bills = await db.sarohBill.findMany({
+        where: {
+            subscriptionId,
+            kind: "RENEWAL",
+            status: "OPEN",
+            collectBy: { in: ["AUTOPAY", "PAY_LINK"] },
+            NOT: { stream: "PLAN", cycle: "year" },
+        },
+        include: { plan: { select: { name: true } } },
+        orderBy: { stream: "desc" },
+    });
+    for (const bill of bills) {
+        const renewsAt = istStartOf(bill.cycleStart.toISOString().slice(0, 10));
+        if (renewsAt <= now || renewsAt > horizon) continue;
+        return {
+            subscriptionId,
+            organizationId: bill.organizationId,
+            planName: bill.plan.name,
+            cycle: "month",
+            renewsAt,
+            totalPaise: bill.totalPaise,
+            withAddons:
+                bill.stream === "ADDONS" ||
+                periodBillSchema
+                    .parse(bill.bill)
+                    .lines.some((l) => l.kind === "CHARGE" && l.ref !== "plan"),
+            collectBy: bill.collectBy as "AUTOPAY" | "PAY_LINK",
+            payBy: bill.payBy,
+            billId: bill.id,
+        };
+    }
+    return null;
 }
 
 /**
@@ -171,6 +227,7 @@ export async function renewalReminderOf(
         select: {
             id: true,
             organizationId: true,
+            collection: true,
             status: true,
             provider: true,
             providerSubscriptionId: true,
@@ -180,6 +237,10 @@ export async function renewalReminderOf(
             plan: { select: { name: true, interval: true, priceCents: true } },
         },
     });
+    // Switch point 5: a business on tokens is reminded of its frozen bill.
+    if (collectionOf(sub) === "TOKENS") {
+        return tokenRenewalReminderOf(db, subscriptionId, now);
+    }
     if (!sub?.provider || !sub.providerSubscriptionId) return null;
     const provider = sub.provider;
     const providerSubscriptionId = sub.providerSubscriptionId;
@@ -303,6 +364,7 @@ export async function composeRenewalReminder(
     ) {
         return "renewal_changed";
     }
+    if (r.collectBy === "PAY_LINK" && r.billId) return billDueSoon(r.billId);
     const [org, zone] = await Promise.all([
         db.organization.findUnique({
             where: { id: p.organizationId },

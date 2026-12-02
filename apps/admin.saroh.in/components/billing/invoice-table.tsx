@@ -87,7 +87,9 @@ const columns = (canViewAs: boolean): DataColumn<SarohInvoiceRow>[] => [
                             : null,
                         row.billToGstin
                             ? `GSTIN ${row.billToGstin}`
-                            : "No GSTIN",
+                            : row.taxType === "EXPORT"
+                              ? null
+                              : "No GSTIN",
                     ]
                         .filter(Boolean)
                         .join(" · ")}
@@ -120,28 +122,32 @@ const columns = (canViewAs: boolean): DataColumn<SarohInvoiceRow>[] => [
     },
     {
         id: "gst",
-        header: "GST",
+        // "Tax", not "GST": an export invoice (a Global business) has none.
+        header: "Tax",
         priority: "detail",
         width: "170px",
         // The GST on one line; how it splits, and what it was charged on,
         // under it (the long "CGST … + SGST …" wrapped onto four lines).
-        cell: (row) => (
-            <span className="grid gap-0.5">
-                <span className="whitespace-nowrap tabular-nums">
-                    {formatPaise(
-                        row.cgstPaise + row.sgstPaise + row.igstPaise,
-                        row.currency,
-                    )}
+        cell: (row) =>
+            row.taxType === "EXPORT" ? (
+                <span className="text-muted-foreground">No tax</span>
+            ) : (
+                <span className="grid gap-0.5">
+                    <span className="whitespace-nowrap tabular-nums">
+                        {formatPaise(
+                            row.cgstPaise + row.sgstPaise + row.igstPaise,
+                            row.currency,
+                        )}
+                    </span>
+                    <span
+                        className="whitespace-nowrap text-[12px] text-muted-foreground"
+                        title={gstSplit(row)}
+                    >
+                        {row.taxType === "INTER" ? "IGST" : "CGST + SGST"} on{" "}
+                        {formatPaise(row.taxablePaise, row.currency)}
+                    </span>
                 </span>
-                <span
-                    className="whitespace-nowrap text-[12px] text-muted-foreground"
-                    title={gstSplit(row)}
-                >
-                    {row.taxType === "INTER" ? "IGST" : "CGST + SGST"} on{" "}
-                    {formatPaise(row.taxablePaise, row.currency)}
-                </span>
-            </span>
-        ),
+            ),
     },
     {
         id: "total",

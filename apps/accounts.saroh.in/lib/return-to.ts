@@ -3,6 +3,7 @@ import { safeDestination as trustedDestination } from "@saroh/auth/origins";
 import { env } from "@/env";
 
 import { getAppUrl } from "./app-urls";
+import { onboardingForPlan } from "./plan-link";
 
 /**
  * Where to send someone after they sign in (#222).
@@ -68,4 +69,21 @@ export function signedInDestination(
         return defaultDestination();
     }
     return destination;
+}
+
+/**
+ * Where the proxy sends someone already signed in who opens a sign-in page.
+ * A `redirect` wins; else a plan picked on saroh.in (`?plan=&cycle=`) goes
+ * to onboarding, which sends an owner on to Plan and billing with it picked
+ * (owner, 1 Dec 2026); else Saroh.
+ */
+export function signedInLanding(params: URLSearchParams): string {
+    const redirect = params.get("redirect");
+    if (redirect) return signedInDestination(redirect);
+    return (
+        onboardingForPlan(
+            params.get("plan") ?? undefined,
+            params.get("cycle") ?? undefined,
+        ) ?? defaultDestination()
+    );
 }

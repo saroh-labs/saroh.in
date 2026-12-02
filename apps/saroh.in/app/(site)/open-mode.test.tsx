@@ -131,7 +131,11 @@ describe("open mode (U27)", () => {
         expect(
             screen.getByRole("heading", { name: "Pricing for salons" }),
         ).toBeTruthy();
-        expect(container.querySelectorAll("[data-plan]").length).toBe(3);
+        // The plans in a line and Compare plans; the cards are /pricing's.
+        expect(container.querySelectorAll("[data-plan]").length).toBe(0);
+        expect(
+            screen.getByRole("link", { name: /Compare plans/ }),
+        ).toBeTruthy();
         expect(container.querySelectorAll("[data-shot]")).toHaveLength(0);
         expect(container.textContent).not.toMatch(/template/i);
     });

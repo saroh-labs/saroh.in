@@ -6,6 +6,7 @@ import { OptionSelect } from "@saroh/ui/option-select";
 import type { ChangeEvent } from "react";
 
 import { BusinessPhoneInput } from "@/components/shared/fields/business-phone-input";
+import { PROFILE } from "@/lib/edition";
 import { GST_STATES } from "@/lib/invoices/gst";
 import { phoneProblem } from "@/lib/organizations/business-phone";
 import type { BillingDetail, ChangeQuote } from "@/lib/saroh-billing/plan-view";
@@ -64,6 +65,8 @@ export interface DetailsAsked {
     address: boolean;
     state: boolean;
     phone: boolean;
+    /** Abroad: the payment refuses without one (`missingBillingDetails`). */
+    phoneRequired?: boolean;
 }
 
 /**
@@ -81,12 +84,19 @@ export function detailsAsked(quote: ChangeQuote): DetailsAsked {
         address: missing.includes("address"),
         state: missing.includes("state"),
         phone: quote.billingDetails ? !quote.billingDetails.phone : false,
+        phoneRequired: missing.includes("phone"),
     };
 }
 
 /** Whether anything must be given before the payment opens. */
 export function needsDetails(asked: DetailsAsked): boolean {
-    return asked.name || asked.email || asked.address || asked.state;
+    return (
+        asked.name ||
+        asked.email ||
+        asked.address ||
+        asked.state ||
+        Boolean(asked.phoneRequired)
+    );
 }
 
 type AddressField = "addressLine1" | "addressLine2" | "city" | "postalCode";
@@ -101,6 +111,8 @@ const PIN = /^[1-9][0-9]{5}$/;
 export function addressProblems(
     a: Record<AddressField, string>,
     required: boolean,
+    /** A postcode abroad is free text; India's is a six-digit PIN. */
+    india: boolean = PROFILE.address === "indian-state-and-pin",
 ): Partial<Record<AddressField, string>> {
     const line1 = a.addressLine1.trim();
     const city = a.city.trim();
@@ -114,8 +126,9 @@ export function addressProblems(
             : "Add the business's registered address: it prints on Saroh's invoice.";
     }
     if (!city) out.city = "Add the city.";
-    if (!pin) out.postalCode = "Add the PIN code.";
-    else if (!PIN.test(pin)) {
+    if (!pin)
+        out.postalCode = india ? "Add the PIN code." : "Add the postcode.";
+    else if (india && !PIN.test(pin)) {
         out.postalCode = "A PIN code is six digits, like 560038.";
     }
     return out;
@@ -151,9 +164,38 @@ export function detailsProblems(
         out.billingState = "Choose the state your business is registered in.";
     }
     if (gstin && !GSTIN.test(gstin)) out.gstin = "A GSTIN is 15 characters.";
-    const phone = d.phone.trim() ? phoneProblem(d.phone) : null;
+    const phone = d.phone.trim()
+        ? phoneProblem(d.phone)
+        : asked.phoneRequired
+          ? "Add a phone for Saroh's billing: card payments from abroad need one."
+          : null;
     if (phone) out.phone = phone;
     return out;
+}
+
+const SAID: Record<DetailField, string> = {
+    billingName: "the business name",
+    billingEmail: "the email",
+    addressLine1: "the address",
+    addressLine2: "the address",
+    city: "the address",
+    postalCode: "the address",
+    billingState: "the state",
+    gstin: "the GSTIN",
+    phone: "the phone",
+};
+
+/**
+ * Everything wrong, said once for a screen reader (checkout audit, 2 Dec
+ * 2026): each field still shows its own line, and this is the one alert.
+ */
+export function problemsSaid(errors: DetailErrors): string | null {
+    const wrong = DETAIL_FIELDS.filter((f) => errors[f]);
+    if (!wrong.length) return null;
+    const first = wrong[0];
+    return wrong.length === 1
+        ? `1 thing to fix: ${SAID[first]}.`
+        : `${wrong.length} things to fix, starting with ${SAID[first]}.`;
 }
 
 /** What the change-plan action is sent of the details. */
@@ -164,7 +206,10 @@ export function detailsSent(d: DetailsDraft, asked: DetailsAsked) {
         gstin: d.gstin.trim().toUpperCase() || undefined,
         billingName: asked.name ? d.billingName : undefined,
         billingEmail: asked.email ? d.billingEmail : undefined,
-        phone: asked.phone && d.phone.trim() ? d.phone : undefined,
+        phone:
+            (asked.phone || asked.phoneRequired) && d.phone.trim()
+                ? d.phone
+                : undefined,
         registeredAddress: typedAddress
             ? {
                   line1: d.addressLine1,
@@ -190,11 +235,17 @@ export function InvoiceDetailsFields({
     value,
     errors,
     onChange,
+    india = PROFILE.address === "indian-state-and-pin",
+    announce = true,
 }: {
     asked: DetailsAsked;
     value: DetailsDraft;
     errors: DetailErrors;
     onChange: (field: DetailField, value: string) => void;
+    /** GST's state and GSTIN are India's alone (the edition, DEC-204). */
+    india?: boolean;
+    /** False where the checkout says what is wrong once (`problemsSaid`). */
+    announce?: boolean;
 }) {
     const required = needsDetails(asked);
     const input = (field: DetailField) => ({
@@ -214,7 +265,11 @@ export function InvoiceDetailsFields({
                 </p>
             ) : null}
             {asked.name ? (
-                <Field label="Business name" error={errors.billingName}>
+                <Field
+                    announce={announce}
+                    label="Business name"
+                    error={errors.billingName}
+                >
                     <Input
                         id="bill-name"
                         {...input("billingName")}
@@ -224,7 +279,11 @@ export function InvoiceDetailsFields({
                 </Field>
             ) : null}
             {asked.email ? (
-                <Field label="Email for invoices" error={errors.billingEmail}>
+                <Field
+                    announce={announce}
+                    label="Email for invoices"
+                    error={errors.billingEmail}
+                >
                     <Input
                         id="bill-email"
                         {...input("billingEmail")}
@@ -236,43 +295,58 @@ export function InvoiceDetailsFields({
             ) : null}
             {asked.address ? (
                 <AddressFields
+                    india={india}
+                    announce={announce}
                     value={value}
                     errors={errors}
                     onChange={onChange}
                 />
             ) : null}
-            <Field
-                label="State your business is registered in"
-                optional={required && !asked.state}
-                error={errors.billingState}
-            >
-                <OptionSelect
-                    id="bill-state"
-                    value={value.billingState}
-                    onValueChange={(v) => onChange("billingState", v)}
-                    options={asked.state ? GST_STATES : STATE_OPTIONS_KEPT}
-                    placeholder="Choose a state"
-                />
-            </Field>
-            <Field
-                label="GSTIN"
-                optional={required}
-                hint="Leave it empty if the business has none."
-                error={errors.gstin}
-            >
-                <Input
-                    id="bill-gstin"
-                    {...input("gstin")}
-                    maxLength={15}
-                    autoComplete="off"
-                    className="font-mono uppercase"
-                />
-            </Field>
-            {asked.phone ? (
+            {india ? (
+                <>
+                    <Field
+                        announce={announce}
+                        label="State your business is registered in"
+                        optional={required && !asked.state}
+                        error={errors.billingState}
+                    >
+                        <OptionSelect
+                            id="bill-state"
+                            value={value.billingState}
+                            onValueChange={(v) => onChange("billingState", v)}
+                            options={
+                                asked.state ? GST_STATES : STATE_OPTIONS_KEPT
+                            }
+                            placeholder="Choose a state"
+                        />
+                    </Field>
+                    <Field
+                        announce={announce}
+                        label="GSTIN"
+                        optional={required}
+                        hint="Leave it empty if the business has none."
+                        error={errors.gstin}
+                    >
+                        <Input
+                            id="bill-gstin"
+                            {...input("gstin")}
+                            maxLength={15}
+                            autoComplete="off"
+                            className="font-mono uppercase"
+                        />
+                    </Field>
+                </>
+            ) : null}
+            {asked.phone || asked.phoneRequired ? (
                 <Field
+                    announce={announce}
                     label="Phone"
-                    optional
-                    hint="Printed on Saroh's invoice."
+                    optional={!asked.phoneRequired}
+                    hint={
+                        asked.phoneRequired
+                            ? "Card payments from abroad need one."
+                            : "Printed on Saroh's invoice."
+                    }
                     error={errors.phone}
                 >
                     <BusinessPhoneInput
@@ -293,10 +367,14 @@ export function InvoiceDetailsFields({
  * DEC-167): it prints on Saroh's invoice (CGST Rule 46(e)).
  */
 function AddressFields({
+    india,
+    announce,
     value,
     errors,
     onChange,
 }: {
+    india: boolean;
+    announce: boolean;
     value: DetailsDraft;
     errors: DetailErrors;
     onChange: (field: DetailField, value: string) => void;
@@ -314,7 +392,11 @@ function AddressFields({
             >
                 Registered address
             </p>
-            <Field label="Address line 1" error={errors.addressLine1}>
+            <Field
+                announce={announce}
+                label="Address line 1"
+                error={errors.addressLine1}
+            >
                 <Input
                     id="bill-address-line1"
                     value={value.addressLine1}
@@ -323,7 +405,12 @@ function AddressFields({
                     autoComplete="address-line1"
                 />
             </Field>
-            <Field label="Address line 2" optional error={errors.addressLine2}>
+            <Field
+                announce={announce}
+                label="Address line 2"
+                optional
+                error={errors.addressLine2}
+            >
                 <Input
                     id="bill-address-line2"
                     value={value.addressLine2}
@@ -333,7 +420,7 @@ function AddressFields({
                 />
             </Field>
             <div className="grid grid-cols-2 gap-3">
-                <Field label="City" error={errors.city}>
+                <Field announce={announce} label="City" error={errors.city}>
                     <Input
                         id="bill-city"
                         value={value.city}
@@ -342,13 +429,17 @@ function AddressFields({
                         autoComplete="address-level2"
                     />
                 </Field>
-                <Field label="PIN code" error={errors.postalCode}>
+                <Field
+                    announce={announce}
+                    label={india ? "PIN code" : "Postcode"}
+                    error={errors.postalCode}
+                >
                     <Input
                         id="bill-pin"
                         value={value.postalCode}
                         onChange={(e) => onChange("postalCode", e.target.value)}
-                        maxLength={12}
-                        inputMode="numeric"
+                        maxLength={india ? 12 : 20}
+                        inputMode={india ? "numeric" : "text"}
                         autoComplete="postal-code"
                     />
                 </Field>

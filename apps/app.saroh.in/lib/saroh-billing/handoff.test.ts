@@ -19,6 +19,20 @@ const good = {
 };
 
 describe("cleanHandoff", () => {
+    it("keeps an order's autopay setup (U7), never a subscription's", () => {
+        const order = {
+            ...good,
+            subscriptionId: null,
+            orderId: "order_1",
+            amountPaise: 826,
+            recurring: true,
+        };
+        expect(cleanHandoff(order)).toMatchObject({ recurring: true });
+        expect(cleanHandoff({ ...good, recurring: true })).not.toHaveProperty(
+            "recurring",
+        );
+    });
+
     it("keeps a subscription's window as given", () => {
         expect(cleanHandoff(good)).toEqual(good);
     });

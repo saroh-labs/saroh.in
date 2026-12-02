@@ -1,3 +1,7 @@
+/** Who wrote a launch offer's override and audit row: the invitee. */
+export const LAUNCH_OFFER_REASON =
+    "Launch offer: joined from a waitlist invite.";
+
 /**
  * The launch offer saroh.in's waitlist page shows (marketing plan, Gate W).
  * Pure, so the rule is tested on its own.

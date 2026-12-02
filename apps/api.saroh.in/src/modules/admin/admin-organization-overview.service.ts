@@ -1,5 +1,6 @@
 import { Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { liveCatalogueVersion, prisma } from "@saroh/database";
+import { editionProfile } from "@saroh/edition";
 import type { LimitPeriod } from "@saroh/pricing-catalog";
 import { MODULE_MAP, validateCatalog } from "@saroh/pricing-catalog";
 import { editionOf } from "../../common/app-url";
@@ -35,6 +36,8 @@ export interface OverviewOffer {
     planKey: string | null;
     key: string;
     value: number | null;
+    /** A custom price that waits for a later cycle (U10); null applies now. */
+    startsAt: Date | null;
     /** Null lasts until someone removes it. */
     expiresAt: Date | null;
 }
@@ -60,6 +63,11 @@ export interface OverviewPlan {
     /** Its plan's own price (paise), to tell a custom price from it. */
     planPricePaise: number | null;
     customPrice: { pricePaise: number; expiresAt: Date | null } | null;
+    /**
+     * The money its prices are in, and whether they are before GST: its
+     * edition's, as Saroh bills it (stage 9, KTD6).
+     */
+    money: { currency: "INR" | "USD"; tax: "gst" | "none" };
     nextCharge: {
         at: Date | null;
         how: NextChargeHow;
@@ -289,7 +297,7 @@ export class AdminOrganizationOverviewService {
         access: BusinessAccess,
         now: Date,
     ): Promise<OverviewPlan> {
-        const [subscription, rows, live] = await Promise.all([
+        const [subscription, rows, { edition, live }] = await Promise.all([
             prisma.subscription.findUnique({
                 where: { organizationId },
                 select: {
@@ -317,13 +325,15 @@ export class AdminOrganizationOverviewService {
                     moduleKey: true,
                     planKey: true,
                     value: true,
+                    startsAt: true,
                     expiresAt: true,
                 },
                 orderBy: [{ createdAt: "desc" }, { id: "desc" }],
             }),
-            editionOf(organizationId).then((edition) =>
-                liveCatalogueVersion(prisma, edition, now),
-            ),
+            editionOf(organizationId).then(async (edition) => ({
+                edition,
+                live: await liveCatalogueVersion(prisma, edition, now),
+            })),
         ]);
 
         const terms = subscription
@@ -338,7 +348,10 @@ export class AdminOrganizationOverviewService {
             : null;
 
         const effective = effectivePlan(access);
-        const price = rows.find((r) => r.kind === "price");
+        // The price charged now: a custom price not started yet isn't it.
+        const price = rows.find(
+            (r) => r.kind === "price" && (!r.startsAt || r.startsAt <= now),
+        );
         const catalogue = access.source === "catalogue" ? access : null;
 
         return {
@@ -361,6 +374,7 @@ export class AdminOrganizationOverviewService {
                 price && price.value !== null
                     ? { pricePaise: price.value, expiresAt: price.expiresAt }
                     : null,
+            money: editionProfile(edition).sarohPlanMoney,
             nextCharge: {
                 at: next?.nextChargeAt ?? null,
                 how: next?.nextChargeHow ?? "NONE",

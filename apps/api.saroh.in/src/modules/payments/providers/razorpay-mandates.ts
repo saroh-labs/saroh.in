@@ -15,6 +15,7 @@ import type {
     MandateChargeResult,
     MandateMethod,
     MandateSetupResult,
+    PlainOrderInput,
     PreDebitStatus,
     PreparedMandateCharge,
     PrepareMandateChargeInput,
@@ -111,16 +112,21 @@ export class RazorpayMandates implements MandateCapability {
     private async createCheckoutSetup(
         input: CreateMandateSetupInput,
     ): Promise<MandateSetupResult> {
-        const made = await this.call(
-            "set-up",
-            input.credentials,
-            "POST",
-            "/customers",
-            // "0": the customer Razorpay already has for this email and
-            // phone comes back, rather than a refusal.
-            { ...customerOf(input), fail_existing: "0" },
-        );
-        const providerCustomerId = text(made.id);
+        const providerCustomerId =
+            input.providerCustomerId ??
+            text(
+                (
+                    await this.call(
+                        "set-up",
+                        input.credentials,
+                        "POST",
+                        "/customers",
+                        // "0": the customer Razorpay already has for this
+                        // email and phone comes back, rather than a refusal.
+                        { ...customerOf(input), fail_existing: "0" },
+                    )
+                ).id,
+            );
         if (!providerCustomerId) {
             throw new MandateCallError(
                 "Razorpay set-up: missing customer id",
@@ -138,11 +144,14 @@ export class RazorpayMandates implements MandateCapability {
                 currency: input.currency,
                 customer_id: providerCustomerId,
                 method,
-                receipt: input.reference,
+                receipt: input.receipt ?? input.reference,
                 payment_capture: true,
-                notes: { saroh_mandate_id: input.reference },
+                notes: input.notes ?? { saroh_mandate_id: input.reference },
                 token: {
                     max_amount: input.maxAmountCents,
+                    ...(input.startAt
+                        ? { start_time: unix(input.startAt) }
+                        : {}),
                     expire_at: unix(input.expiresAt),
                     // eMandate's token takes no frequency.
                     ...(input.method === "EMANDATE"
@@ -346,19 +355,18 @@ export class RazorpayMandates implements MandateCapability {
         const { credentials, reference } = input;
         // The same reference is the same order: a retry after an unsure
         // answer finds the one it made instead of making a second.
-        const found = await this.call(
+        const made = await this.orderByReceipt(
             "prepare",
+            reference,
             credentials,
-            "GET",
-            `/orders?receipt=${encodeURIComponent(reference)}&count=1`,
         );
-        const items = Array.isArray(found.items) ? (found.items as Json[]) : [];
-        const made = items.find((o) => o.receipt === reference);
         if (made) return preparedView(made, input.debitAt);
 
-        const needsNotice = input.method
-            ? PRE_DEBIT_METHODS.has(input.method)
-            : true; // a mandate whose method is unknown is treated as UPI
+        const needsNotice = input.notice
+            ? input.notice === "ORDER"
+            : input.method
+              ? PRE_DEBIT_METHODS.has(input.method)
+              : true; // a mandate whose method is unknown is treated as UPI
         const order = await this.call(
             "prepare",
             credentials,
@@ -369,7 +377,7 @@ export class RazorpayMandates implements MandateCapability {
                 currency: input.currency,
                 receipt: reference,
                 payment_capture: true,
-                notes: { saroh_charge: reference },
+                notes: input.notes ?? { saroh_charge: reference },
                 ...(needsNotice
                     ? {
                           notification: {
@@ -387,6 +395,66 @@ export class RazorpayMandates implements MandateCapability {
             );
         }
         return preparedView(order, input.debitAt);
+    }
+
+    /**
+     * A plain one-time order (Saroh billing's bill order, not on
+     * {@link MandateCapability}): the one already made with this receipt,
+     * else a new one captured on payment.
+     */
+    async createOrder(
+        input: PlainOrderInput,
+    ): Promise<{ providerOrderId: string }> {
+        const found = await this.findOrderByReceipt(
+            input.receipt,
+            input.credentials,
+        );
+        if (found) return { providerOrderId: found };
+        const order = await this.call(
+            "order",
+            input.credentials,
+            "POST",
+            "/orders",
+            {
+                amount: input.amountCents,
+                currency: input.currency,
+                receipt: input.receipt,
+                payment_capture: true,
+                notes: input.notes,
+            },
+        );
+        const providerOrderId = text(order.id);
+        if (!providerOrderId) {
+            throw new MandateCallError(
+                "Razorpay order: missing order id",
+                "UNKNOWN",
+            );
+        }
+        return { providerOrderId };
+    }
+
+    /** The order made with this receipt, or null. */
+    async findOrderByReceipt(
+        receipt: string,
+        credentials: ProviderCredentials,
+    ): Promise<string | null> {
+        const order = await this.orderByReceipt("order", receipt, credentials);
+        return (order && text(order.id)) ?? null;
+    }
+
+    private async orderByReceipt(
+        what: string,
+        receipt: string,
+        credentials: ProviderCredentials,
+    ): Promise<Json | undefined> {
+        const found = await this.call(
+            what,
+            credentials,
+            "GET",
+            `/orders?receipt=${encodeURIComponent(receipt)}&count=1`,
+        );
+        const items = Array.isArray(found.items) ? (found.items as Json[]) : [];
+        return items.find((o) => o.receipt === receipt);
     }
 
     async getPreDebit(input: GetPreDebitInput): Promise<PreDebitStatus> {
@@ -449,7 +517,7 @@ export class RazorpayMandates implements MandateCapability {
                 token: input.providerMandateId,
                 // As the D11 spike sent it (and Razorpay took it).
                 recurring: true,
-                notes: { saroh_charge: input.reference },
+                notes: input.notes ?? { saroh_charge: input.reference },
             },
         );
         const paymentId = text(pay.razorpay_payment_id);
@@ -565,6 +633,7 @@ export class RazorpayMandates implements MandateCapability {
         throw new MandateCallError(
             `Razorpay ${what} failed (HTTP ${res.status}${reason ? `, ${reason}` : ""})`,
             outcomeFor(res.status, reason),
+            reason,
         );
     }
 }

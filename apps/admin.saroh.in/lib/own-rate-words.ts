@@ -1,4 +1,4 @@
-import { formatPaise } from "./billing-words";
+import { formatCommission } from "./commission-words";
 
 /**
  * A business's own commission rate in the console's words (DEC-169,
@@ -203,7 +203,7 @@ export function previewWords(preview: OwnRatePreview): string {
         );
     } else {
         parts.push(
-            `${preview.payments} ${preview.payments === 1 ? "payment" : "payments"} since ${since} get commission: ${formatPaise(preview.amountPaise)} to ${preview.managerName}.`,
+            `${preview.payments} ${preview.payments === 1 ? "payment" : "payments"} since ${since} get commission: ${formatCommission(preview.amountPaise)} to ${preview.managerName}.`,
         );
     }
     if (preview.alreadyPriced > 0) {

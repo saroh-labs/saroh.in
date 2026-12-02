@@ -5,14 +5,13 @@ import { Fragment } from "react";
 
 import { ViewerDate } from "@/components/shared/dates/viewer-date";
 import type { NextCharge } from "@/lib/saroh-billing/plan";
-import type { StatusPart } from "@/lib/saroh-billing/plan-status";
+import type { PlanPath, StatusPart } from "@/lib/saroh-billing/plan-status";
 import { nextParts, planMessage } from "@/lib/saroh-billing/plan-status";
 import type {
     CancelOffer,
     PendingCheckout,
     PlanNote,
 } from "@/lib/saroh-billing/plan-view";
-import { ChangePaymentMethod } from "./change-payment-method";
 
 import { CancelPlan } from "./cancel-plan";
 import { CheckoutPending } from "./checkout-pending";
@@ -44,11 +43,20 @@ export interface YourPlanProps {
      * business isn't already leaving; shown only with `canChange`.
      */
     cancel?: CancelOffer | null;
+    /** Saroh's own bills (U11): the notes rank in U2's order. */
+    path?: PlanPath;
 }
 
 /** Where a note's action goes: Change plan, with its plan's change open. */
 export function changeHref(planId: string, cycle: string) {
     return `${PLANS_HREF}?${new URLSearchParams({ plan: planId, cycle }).toString()}`;
+}
+
+/** Where a note's action goes: its plan's change, or a place on the page. */
+export function noteHref(action: NonNullable<PlanNote["action"]>): string {
+    return "href" in action
+        ? action.href
+        : changeHref(action.planId, action.cycle);
 }
 
 /** A note's words, around its one date. */
@@ -83,6 +91,7 @@ export function YourPlan(props: YourPlanProps) {
         notes: props.notes ?? [],
         warning: props.warning,
         pending: Boolean(props.pending && canChange),
+        path: props.path,
     });
     return (
         <section
@@ -124,8 +133,8 @@ export function YourPlan(props: YourPlanProps) {
                 </p>
                 {props.method ? (
                     <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-foreground/80">
+                        {/* No "Change" until there is a flow behind it (owner, 1 Dec 2026). */}
                         {props.method}
-                        {canChange ? <ChangePaymentMethod /> : null}
                     </p>
                 ) : null}
                 {props.includes ? (
@@ -147,14 +156,16 @@ export function YourPlan(props: YourPlanProps) {
                     action={
                         message.action && canChange ? (
                             <Button asChild size="sm" variant="outline">
-                                <IntentLink
-                                    href={changeHref(
-                                        message.action.planId,
-                                        message.action.cycle,
-                                    )}
-                                >
-                                    {message.action.label}
-                                </IntentLink>
+                                {noteHref(message.action).startsWith("#") ? (
+                                    // A plain link: the browser fires hashchange, which opens the sheet.
+                                    <a href={noteHref(message.action)}>
+                                        {message.action.label}
+                                    </a>
+                                ) : (
+                                    <IntentLink href={noteHref(message.action)}>
+                                        {message.action.label}
+                                    </IntentLink>
+                                )}
                             </Button>
                         ) : undefined
                     }

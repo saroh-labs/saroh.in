@@ -17,6 +17,8 @@ import { normaliseGstin } from "../invoices/gst-states";
 import { RegisteredAddressDto } from "../organizations/dto";
 import { MAX_ADDON_QUANTITY } from "./offers";
 
+const AUTOPAY_CHOICES = ["UPI", "CARD", "OFF"] as const;
+
 const trim = ({ value }: { value: unknown }) =>
     typeof value === "string" ? value.trim() : value;
 
@@ -119,6 +121,15 @@ export class ChangePlanDto {
     @IsOptional()
     @IsBoolean()
     confirmSharedProfile?: boolean;
+
+    /**
+     * How a token checkout is paid (billing map U7): autopay by UPI or by
+     * card, or `OFF` for a one-time payment and a bill to pay each month.
+     * Absent: UPI. The old path ignores it.
+     */
+    @IsOptional()
+    @IsIn(AUTOPAY_CHOICES)
+    autopay?: (typeof AUTOPAY_CHOICES)[number];
 }
 
 /** `GET …/billing/change-plan?plan=&cycle=`: the same two, to quote. */
@@ -130,4 +141,9 @@ export class SetAddonDto {
     @Min(0)
     @Max(MAX_ADDON_QUANTITY)
     quantity!: number;
+
+    /** As `ChangePlanDto.autopay`, used only when more makes a new autopay setup. */
+    @IsOptional()
+    @IsIn(AUTOPAY_CHOICES)
+    autopay?: (typeof AUTOPAY_CHOICES)[number];
 }
