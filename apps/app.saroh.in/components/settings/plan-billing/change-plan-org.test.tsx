@@ -14,6 +14,10 @@ vi.mock("next/navigation", () => ({
     useSearchParams: () => new URLSearchParams(),
 }));
 vi.mock("@/lib/saroh-billing/billing-actions", () => ({}));
+// A server action file: it reads server env when loaded, which a browser test has none of.
+vi.mock("@/lib/saroh-billing/paid-plans-actions", () => ({
+    tellMeWhenPaidPlans: vi.fn(),
+}));
 
 /**
  * The plan picker starts over per business (security review, 2 Dec 2026):
