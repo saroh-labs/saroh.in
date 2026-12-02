@@ -54,6 +54,17 @@ test("answers from the server, then follows presets and numbers", async ({
         calc.getByLabel("People who change things", { exact: true }).first(),
     ).toHaveValue("1");
 
+    // A real amount worked out from the stack's catalogue (any price, never a
+    // fixed one): "Just starting" lands on a plan, with its money shown.
+    await expect(answer).not.toHaveAttribute("data-answer", "talk");
+    await expect(answer.locator("[data-calc-total]")).toHaveText(
+        /\p{Sc}\s?\d[\d,.]*/u,
+    );
+    // Its button carries that plan on to sign-up, where it is picked up.
+    await expect(
+        answer.locator('a[href*="src=pricing-calculator"]').first(),
+    ).toHaveAttribute("href", /[?&]plan=[a-z0-9-]+/);
+
     // Past every plan: Talk to us, no total.
     await calc
         .getByLabel("Places customers visit", { exact: true })
