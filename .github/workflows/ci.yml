@@ -742,6 +742,10 @@ jobs:
       E2E_RENDERER_URL: http://localhost:3005
       # The marketing site, saroh.in (`web`), for marketing.spec.ts (plan U29).
       E2E_WEB_URL: http://localhost:3002
+      # The same site as production builds it, with the launch switch open
+      # (`build:open`), on 3009: Pricing and its calculator are drawn only
+      # there, so their specs open this one instead of skipping.
+      E2E_WEB_OPEN_URL: http://localhost:3009
       # The operator console, admin.saroh.in, for the admin-*.spec.ts specs
       # (admin plan U23), signed in as the seed's staff login.
       E2E_ADMIN_URL: http://localhost:3006
@@ -829,6 +833,7 @@ jobs:
       # NEXT_PUBLIC_LAUNCH_MODE stays unset (the waitlist build): the
       # waitlist and templates specs need it, and it is a build switch for
       # the whole site, never flipped for one spec (DEV_LEARNINGS 1 Dec).
+      # The open build is a second copy on 3009 (E2E_WEB_OPEN_URL above).
       # A business's email keys connect without asking Resend (test only).
       COMMS_KEYS_FAKE: "1"
       # Every real environment has a payments key, and sending an invoice
@@ -949,6 +954,10 @@ jobs:
         run: >-
           pnpm turbo run build:global --log-order=grouped
           --filter=application --filter=auth
+      # saroh.in again with the launch switch open, into `.next-open`, after
+      # the waitlist build for the same reason as the Global copies.
+      - name: Build the open site (NEXT_PUBLIC_LAUNCH_MODE=open)
+        run: pnpm turbo run build:open --log-order=grouped --filter=web
       # Before the stack starts: the specs write to it.
       - name: Dump the seeded database for the next run
         if: steps.seed-dump.outputs.cache-hit != 'true'
@@ -989,6 +998,9 @@ jobs:
           NEXT_PUBLIC_APP_URL=http://localhost:3007 NEXT_PUBLIC_ACCOUNTS_URL=http://localhost:3008 \
             pnpm --filter application exec next start -p 3007 > /tmp/app-global.log 2>&1 &
           unset NEXT_DIST_DIR NEXT_PUBLIC_EDITION
+          # The open copy of the marketing site, from `.next-open`.
+          NEXT_DIST_DIR=.next-open NEXT_PUBLIC_LAUNCH_MODE=open API_URL=http://localhost:3333 \
+            pnpm --filter web exec next start -p 3009 > /tmp/web-open.log 2>&1 &
 
           wait_for() {
             name="$1"
@@ -1029,6 +1041,7 @@ jobs:
           wait_for admin http://localhost:3006/
           wait_for accounts-global http://localhost:3008/login
           wait_for app-global http://localhost:3007/
+          wait_for web-open http://localhost:3009/pricing '200'
 
       - name: Upload the servers' logs
         if: failure()

@@ -1,4 +1,5 @@
 import type { Edition } from "@saroh/edition";
+import { editionProfile } from "@saroh/edition";
 
 import { githubKeysOf } from "../../common/auth/auth-address";
 import { env } from "../../env";
@@ -25,7 +26,7 @@ const set = (value: string | undefined) => (value ?? "").trim() !== "";
  * The providers that can actually sign someone in on an edition's address:
  * both of its keys set. One without them fails at the round-trip, so the
  * sign-in pages offer only these (owner, 9 Oct). Google is one client for
- * both editions; GitHub is a pair per edition (KTD5), and Global without
+ * both editions, offered where the edition allows it (`googleSignIn`); GitHub is a pair per edition (KTD5), and Global without
  * its pair has no GitHub at all.
  */
 export function configuredProviders(
@@ -33,7 +34,10 @@ export function configuredProviders(
     edition: Edition = "INDIA",
 ): SocialProvider[] {
     const on: Record<SocialProvider, boolean> = {
-        google: set(keys.AUTH_GOOGLE_ID) && set(keys.AUTH_GOOGLE_SECRET),
+        google:
+            editionProfile(edition).googleSignIn &&
+            set(keys.AUTH_GOOGLE_ID) &&
+            set(keys.AUTH_GOOGLE_SECRET),
         github: githubKeysOf(edition, keys).pair !== null,
     };
     return SOCIAL_PROVIDERS.filter((p) => on[p]);

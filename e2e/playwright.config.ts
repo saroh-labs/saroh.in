@@ -60,6 +60,15 @@ const RENDERER_URL =
 const WEB_URL = process.env.E2E_WEB_URL ?? "https://saroh.localhost";
 
 /**
+ * saroh.in built with the launch switch open, as production is: CI serves a
+ * second copy on 3009 (`build:open`). A stack whose one site is itself open
+ * is that site. Empty when there is none, and the open-only tests skip.
+ */
+const WEB_OPEN_URL =
+    process.env.E2E_WEB_OPEN_URL ??
+    (process.env.NEXT_PUBLIC_LAUNCH_MODE === "open" ? WEB_URL : "");
+
+/**
  * The operator console, admin.saroh.in: portless names it `admin.saroh`, and
  * the seeded stack serves it on 3006 (`scripts/prepush.sh`, CI's browser
  * shards). The `admin-*.spec.ts` specs open it, signed in as seeded staff
@@ -84,6 +93,7 @@ export const urls = {
     API_URL,
     RENDERER_URL,
     WEB_URL,
+    WEB_OPEN_URL,
     ADMIN_URL,
 };
 
