@@ -1,4 +1,5 @@
-import { type Edition, editionProfile } from "@saroh/edition";
+import type { Edition } from "@saroh/edition";
+import { editionProfile } from "@saroh/edition";
 
 import { githubKeysOf } from "../../common/auth/auth-address";
 import { env } from "../../env";
