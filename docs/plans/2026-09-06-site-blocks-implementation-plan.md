@@ -1,8 +1,8 @@
 # Site blocks: one renderer, two packages, a catalog
 
 Written 2026-09-06, against `development` at `aa5f326`. Implements the decision
-on [#252](https://github.com/saroh-labs/saroh.in/issues/252), under map
-[#251](https://github.com/saroh-labs/saroh.in/issues/251).
+on [#252](https://github.com/saroh-labs/saroh/issues/252), under map
+[#251](https://github.com/saroh-labs/saroh/issues/251).
 
 ## The finding this plan is organised around
 
@@ -288,7 +288,7 @@ they do not. It is the #189 class of bug, guarded at its actual source.
   boundary **explicit** rather than accidental — sanitization happens at publish,
   and the preview's exemption needs to be stated in code, not inherited.
 
-**Interaction with [#260](https://github.com/saroh-labs/saroh.in/issues/260).**
+**Interaction with [#260](https://github.com/saroh-labs/saroh/issues/260).**
 `site-editor.tsx` is 2759 lines against a repo standard of 400, and this step
 edits it. Doing #260 first makes 4.2 smaller; doing 4.2 first makes #260's
 per-type form modules smaller. **Recommendation: #260 first**, because a 2759-line
@@ -336,24 +336,24 @@ compare against, and the riskiest part of this work is the renderer merge.
 
 Slice 2 adds one new block and **measures what it cost**. That number decides
 whether the library expands quickly or the pipeline gets fixed first — and it is
-the question [#258](https://github.com/saroh-labs/saroh.in/issues/258) exists to
+the question [#258](https://github.com/saroh-labs/saroh/issues/258) exists to
 answer.
 
 # Explicitly out of scope
 
-- **New block types.** Slice 2, and [#255](https://github.com/saroh-labs/saroh.in/issues/255).
+- **New block types.** Slice 2, and [#255](https://github.com/saroh-labs/saroh/issues/255).
 - **Header and footer.** They are chrome, not sections
   (`site-chrome.tsx:183`, `site-navigation.ts`, `site-footer.ts`).
-  [#253](https://github.com/saroh-labs/saroh.in/issues/253) decides whether that
+  [#253](https://github.com/saroh-labs/saroh/issues/253) decides whether that
   changes.
-- **Which variants `hero` gets.** [#254](https://github.com/saroh-labs/saroh.in/issues/254).
+- **Which variants `hero` gets.** [#254](https://github.com/saroh-labs/saroh/issues/254).
   This plan establishes that variants exist and reserves the field; naming
   `hero`'s own is part of slice 1's execution, not its architecture.
 - **Per-block merchant styling.** Decided against in #252. Design is the variant
   choice plus the site-wide Style panel plus the `padding` override.
-- **Publication caching.** [#262](https://github.com/saroh-labs/saroh.in/issues/262).
+- **Publication caching.** [#262](https://github.com/saroh-labs/saroh/issues/262).
   Its `no-store` finding informed the validation decision here; fixing it does
   not.
 - **A public component registry.** #251 scopes `ui.saroh.in` internal for v1.
-- **The template gallery.** Needs [#256](https://github.com/saroh-labs/saroh.in/issues/256),
+- **The template gallery.** Needs [#256](https://github.com/saroh-labs/saroh/issues/256),
   and only one template (`starter`) is registered today.

@@ -115,7 +115,7 @@ describe("SiteFooter", () => {
         expect(follow.querySelectorAll("a")).toHaveLength(5);
         for (const [name, href] of [
             ["Saroh on Instagram", "https://www.instagram.com/sarohlabs"],
-            ["Saroh on GitHub", "https://github.com/saroh-labs/saroh.in"],
+            ["Saroh on GitHub", "https://github.com/saroh-labs/saroh"],
         ] as const) {
             const link = screen.getByRole("link", { name });
             expect(link.getAttribute("href")).toBe(href);

@@ -1559,7 +1559,7 @@ run is using.
 ## Repo — an internal pricing plan was pushed to the public repo
 
 **Problem**: A plan with prices, plan limits and the pricing designs went up
-on a batch branch of `saroh-labs/saroh.in`, which is **public**.
+on a batch branch of `saroh-labs/saroh`, which is **public**.
 **Root cause**: `docs/plans` and `docs/prototypes` are where plans live, and
 nothing said this one was internal.
 **Fix**: Removed before it reached development (`f6f806d7`); it stays in the
@@ -1670,7 +1670,7 @@ runs outside a pull request (pushes to main or development, the weekly run
 and manual runs). A PR restores its base branch's newest caches and writes
 none. A saving run drops Turbo entries older than a week. The Playwright
 browser is keyed on the installed Playwright version.
-Check `gh api repos/saroh-labs/saroh.in/actions/cache/usage` when CI slows
+Check `gh api repos/saroh-labs/saroh/actions/cache/usage` when CI slows
 down: close to 10 GB means entries are being evicted.
 **Category**: CI · caching · `.github/actions/setup/action.yml`,
 `docs/patterns/devops-tooling-and-deploy.md` → CI
@@ -7656,3 +7656,10 @@ object doesn't prove the read carries the field.
 **Fix**: `API_URL: https://api.saroh.tech` in saroh.tech's `env.production.vars` (never api.saroh.in: the API picks the edition by host). `scripts/cf-env.test.mjs` checks that both marketing sites' production builds name their own edition's API.
 **Rule**: a deploy check that fails on a missing setting needs that setting in every environment it deploys to, with a test reading the production config, before it merges.
 **Category**: devops · `saroh.tech` · deploy
+## The media headers check failed on a Cloudflare challenge (29 Nov 2026)
+
+**Symptom**: the production API deploy's `media-headers` step failed on media.saroh.tech with a Content-Security-Policy carrying a nonce and challenges.cloudflare.com. The API and frontends had deployed fine, and the headers were right from a laptop.
+**Cause**: Bot Fight Mode is on for the saroh.tech zone, and it challenged the GitHub runner (`ruleId: bot_fight_mode` in the zone's security events). The check read the challenge page's headers. On the Free plan, a WAF skip rule can't get past Bot Fight Mode.
+**Fix**: `scripts/check-media-headers.mjs` tells a challenge (`cf-mitigated: challenge`) apart and writes a warning on the run instead of failing. Bot Fight Mode stays on (owner).
+**Rule**: a live check run from CI against a Cloudflare zone treats a challenge as "not checked", never as a pass or a wrong answer, and says how to check by hand (`backend-integrations.md` → Media storage). Test: `check-media-headers.test.mjs`.
+**Category**: deploy · CI

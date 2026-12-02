@@ -7,5 +7,5 @@ export const SAROH_SOCIAL = [
     { label: "X", href: "https://x.com/sarohtech" },
     { label: "YouTube", href: "https://www.youtube.com/@SarohLabs" },
     { label: "LinkedIn", href: "https://www.linkedin.com/company/saroh" },
-    { label: "GitHub", href: "https://github.com/saroh-labs/saroh.in" },
+    { label: "GitHub", href: "https://github.com/saroh-labs/saroh" },
 ] as const;

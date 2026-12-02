@@ -422,7 +422,10 @@ function Answer({
                         {q.tag}
                     </Pill>
                 ) : null}
-                <p className="m-0 font-display text-[52px] font-bold leading-none tracking-[-0.035em] text-background min-[760px]:text-[64px]">
+                <p
+                    data-calc-total=""
+                    className="m-0 font-display text-[52px] font-bold leading-none tracking-[-0.035em] text-background min-[760px]:text-[64px]"
+                >
                     {q.was ? <span className="sr-only">Now </span> : null}
                     {q.total}
                     {q.was ? (

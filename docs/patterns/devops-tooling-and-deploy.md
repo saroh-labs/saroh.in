@@ -194,7 +194,7 @@ seconds). Shared setup is `.github/actions/setup`.
   jobs, and overlapping runs queued for up to 6 min on the account's
   concurrent-job limit.
 - **Adopted** — Check the cache before tuning jobs when CI slows down:
-  `gh api repos/saroh-labs/saroh.in/actions/cache/usage`. Close to 10 GB means
+  `gh api repos/saroh-labs/saroh/actions/cache/usage`. Close to 10 GB means
   entries are being evicted.
 
 ## Tests
