@@ -65,6 +65,12 @@ export interface NextBills {
      * bill whose cycle is still running.
      */
     cardRefused: boolean;
+    /**
+     * The plan's own line on the bill that paid for the cycle running now:
+     * its regular price and what was charged. The plan card says it when
+     * the next bill is another plan's (a move down waiting). Null: none.
+     */
+    planNow: { unitPaise: number; taxablePaise: number } | null;
 }
 
 type Db = Pick<
@@ -91,6 +97,7 @@ export async function nextBillOf(
             addons: null,
             token: null,
             cardRefused: false,
+            planNow: null,
         };
     }
     const merge =
@@ -134,7 +141,34 @@ export async function nextBillOf(
         cardRefused: token
             ? false
             : await cardRefusedOf(db, organizationId, now),
+        planNow: await planNowOf(db, organizationId, now),
     };
+}
+
+/** Exported for its unit test. */
+export async function planNowOf(
+    db: Pick<PrismaClient, "sarohBill">,
+    organizationId: string,
+    now: Date,
+): Promise<NextBills["planNow"]> {
+    const paid = await db.sarohBill.findFirst({
+        where: {
+            organizationId,
+            stream: "PLAN",
+            status: "PAID",
+            cycleStart: { lte: now },
+            cycleEnd: { gt: now },
+        },
+        // A move up starts a new cycle on the same day: the later bill is the plan it's on.
+        orderBy: [{ cycleStart: "desc" }, { createdAt: "desc" }],
+        select: { bill: true },
+    });
+    const parsed = paid ? periodBillSchema.safeParse(paid.bill) : null;
+    const line = parsed?.success
+        ? parsed.data.lines.find((l) => l.ref === "plan")
+        : undefined;
+    if (line?.quantity !== 1) return null;
+    return { unitPaise: line.unitPaise, taxablePaise: line.taxablePaise };
 }
 
 /** Exported for its unit test. */

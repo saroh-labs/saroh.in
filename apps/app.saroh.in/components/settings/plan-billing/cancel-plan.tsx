@@ -49,6 +49,11 @@ export function CancelPlan({ offer }: { offer: CancelOffer }) {
     const trigger = useRef<HTMLButtonElement>(null);
     const [quoting, setQuoting] = useState(false);
     const [words, setWords] = useState<CancelWords | null>(null);
+    // Board 12: what pauses is a list under the words, as Change plan draws it.
+    const [pauses, setPauses] = useState<{
+        on: string;
+        items: string[];
+    } | null>(null);
 
     async function ask() {
         const res = await runAction(
@@ -72,22 +77,16 @@ export function CancelPlan({ offer }: { offer: CancelOffer }) {
             });
             setWords({
                 title: "Choose Free",
-                lead: [
-                    said.lead,
-                    ...said.notes,
-                    said.pauses
-                        ? `These pause on ${said.pauses.on}: ${said.pauses.items.join(", ")}.`
-                        : null,
-                ]
-                    .filter(Boolean)
-                    .join(" "),
+                lead: [said.lead, ...said.notes].filter(Boolean).join(" "),
                 iso: null,
                 tail: "",
                 confirm: "Choose Free",
                 keep: `Keep ${offer.planName}`,
             });
+            setPauses(said.pauses ?? null);
             return;
         }
+        setPauses(null);
         setWords(
             cancelWords(res.data, {
                 planName: offer.planName,
@@ -163,7 +162,21 @@ export function CancelPlan({ offer }: { offer: CancelOffer }) {
                 icon={CalendarX2}
                 returnFocusTo={trigger}
                 onConfirm={cancel}
-            />
+            >
+                {words && pauses ? (
+                    // The same box as `token-quote-body.tsx`'s.
+                    <div className="rounded-lg bg-muted px-3.5 py-3 text-[13px]">
+                        <p className="m-0 font-semibold">
+                            These pause on {pauses.on}:
+                        </p>
+                        <ul className="m-0 mt-1 list-disc pl-5">
+                            {pauses.items.map((item) => (
+                                <li key={item}>{item}</li>
+                            ))}
+                        </ul>
+                    </div>
+                ) : null}
+            </ConfirmDialog>
         </>
     );
 }

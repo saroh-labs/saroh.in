@@ -57,6 +57,16 @@ const PACKS_FAILED = {
  * Remove). Limits move at once; billed with the plan's next charge. The
  * heading's sum is the API's (`heldPaise`).
  */
+/**
+ * "Add 1 products pack" (board 2). A pack named by its own count ("100 more
+ * products") would read "Add 1 100 more products", so its count goes first
+ * only past one: "Add 100 more products", "Add 2 × 100 more products".
+ */
+export function addTitle(count: number, name: string): string {
+    if (!/^\d/.test(name)) return `Add ${count} ${lowerFirst(name)}`;
+    return count === 1 ? `Add ${name}` : `Add ${count} × ${name}`;
+}
+
 export function AddonsCard({
     rows,
     sum,
@@ -126,7 +136,6 @@ export function AddonsCard({
                 showError(res.error);
                 return;
             }
-            afterSettingsSave();
             // A plan paid one month at a time (stage 9): a whole month of
             // it is paid now, and it's held once the payment lands.
             const handoff = res.data.payment?.handoff;
@@ -137,7 +146,7 @@ export function AddonsCard({
                     handoff,
                     // Board 2: what is added, one at a time from the − n + control.
                     summary: tokenQuoteSummary(quote, {
-                        title: `Add ${quantity - row.quantity} ${lowerFirst(row.name)}`,
+                        title: addTitle(quantity - row.quantity, row.name),
                         today: localDateKey(new Date(), BILL_ZONE),
                     }),
                 });
@@ -164,6 +173,9 @@ export function AddonsCard({
                 afterSettingsSave();
                 return;
             }
+            // No payment to wait for. With one, the page is read after it is paid or
+            // given up, so "waiting for their payment" never shows behind the bill.
+            afterSettingsSave();
             if (row.isModule) {
                 showSuccess(
                     quantity

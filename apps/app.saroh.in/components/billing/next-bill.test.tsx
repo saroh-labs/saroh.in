@@ -25,7 +25,7 @@ describe("NextBillCard (U11, board 1)", () => {
         expect(html).toMatch(/<s[^>]*>.*₹111\.00<\/s>₹83\.25/);
         expect(html).toContain("GST (18%)");
         expect(html).toContain("₹98.24");
-        expect(html).toContain("Autopay pays this from 16 Jul.");
+        expect(html).toContain("Autopay pays this from 14 Jul.");
     });
 
     it("a credit's minus stays on its amount", () => {

@@ -86,6 +86,15 @@ export function CurrentPlanCard({
                 </div>
                 {priced ? (
                     <p className="mt-3 flex flex-wrap items-baseline gap-x-1.5 gap-y-1">
+                        {row.was ? (
+                            // Board 1: the regular price struck before the launch offer's.
+                            <s className="text-[15px] tabular-nums text-muted-foreground">
+                                <span data-ph-unmask="" className="sr-only">
+                                    Regular price{" "}
+                                </span>
+                                {row.was}
+                            </s>
+                        ) : null}
                         <span className="font-display text-[32px] font-semibold tabular-nums leading-none tracking-[-0.02em]">
                             {row.amount}
                         </span>
@@ -99,6 +108,11 @@ export function CurrentPlanCard({
                 {row.what ? (
                     <p className="mt-2.5 text-pretty text-[13.5px] text-foreground/80">
                         {row.what}
+                    </p>
+                ) : null}
+                {row.was && row.offer && priced ? (
+                    <p className="mt-1.5 text-pretty text-[13.5px] font-semibold">
+                        {row.offer}
                     </p>
                 ) : null}
                 {row.note && priced ? (

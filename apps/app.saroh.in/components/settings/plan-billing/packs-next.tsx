@@ -118,7 +118,13 @@ export function PacksNext({
             {summary ? (
                 <div className="grid gap-2">
                     {/* The API's message is the description: its autopay line isn't said twice. */}
-                    <TokenQuoteBody summary={{ ...summary, autopay: null }} />
+                    <TokenQuoteBody
+                        summary={{
+                            ...summary,
+                            // "Nothing to pay" is the page's own line, kept.
+                            autopay: summary.free ? summary.autopay : null,
+                        }}
+                    />
                     {summary.chooses ? (
                         <RadioCards
                             label="How to pay each month"

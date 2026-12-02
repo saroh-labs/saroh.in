@@ -9,9 +9,11 @@ import {
     offerNote,
     offerStrike,
     packToStart,
+    paidWords,
     quoteLines,
     tokenQuoteSummary,
 } from "./quote-words-tokens";
+import { must } from "./token-fixtures.test-data";
 
 /** Made up on purpose: Plan C at ₹222, a first month of ₹7 — no real prices. */
 const quote = (over: Partial<ChangeQuote> = {}): ChangeQuote => ({
@@ -632,6 +634,28 @@ describe("a change's quote on Saroh's own bills (U11, boards 2, 15)", () => {
         );
     });
 
+    it("board 2: the price after the offer is said once, by the offer's line or, on a move up, by its date", () => {
+        const after = {
+            renewalOn: "2030-07-16",
+            renewalTotalPaise: 12_745,
+            postOfferFrom: "2030-09-16",
+            postOfferTotalPaise: 47_200,
+        };
+        const offer = { applied: true, endsOn: "2030-09-01", refusal: null };
+        const notesOf = (kind: "CHANGE" | "UPGRADE") =>
+            tokenQuoteSummary(
+                { ...tq(), kind, next: after, offer },
+                { currency: "INR", title: "x", today: "2030-06-16" },
+            ).notes;
+        expect(notesOf("CHANGE").filter((n) => n.startsWith("From "))).toEqual(
+            [],
+        );
+        expect(notesOf("CHANGE").some((n) => n.startsWith("Offer price"))).toBe(
+            true,
+        );
+        expect(notesOf("UPGRADE")).toEqual(["From 16 Sep: ₹472 a month"]);
+    });
+
     it("board 2: the title, the new cycle under it, no lead line; within the step the autopay line says the next bill", () => {
         const s = tokenQuoteSummary(tq(), {
             currency: "INR",
@@ -743,7 +767,9 @@ describe("a change's quote on Saroh's own bills (U11, boards 2, 15)", () => {
         });
         expect(offerNote(refused, "INR")).toBe(OFFER_REFUSED);
         const summary = tokenQuoteSummary(refused, { currency: "INR" });
-        expect(summary.notes[0]).toBe(OFFER_REFUSED);
+        // Board 2, frame 9: said above the bill, not among the notes under it.
+        expect(summary.offerRefused).toBe(OFFER_REFUSED);
+        expect(summary.notes).not.toContain(OFFER_REFUSED);
         // Outside India no GSTIN is named.
         expect(offerNote(refused, "USD")).toBe(
             "The launch offer has already been used on an account linked to you, so this plan is at the regular price.",
@@ -762,9 +788,10 @@ describe("a change's quote on Saroh's own bills (U11, boards 2, 15)", () => {
             }),
             { currency: "INR" },
         );
-        expect(s.notes).toContain(
-            "Nothing to pay. Your new cycle starts today.",
-        );
+        expect(s.autopay).toEqual({
+            text: "Nothing to pay. Your new cycle starts today.",
+            mark: "info",
+        });
         expect(s).toMatchObject({
             lead: "New cycle 16 Jun 2030 to 15 Jul 2030",
             confirm: "Confirm",
@@ -815,9 +842,237 @@ describe("a change's quote on Saroh's own bills (U11, boards 2, 15)", () => {
             }),
             { currency: "INR" },
         );
-        expect(s.chooses).toEqual({ link: true });
-        expect(s.autopay?.text).toBe(
-            "You approve up to ₹200 a month. We only ever charge your bill.",
+        // Board 2, frame 7: the limit is said under its choice, not in a line of its own.
+        expect(s.chooses).toEqual({
+            link: true,
+            approves:
+                "You approve up to ₹200 a month. We only ever charge your bill.",
+        });
+        expect(s.autopay).toBeNull();
+    });
+
+    it("board 2: the offer is one line after the items, each at its full price", () => {
+        const item = (ref: string, unit: number, off: number) => ({
+            kind: "CHARGE",
+            ref,
+            description: `Item ${ref}`,
+            quantity: 1,
+            unitPaise: unit,
+            discountPaise: off,
+            taxablePaise: 1,
+            gstRateBps: 1_800,
+            amountPaise: 1,
+        });
+        const credit = must(must(tq().bill).lines[1]);
+        const q = tq({
+            bill: {
+                lines: [
+                    item("plan", 11_100, 2_775),
+                    item("p", 3_300, 825),
+                    credit,
+                ],
+                totals: {
+                    taxPaise: 337,
+                    totalPaise: 2_212,
+                    discountPaise: 3_600,
+                },
+                cycleStart: "2030-06-16",
+                cycleLast: "2030-07-15",
+            },
+        });
+        expect(
+            quoteLines(q, "INR").map((l) => `${l.label} ${l.value}`),
+        ).toEqual([
+            "Item plan ₹111.00",
+            "Item p ₹33.00",
+            "Launch offer −₹36.00",
+            `${credit.description} −₹6.00`,
+            "GST 18% ₹3.37",
+            "Total ₹22.12",
+        ]);
+        // An item of two units: its full price isn't the API's to print, so nothing is summed here.
+        const two = tq({
+            bill: {
+                ...must(q.bill),
+                lines: [
+                    {
+                        ...item("p", 3_300, 1_650),
+                        quantity: 2,
+                        taxablePaise: 4_950,
+                    },
+                ],
+            },
+        });
+        expect(quoteLines(two, "INR").map((l) => l.label)).toEqual([
+            "Item p",
+            "GST 18%",
+            "Total",
+        ]);
+    });
+
+    it("boards 5 and 14: a first plan paid once is 'Start ‹plan›', one payment, the price struck, 'Total, paid today'", () => {
+        const first = (over: Partial<TokenQuote>) =>
+            tq({
+                kind: "NEW",
+                bill: {
+                    lines: [
+                        {
+                            kind: "CHARGE",
+                            ref: "plan",
+                            description: "Plan B, 16 Jun to 15 Jul",
+                            quantity: 1,
+                            unitPaise: 11_100,
+                            discountPaise: 2_775,
+                            taxablePaise: 8_325,
+                            gstRateBps: 0,
+                            amountPaise: 8_325,
+                        },
+                    ],
+                    totals: {
+                        taxPaise: 0,
+                        totalPaise: 8_325,
+                        discountPaise: 2_775,
+                    },
+                    cycleStart: "2030-06-16",
+                    cycleLast: "2030-07-15",
+                },
+                collect: {
+                    by: "ONE_TIME",
+                    stepPaise: null,
+                    reason: "NOT_INR",
+                    problem: null,
+                },
+                offer: { applied: true, endsOn: "2030-12-16", refusal: null },
+                message: "Each month we email you a bill to pay by card.",
+                currency: "USD",
+                ...over,
+            });
+        const s = tokenQuoteSummary(first({}), {
+            currentPlan: "Free",
+            today: "2030-06-16",
+            offerLine: "the card's offer line.",
+            yearlyPaid: 9,
+        });
+        expect(s).toMatchObject({
+            title: "Start Plan B",
+            lead: "One payment for one month, no autopay. You're on Plan B as soon as it goes through. If it doesn't go through, you stay on Free.",
+            lines: [
+                {
+                    label: "Plan B, monthly · 16 Jun to 15 Jul",
+                    was: "$111.00",
+                    value: "$83.25",
+                },
+                { label: "Total, paid today", value: "$83.25" },
+            ],
+            strong: "the card's offer line.",
+            notes: [],
+            payBy: {
+                label: "How you pay",
+                value: "Card only",
+                note: "Each month we email you a bill to pay by card.",
+            },
+            next: null,
+            autopay: null,
+            chooses: null,
+            cancel: "Cancel",
+            confirm: "Continue to payment",
+            toPayment: true,
+        });
+        // Board 14: a year, in rupees. The months are the catalogue's, never typed here.
+        const year = tokenQuoteSummary(
+            first({
+                kind: "YEARLY",
+                cycle: "year",
+                currency: "INR",
+                collect: {
+                    by: "ONE_TIME",
+                    stepPaise: null,
+                    reason: "YEARLY",
+                    problem: null,
+                },
+            }),
+            {
+                currentPlan: "Free",
+                today: "2030-06-16",
+                offerLine: "the card's offer line.",
+                yearlyPaid: 9,
+            },
+        );
+        expect(year).toMatchObject({
+            title: "Start Plan B",
+            lead: "One payment for 12 months, no autopay. You're on Plan B as soon as it goes through. If it doesn't go through, you stay on Free.",
+            strong: "the card's offer line (pay 9 months, get 12).",
+            payBy: null,
+            confirm: "Continue to payment",
+        });
+        expect(year.lines[0]?.label).toBe("Plan B, yearly · 16 Jun to 15 Jul");
+        // A year bought from a monthly plan (its credit on the bill) keeps "Change to" and the API's line.
+        const moved = tokenQuoteSummary(
+            first({
+                kind: "YEARLY",
+                cycle: "year",
+                currency: "INR",
+                bill: must(tq().bill),
+                collect: {
+                    by: "ONE_TIME",
+                    stepPaise: null,
+                    reason: "YEARLY",
+                    problem: null,
+                },
+            }),
+            { currentPlan: "Plan B" },
+        );
+        expect(moved.title).toBe("Change to Plan B");
+        expect(moved.autopay?.text).toBe(
+            "Each month we email you a bill to pay by card.",
+        );
+    });
+
+    it("board 11: once paid, the bank confirming autopay and the next bill", () => {
+        expect(paidWords(tq(), true, "2030-06-16")).toBe(
+            "Your bank is confirming autopay. This can take up to a day. Next bill ₹127.45 on 16 Jul.",
+        );
+        expect(paidWords(tq(), false, "2030-06-16")).toBe(
+            "Next bill ₹127.45 on 16 Jul.",
+        );
+        expect(paidWords(tq({ next: null }), false)).toBe("");
+    });
+
+    it("paid once with no autopay: to which day, and Global's next bill by email (owner, 2 Dec 2026)", () => {
+        const once = (reason: "YEARLY" | "NOT_INR") => ({
+            by: "ONE_TIME" as const,
+            stepPaise: null,
+            reason,
+            problem: null,
+        });
+        const year = tq({
+            kind: "YEARLY",
+            cycle: "year",
+            collect: once("YEARLY"),
+            next: { ...must(tq().next), renewalTotalPaise: null },
+        });
+        must(year.bill).cycleLast = "2031-06-15";
+        const lines = must(year.bill).lines;
+        must(year.bill).lines = lines.filter((l) => l.kind === "CHARGE");
+        expect(paidWords(year, false, "2030-06-16")).toBe(
+            "Paid for 12 months, to 15 Jun 2031. No autopay.",
+        );
+        // A year bought mid-cycle is credited for what was paid: not said as twelve months.
+        expect(
+            paidWords(
+                { ...year, bill: { ...must(year.bill), lines } },
+                false,
+                "2030-06-16",
+            ),
+        ).toBe("Paid to 15 Jun 2031. No autopay.");
+        expect(
+            paidWords(
+                tq({ kind: "NEW", collect: once("NOT_INR"), currency: "USD" }),
+                false,
+                "2030-06-16",
+            ),
+        ).toBe(
+            "Paid for one month, to 15 Jul. No autopay. Next bill $127.45 on 16 Jul. We email it to you to pay by card.",
         );
     });
 

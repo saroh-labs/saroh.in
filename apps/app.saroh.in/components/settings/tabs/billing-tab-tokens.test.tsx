@@ -85,6 +85,7 @@ const owner = (next = tokens()) =>
         }),
         pay: paySheet(next, { steps: STEPS, now: NOW }),
         hasPhone: true,
+        phoneProfileId: null,
     });
 
 describe("BillingView on Saroh's own bills", () => {
@@ -127,6 +128,7 @@ describe("BillingView on Saroh's own bills", () => {
                     autopay: null,
                     pay: null,
                     hasPhone: true,
+                    phoneProfileId: null,
                 })}
             />,
         );

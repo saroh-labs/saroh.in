@@ -214,14 +214,14 @@ export async function tokenBusiness(
     const dialog = page.getByRole("dialog");
     await expect(dialog.getByText("Total", { exact: true })).toBeVisible();
     await dialog.getByRole("button", { name: /^Pay / }).click();
-    // The confirm's own outcome first (it applies the payment), never a guess at its timing.
+    // The confirm's own outcome first (it applies the payment), never a guess at its timing:
+    // said in the dialog, "You're on ‹plan›." or still waiting for Razorpay, each with Done.
     await expect(
-        page
-            .getByText(
-                /Autopay is being set up|^Done\.|You don't need to pay again/,
-            )
-            .first(),
+        dialog
+            .getByRole("heading", { name: /^You're on / })
+            .or(dialog.getByText(/You don't need to pay again/)),
     ).toBeVisible({ timeout: 45_000 });
+    await dialog.getByRole("button", { name: "Done", exact: true }).click();
     await expect(async () => {
         await page.goto("/settings/billing");
         await expect(page.getByText(/^Next bill · /).first()).toBeVisible({

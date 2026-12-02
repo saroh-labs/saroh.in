@@ -70,33 +70,8 @@ export function tokenCheckoutResult(answer: {
     return null;
 }
 
-/**
- * A token change refused before anything is made (409): a renewal being
- * collected (board 3), or a bill to pay that comes first. Null: any other
- * refusal, said in the API's words.
- */
-export type TokenRefusal =
-    | { kind: "REFUSED_COLLECTING"; error: string }
-    | { kind: "REFUSED_DUE"; error: string };
-
-export function tokenRefusal(
-    reason: string | undefined,
-    date: string | undefined,
-    dayWords: (key: string) => string,
-): TokenRefusal | null {
-    if (reason === "renewal-in-flight") {
-        return {
-            kind: "REFUSED_COLLECTING",
-            error: date
-                ? `Your renewal is being collected. Try again after ${dayWords(date)}.`
-                : "Your renewal is being collected. Try again once it has gone through.",
-        };
-    }
-    if (reason === "open-bill-first") {
-        return { kind: "REFUSED_DUE", error: "Pay the open bill first." };
-    }
-    return null;
-}
+export { tokenRefusal } from "./token-refusal";
+export type { TokenRefusal } from "./token-refusal";
 
 /** What the page says once a token change needs no payment. */
 export function tokenDoneWords(

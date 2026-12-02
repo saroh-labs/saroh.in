@@ -211,3 +211,14 @@ describe("Your plan's note while a pack's payment waits", () => {
         expect(text).not.toContain("Your move to Grow");
     });
 });
+
+describe("addTitle", () => {
+    it("keeps the board's words for a named pack and reads well for a counted one", async () => {
+        const { addTitle } = await import("./addons-card");
+        expect(addTitle(1, "Products pack")).toBe("Add 1 products pack");
+        expect(addTitle(1, "100 more products")).toBe("Add 100 more products");
+        expect(addTitle(2, "100 more products")).toBe(
+            "Add 2 × 100 more products",
+        );
+    });
+});

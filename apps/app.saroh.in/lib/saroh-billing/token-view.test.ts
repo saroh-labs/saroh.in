@@ -14,6 +14,7 @@ import {
     billBlocks,
     billRows,
     paySheet,
+    planOffer,
     tokenBanner,
     tokenNotes,
 } from "./token-view";
@@ -367,7 +368,7 @@ describe("billRows: the bill as frozen, line by line", () => {
         expect(blocks[0]?.foot).toBe(
             "We'll email you this bill on 2 Mar 2031 to pay by 1 Apr 2031.",
         );
-        expect(blocks[1]?.foot).toBe("Autopay pays this from 1 Nov.");
+        expect(blocks[1]?.foot).toBe("Autopay pays this from 30 Oct.");
     });
 });
 
@@ -400,6 +401,21 @@ describe("autopayRow (board 1, 4, 11, 12)", () => {
             kind: "on",
             replacing: "Approving a higher limit",
         });
+    });
+
+    it("set up again beside a paused or too-small token: being set up, never a second Set up", () => {
+        for (const state of ["PAUSED", "BELOW_BILL"] as const) {
+            const next = tokens({
+                plan: bill({
+                    autopay: { state, canCharge: false, replacing: true },
+                }),
+            });
+            expect(kinds(next)).toEqual(["settingUp"]);
+            expect(row(next)).toMatchObject({
+                kind: "settingUp",
+                action: null,
+            });
+        }
     });
 
     it("off and paused: Set up autopay", () => {
@@ -504,6 +520,9 @@ describe("paySheet (board 6 frame 2)", () => {
         });
         expect(sheet).toMatchObject({
             billId: "cbill000000000000000000001",
+            title: "Bill · 16 Jul to 15 Aug",
+            collecting:
+                "Your renewal is being collected. Try again after 16 Jul.",
             pay: "Pay ₹98.24",
             setUp: {
                 stepPaise: 20_000,
@@ -523,7 +542,7 @@ describe("paySheet (board 6 frame 2)", () => {
             { steps: STEPS, now: NOW },
         );
         expect(packs).toMatchObject({
-            title: "Pay your packs bill",
+            title: "Bill · 16 Jul to 15 Aug",
             setUp: null,
         });
         const above = paySheet(
@@ -536,6 +555,27 @@ describe("paySheet (board 6 frame 2)", () => {
             { steps: STEPS, now: NOW },
         );
         expect(above?.setUp).toBeNull();
+    });
+
+    it("the plan card's offer: struck regular price, the price now, until when (board 1); the price alone once the note says it (board 14)", () => {
+        const inOffer = bill({ offerEndsOn: "2030-12-01" });
+        expect(planOffer(tokens({ plan: inOffer }), NOW)).toEqual({
+            was: "₹111",
+            amount: "₹83.25",
+            offer: "Offer price until 30 Nov, then ₹111 + GST a month.",
+        });
+        expect(
+            planOffer(
+                tokens({
+                    plan: bill({
+                        offerEndsOn: "2030-12-01",
+                        postOfferTotalPaise: 13_098,
+                    }),
+                }),
+                NOW,
+            ),
+        ).toEqual({ was: null, amount: "₹83.25", offer: null });
+        expect(planOffer(tokens(), NOW)).toBeNull();
     });
 
     it("nothing open: no sheet", () => {
@@ -584,6 +624,32 @@ describe("tokenBanner (board 7)", () => {
                     }),
                 }),
                 opts,
+            ),
+        ).toBeNull();
+    });
+});
+
+describe("planOffer while a move waits", () => {
+    it("says what this cycle was charged, struck from the regular price, with no 'then'", async () => {
+        const { planOffer } = await import("./token-view");
+        const next = {
+            collection: "TOKENS",
+            plan: { currency: "INR" },
+            addons: null,
+            planNow: { unitPaise: 3_300, taxablePaise: 2_475 },
+        } as unknown as Parameters<typeof planOffer>[0];
+        expect(planOffer(next, new Date("2030-06-20T06:00:00Z"), true)).toEqual(
+            {
+                was: "₹33",
+                amount: "₹24.75",
+                offer: null,
+            },
+        );
+        expect(
+            planOffer(
+                { ...next, planNow: null },
+                new Date("2030-06-20T06:00:00Z"),
+                true,
             ),
         ).toBeNull();
     });

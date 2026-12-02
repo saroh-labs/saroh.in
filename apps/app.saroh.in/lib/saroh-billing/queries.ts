@@ -30,6 +30,8 @@ export type TokenScreen =
           autopay: AutopayRowView | null;
           pay: PaySheetView | null;
           hasPhone: boolean;
+          /** The owner's own profile on this business: where Pay now's phone is saved. */
+          phoneProfileId: string | null;
       };
 
 /**

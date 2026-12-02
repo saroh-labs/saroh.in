@@ -173,6 +173,31 @@ export function detailsProblems(
     return out;
 }
 
+const SAID: Record<DetailField, string> = {
+    billingName: "the business name",
+    billingEmail: "the email",
+    addressLine1: "the address",
+    addressLine2: "the address",
+    city: "the address",
+    postalCode: "the address",
+    billingState: "the state",
+    gstin: "the GSTIN",
+    phone: "the phone",
+};
+
+/**
+ * Everything wrong, said once for a screen reader (checkout audit, 2 Dec
+ * 2026): each field still shows its own line, and this is the one alert.
+ */
+export function problemsSaid(errors: DetailErrors): string | null {
+    const wrong = DETAIL_FIELDS.filter((f) => errors[f]);
+    if (!wrong.length) return null;
+    const first = wrong[0];
+    return wrong.length === 1
+        ? `1 thing to fix: ${SAID[first]}.`
+        : `${wrong.length} things to fix, starting with ${SAID[first]}.`;
+}
+
 /** What the change-plan action is sent of the details. */
 export function detailsSent(d: DetailsDraft, asked: DetailsAsked) {
     const typedAddress = asked.address && d.addressLine1.trim();
@@ -211,6 +236,7 @@ export function InvoiceDetailsFields({
     errors,
     onChange,
     india = PROFILE.address === "indian-state-and-pin",
+    announce = true,
 }: {
     asked: DetailsAsked;
     value: DetailsDraft;
@@ -218,6 +244,8 @@ export function InvoiceDetailsFields({
     onChange: (field: DetailField, value: string) => void;
     /** GST's state and GSTIN are India's alone (the edition, DEC-204). */
     india?: boolean;
+    /** False where the checkout says what is wrong once (`problemsSaid`). */
+    announce?: boolean;
 }) {
     const required = needsDetails(asked);
     const input = (field: DetailField) => ({
@@ -237,7 +265,11 @@ export function InvoiceDetailsFields({
                 </p>
             ) : null}
             {asked.name ? (
-                <Field label="Business name" error={errors.billingName}>
+                <Field
+                    announce={announce}
+                    label="Business name"
+                    error={errors.billingName}
+                >
                     <Input
                         id="bill-name"
                         {...input("billingName")}
@@ -247,7 +279,11 @@ export function InvoiceDetailsFields({
                 </Field>
             ) : null}
             {asked.email ? (
-                <Field label="Email for invoices" error={errors.billingEmail}>
+                <Field
+                    announce={announce}
+                    label="Email for invoices"
+                    error={errors.billingEmail}
+                >
                     <Input
                         id="bill-email"
                         {...input("billingEmail")}
@@ -260,6 +296,7 @@ export function InvoiceDetailsFields({
             {asked.address ? (
                 <AddressFields
                     india={india}
+                    announce={announce}
                     value={value}
                     errors={errors}
                     onChange={onChange}
@@ -268,6 +305,7 @@ export function InvoiceDetailsFields({
             {india ? (
                 <>
                     <Field
+                        announce={announce}
                         label="State your business is registered in"
                         optional={required && !asked.state}
                         error={errors.billingState}
@@ -283,6 +321,7 @@ export function InvoiceDetailsFields({
                         />
                     </Field>
                     <Field
+                        announce={announce}
                         label="GSTIN"
                         optional={required}
                         hint="Leave it empty if the business has none."
@@ -300,6 +339,7 @@ export function InvoiceDetailsFields({
             ) : null}
             {asked.phone || asked.phoneRequired ? (
                 <Field
+                    announce={announce}
                     label="Phone"
                     optional={!asked.phoneRequired}
                     hint={
@@ -328,11 +368,13 @@ export function InvoiceDetailsFields({
  */
 function AddressFields({
     india,
+    announce,
     value,
     errors,
     onChange,
 }: {
     india: boolean;
+    announce: boolean;
     value: DetailsDraft;
     errors: DetailErrors;
     onChange: (field: DetailField, value: string) => void;
@@ -350,7 +392,11 @@ function AddressFields({
             >
                 Registered address
             </p>
-            <Field label="Address line 1" error={errors.addressLine1}>
+            <Field
+                announce={announce}
+                label="Address line 1"
+                error={errors.addressLine1}
+            >
                 <Input
                     id="bill-address-line1"
                     value={value.addressLine1}
@@ -359,7 +405,12 @@ function AddressFields({
                     autoComplete="address-line1"
                 />
             </Field>
-            <Field label="Address line 2" optional error={errors.addressLine2}>
+            <Field
+                announce={announce}
+                label="Address line 2"
+                optional
+                error={errors.addressLine2}
+            >
                 <Input
                     id="bill-address-line2"
                     value={value.addressLine2}
@@ -369,7 +420,7 @@ function AddressFields({
                 />
             </Field>
             <div className="grid grid-cols-2 gap-3">
-                <Field label="City" error={errors.city}>
+                <Field announce={announce} label="City" error={errors.city}>
                     <Input
                         id="bill-city"
                         value={value.city}
@@ -379,6 +430,7 @@ function AddressFields({
                     />
                 </Field>
                 <Field
+                    announce={announce}
                     label={india ? "PIN code" : "Postcode"}
                     error={errors.postalCode}
                 >
