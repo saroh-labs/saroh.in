@@ -163,8 +163,9 @@ const NOTHING_ASKED: DetailsAsked = {
  * Back and Pay under them. With details saved it is one step and a
  * "Billed to … · Change" row. One message at a time sits above the
  * buttons: a profile refusal, a payment that didn't finish, or why a
- * GSTIN changed the total. A press outside keeps a typed draft, and the
- * keyboard never starts on Cancel. The older checkout keeps its body.
+ * GSTIN changed the total. A press outside keeps a typed draft, Escape
+ * closes and the page holds the typed details for the next opening
+ * (DEC-285), and the keyboard never starts on Cancel. The older checkout keeps its body.
  *
  * The design moves plan on a click; real money asks first (design
  * deviation, U14).
@@ -174,10 +175,12 @@ export function ChangePlanDialog({
     coupon,
     currentPlan,
     onCouponRefused,
-    onClose,
+    onClose: closed,
     onChanged,
     returnTo,
     yearlyPaid,
+    keptDetails,
+    onKeepDetails,
 }: {
     picked: PickedPlan | null;
     coupon: string;
@@ -192,7 +195,18 @@ export function ChangePlanDialog({
     returnTo?: string;
     /** The catalogue's "pay N months, get 12", for a yearly checkout (board 14). */
     yearlyPaid?: number | null;
+    /** The details typed when Escape closed the last checkout, held by the page (DEC-285). */
+    keptDetails?: DetailsDraft | null;
+    /** Hold these for the next opening, or null to drop them. */
+    onKeepDetails?: (details: DetailsDraft | null) => void;
 }) {
+    // Every way out drops the typed details, but Escape (DEC-285).
+    const onClose = () => {
+        onKeepDetails?.(null);
+        closed();
+    };
+    const escaped = useRef(false);
+    const doneRef = useRef<HTMLButtonElement>(null);
     // A new plan changes the rail's locks and the plan banners.
     const changed = () => {
         afterSettingsSave();
@@ -223,7 +237,9 @@ export function ChangePlanDialog({
         code: string;
         error: string;
     } | null>(null);
-    const [details, setDetails] = useState<DetailsDraft>(EMPTY_DETAILS);
+    const [details, setDetails] = useState<DetailsDraft>(
+        keptDetails ?? EMPTY_DETAILS,
+    );
     const [detailErrors, setDetailErrors] = useState<DetailErrors>({});
     const detailsRef = useRef<HTMLDetailsElement>(null);
     const [pending, start] = useTransition();
@@ -434,11 +450,18 @@ export function ChangePlanDialog({
     }
 
     function changeDetail(field: DetailField, v: string) {
-        setDetails((d) => ({ ...d, [field]: v }));
-        setDetailErrors((e) => {
-            const { [field]: _gone, ...rest } = e;
-            return rest;
-        });
+        const next = { ...details, [field]: v };
+        setDetails(next);
+        // An error goes with its cause: a GSTIN typed stands for the state.
+        const before = detailsProblems(details, asked);
+        const after = detailsProblems(next, asked);
+        setDetailErrors((e) =>
+            Object.fromEntries(
+                Object.entries(e).filter(
+                    ([f]) => f !== field && !(f in before && !(f in after)),
+                ),
+            ),
+        );
     }
 
     function confirm() {
@@ -630,12 +653,20 @@ export function ChangePlanDialog({
         };
         return (
             <Dialog
+                // Its own dialog, so the keyboard is placed as it opens.
+                key="done"
                 open={picked !== null}
                 onOpenChange={(open) => {
                     if (!open) finish();
                 }}
             >
-                <DialogContent size="sm">
+                <DialogContent
+                    size="sm"
+                    onOpenAutoFocus={(event) => {
+                        event.preventDefault();
+                        doneRef.current?.focus();
+                    }}
+                >
                     <span
                         aria-hidden
                         className="inline-flex size-10 items-center justify-center rounded-full bg-success-subtle text-success-subtle-foreground"
@@ -654,7 +685,7 @@ export function ChangePlanDialog({
                         </DialogDescription>
                     </DialogHeader>
                     <DialogFooter>
-                        <Button type="button" onClick={finish}>
+                        <Button ref={doneRef} type="button" onClick={finish}>
                             Done
                         </Button>
                     </DialogFooter>
@@ -792,7 +823,14 @@ export function ChangePlanDialog({
         <Dialog
             open={picked !== null && paying === "no"}
             onOpenChange={(open) => {
-                if (!open && !pending) onClose();
+                const byEscape = escaped.current;
+                escaped.current = false;
+                if (open || pending) return;
+                // Escape may be a slip: the page keeps what was typed (DEC-285).
+                if (byEscape && typed && onKeepDetails) {
+                    onKeepDetails(details);
+                    closed();
+                } else onClose();
             }}
         >
             <DialogContent
@@ -807,6 +845,9 @@ export function ChangePlanDialog({
                 onOpenAutoFocus={(event) => {
                     event.preventDefault();
                     contentRef.current?.focus();
+                }}
+                onEscapeKeyDown={() => {
+                    escaped.current = true;
                 }}
                 // A stray tap must not throw a typed address away.
                 onInteractOutside={(event) => {

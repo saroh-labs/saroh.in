@@ -216,12 +216,27 @@ export function paidWords(
 ): string {
     const cur = q.currency ?? PROFILE.sarohPlanMoney.currency;
     const next = q.next;
+    // Paid once with no autopay (a year, or Global by card): to which day, from the bill.
+    const reason = q.collect?.reason;
+    const last =
+        !setup && q.bill && (reason === "YEARLY" || reason === "NOT_INR")
+            ? day(q.bill.cycleLast, today)
+            : null;
+    // A first plan pays a whole cycle (a first year comes as YEARLY with no credit line): a change pays the rest of one.
+    const whole =
+        q.kind === "NEW" ||
+        (q.kind === "YEARLY" &&
+            Boolean(q.bill?.lines.every((l) => l.kind === "CHARGE")));
+    const span = q.cycle === "year" ? "12 months" : "one month";
     return [
         setup
             ? "Your bank is confirming autopay. This can take up to a day."
             : null,
+        last
+            ? `${whole ? `Paid for ${span}, to` : "Paid to"} ${last}. No autopay.`
+            : null,
         next && next.renewalTotalPaise !== null
-            ? `Next bill ${textMoney(next.renewalTotalPaise, cur)} on ${day(next.renewalOn, today)}.`
+            ? `Next bill ${textMoney(next.renewalTotalPaise, cur)} on ${day(next.renewalOn, today)}.${last && reason === "NOT_INR" ? " We email it to you to pay by card." : ""}`
             : null,
     ]
         .filter(Boolean)

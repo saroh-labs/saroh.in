@@ -953,4 +953,110 @@ describe("ChangePlanDialog: Saroh's own bills (boards 2, 5, 11)", () => {
         ]);
         expect(buttons(dialogNow())).toContain("Pay ₹130.98");
     });
+
+    // Owner, 2 Dec 2026 (DEC-285 and the Done state).
+    const render = (q: unknown, props: Record<string, unknown> = {}) => {
+        quoteChangeAction.mockResolvedValue({ ok: true, data: q });
+        return act(async () => {
+            root.render(
+                <ChangePlanDialog
+                    picked={{ planId: "c", name: "Plan C", cycle: "month" }}
+                    coupon=""
+                    currentPlan="Plan B"
+                    onCouponRefused={vi.fn()}
+                    onClose={vi.fn()}
+                    onChanged={vi.fn()}
+                    {...props}
+                />,
+            );
+            await Promise.resolve();
+        });
+    };
+
+    it("Escape closes and the page keeps the typed details for the next opening; Cancel drops them", async () => {
+        const onClose = vi.fn();
+        const onKeepDetails = vi.fn();
+        await render(missing(), { onClose, onKeepDetails });
+        await press(dialogNow(), "Continue");
+        type(field(dialogNow(), "bill-address-line1"), "4 Mill Road");
+        await act(async () => {
+            document.activeElement?.dispatchEvent(
+                new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+            );
+            await Promise.resolve();
+        });
+        expect(onClose).toHaveBeenCalledTimes(1);
+        expect(onKeepDetails).toHaveBeenLastCalledWith(
+            expect.objectContaining({ addressLine1: "4 Mill Road" }),
+        );
+        const keptDetails = onKeepDetails.mock.calls[0][0] as unknown;
+        // The page draws a fresh dialog for the next plan picked.
+        await render(missing(), {
+            onClose,
+            onKeepDetails,
+            keptDetails,
+            key: "again",
+        });
+        await press(dialogNow(), "Continue");
+        expect(field(dialogNow(), "bill-address-line1").value).toBe(
+            "4 Mill Road",
+        );
+        await press(dialogNow(), "Back");
+        await press(dialogNow(), "Cancel");
+        expect(onKeepDetails).toHaveBeenLastCalledWith(null);
+    });
+
+    it("a year paid once: Done says to which day it is paid, and the keyboard is on Done", async () => {
+        changePlanAction.mockResolvedValue({
+            ok: true,
+            data: { kind: "TOKENS", result: { kind: "PAID", handoff: {} } },
+        });
+        openRazorpayWindow.mockResolvedValue("paid");
+        confirmCheckoutAction.mockResolvedValue({
+            ok: true,
+            data: { state: "completed" },
+        });
+        const year = token({
+            cycle: "year",
+            next: {
+                renewalOn: "2031-06-16",
+                renewalTotalPaise: null,
+                postOfferFrom: null,
+                postOfferTotalPaise: null,
+            },
+            collect: {
+                by: "ONE_TIME",
+                stepPaise: null,
+                reason: "YEARLY",
+                problem: null,
+            },
+        });
+        year.bill.cycleLast = "2031-06-15";
+        await render(year);
+        await press(dialogNow(), "Continue to payment");
+        await tick();
+        await tick();
+        const dialog = dialogNow();
+        expect(dialog.textContent).toContain("You're on Plan C.");
+        expect(dialog.querySelector('[role="status"]')?.textContent).toBe(
+            "Paid for 12 months, to 15 Jun 2031. No autopay.",
+        );
+        expect(document.activeElement?.textContent).toBe("Done");
+    });
+
+    it("an error goes as soon as it no longer applies: a GSTIN typed clears 'Choose the state'", async () => {
+        await render(missing());
+        const dialog = dialogNow();
+        await press(dialog, "Continue");
+        await press(dialog, "Pay ₹130.98");
+        const state = "Choose the state your business is registered in.";
+        expect(dialog.textContent).toContain(state);
+        type(field(dialog, "bill-gstin"), "29AABCI1234A1Z7");
+        expect(dialog.textContent).not.toContain(state);
+        // Still wrong, still said.
+        expect(dialog.textContent).toContain("Add the city.");
+        expect(alerts(dialog)).toEqual([
+            "3 things to fix, starting with the address.",
+        ]);
+    });
 });

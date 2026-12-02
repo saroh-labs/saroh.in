@@ -1038,6 +1038,44 @@ describe("a change's quote on Saroh's own bills (U11, boards 2, 15)", () => {
         expect(paidWords(tq({ next: null }), false)).toBe("");
     });
 
+    it("paid once with no autopay: to which day, and Global's next bill by email (owner, 2 Dec 2026)", () => {
+        const once = (reason: "YEARLY" | "NOT_INR") => ({
+            by: "ONE_TIME" as const,
+            stepPaise: null,
+            reason,
+            problem: null,
+        });
+        const year = tq({
+            kind: "YEARLY",
+            cycle: "year",
+            collect: once("YEARLY"),
+            next: { ...must(tq().next), renewalTotalPaise: null },
+        });
+        must(year.bill).cycleLast = "2031-06-15";
+        const lines = must(year.bill).lines;
+        must(year.bill).lines = lines.filter((l) => l.kind === "CHARGE");
+        expect(paidWords(year, false, "2030-06-16")).toBe(
+            "Paid for 12 months, to 15 Jun 2031. No autopay.",
+        );
+        // A year bought mid-cycle is credited for what was paid: not said as twelve months.
+        expect(
+            paidWords(
+                { ...year, bill: { ...must(year.bill), lines } },
+                false,
+                "2030-06-16",
+            ),
+        ).toBe("Paid to 15 Jun 2031. No autopay.");
+        expect(
+            paidWords(
+                tq({ kind: "NEW", collect: once("NOT_INR"), currency: "USD" }),
+                false,
+                "2030-06-16",
+            ),
+        ).toBe(
+            "Paid for one month, to 15 Jul. No autopay. Next bill $127.45 on 16 Jul. We email it to you to pay by card.",
+        );
+    });
+
     it("Free: kept to the cycle's end, autopay stopped, packs end, no refund (board 12)", () => {
         const free = tq({
             kind: "TO_FREE",

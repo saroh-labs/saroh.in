@@ -20,6 +20,7 @@ import { beforeTax, planMoney } from "@/lib/saroh-billing/money";
 import { Segmented } from "@saroh/ui/segmented";
 import type { PickedPlan } from "./change-plan-dialog";
 import { ChangePlanDialog } from "./change-plan-dialog";
+import type { DetailsDraft } from "./invoice-details";
 import { PlanCard } from "./plan-card";
 import { RefreshButton } from "./refresh-button";
 import { BILLING_HREF, card } from "./styles";
@@ -80,6 +81,8 @@ export function PlanChooser({
         yearly.on ? initialCycle : "month",
     );
     const [picked, setPicked] = useState<PickedPlan | null>(null);
+    // Details typed in a checkout that Escape closed, for the next one (DEC-285).
+    const [keptDetails, setKeptDetails] = useState<DetailsDraft | null>(null);
     const [couponIn, setCouponIn] = useState("");
     const [coupon, setCoupon] = useState("");
     const [couponErr, setCouponErr] = useState("");
@@ -335,6 +338,8 @@ export function PlanChooser({
                 // details and quote start over.
                 key={picked ? `${picked.planId}:${picked.cycle}` : "closed"}
                 picked={picked}
+                keptDetails={keptDetails}
+                onKeepDetails={setKeptDetails}
                 coupon={coupon}
                 currentPlan={currentPlan}
                 onCouponRefused={(error) => {
