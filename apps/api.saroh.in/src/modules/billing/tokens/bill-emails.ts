@@ -78,7 +78,6 @@ async function openPayLinkBill(organizationId: string, billId: string) {
         include: {
             plan: { select: { name: true } },
             organization: { select: { name: true } },
-            subscription: { select: { currentPeriodEnd: true } },
         },
     });
 }
@@ -135,6 +134,7 @@ async function billToPay(
     if (p.moment === "REMINDER" && now >= bill.payBy) return "renewal_came";
     const payUrl = await mintLink(bill);
     if (!payUrl) return "paid_since";
+    const period = `${day(istStartOf(dayColumn(bill.cycleStart)))} to ${day(istStartOf(addDays(dayColumn(bill.cycleEnd), -1)))}`;
     const words = {
         businessName: bill.organization.name,
         planName: bill.plan.name,
@@ -151,9 +151,7 @@ async function billToPay(
             dueAt: day(bill.dueAt),
             addons: bill.stream === "ADDONS",
             disputedCycle:
-                bill.payLinkReason === "DISPUTE_LOST"
-                    ? `${day(istStartOf(dayColumn(bill.cycleStart)))} to ${day(istStartOf(addDays(dayColumn(bill.cycleEnd), -1)))}`
-                    : null,
+                bill.payLinkReason === "DISPUTE_LOST" ? period : null,
         });
     }
     const variant = variantOf(bill);
@@ -168,20 +166,12 @@ async function billToPay(
         ...words,
         variant,
         reason: bill.payLinkReason ?? "",
-        cycle:
-            bill.stream === "PLAN" && bill.cycle === "year" ? "year" : "month",
+        period,
         payBy: day(bill.payBy),
         dueAt: day(bill.dueAt),
         limit: token ? billAmount(token.maxAmountPaise, "INR") : null,
         offerEnded:
             bill.payLinkReason === "YEARLY" && (await offerYearEnded(bill)),
-        yearEnd: bill.subscription.currentPeriodEnd
-            ? day(
-                  istStartOf(
-                      addDays(istDayOf(bill.subscription.currentPeriodEnd), -1),
-                  ),
-              )
-            : null,
         planUrl: await planUrlOf(p.organizationId),
     });
 }
@@ -325,7 +315,6 @@ async function offerEnding(
         select: { maxAmountPaise: true },
     });
     return offerEndingEmail({
-        businessName: sub.organization.name,
         planName: sub.plan.name,
         endsOn: day(istStartOf(addDays(dayColumn(sub.offerEndsAt), -1))),
         firstFullDay: day(istStartOf(full)),
@@ -372,13 +361,10 @@ async function autopayOff(
         },
     });
     if (!sub?.currentPeriodEnd) return "no_renewal";
-    const renewsOn = istDayOf(sub.currentPeriodEnd);
     return autopayOffEmail({
         businessName: sub.organization.name,
         planName: sub.plan.name,
-        lastDay: day(istStartOf(addDays(renewsOn, -1))),
         renewsOn: day(sub.currentPeriodEnd),
-        planUrl: await planUrlOf(p.organizationId),
     });
 }
 

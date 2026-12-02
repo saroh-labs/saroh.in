@@ -52,7 +52,10 @@ export function wrapEmail(
     heading: string,
     paragraphs: string[],
     actions: EmailAction[] = [],
+    /** A small line under the buttons (the pay link's "Anyone with this link…"). */
+    note?: string,
 ): string {
+    const small = "color:#666;font-size:12px";
     const button = actions
         .map(
             (action) =>
@@ -62,7 +65,7 @@ export function wrapEmail(
     return `<div style="font-family:sans-serif;max-width:480px;margin:0 auto">
   <h2>${esc(heading)}</h2>
 ${paragraphs.map((p) => `  <p>${esc(p)}</p>`).join("\n")}
-${button}  <p style="color:#666;font-size:12px">You're getting this because you look after billing for your business on Saroh.</p>
+${button}${note ? `  <p style="${small}">${esc(note)}</p>\n` : ""}  <p style="${small}">You're getting this because you look after billing for your business on Saroh.</p>
 </div>`;
 }
 

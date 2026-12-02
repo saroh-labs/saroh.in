@@ -11,6 +11,7 @@ import { ConflictException } from "@nestjs/common";
 import type { Prisma, SarohBill, SarohCharge } from "@saroh/database";
 import { outsideOrgContext, prisma } from "@saroh/database";
 
+import { dayWords } from "../../../common/words-format";
 import { addDays, istStartOf } from "../bill-dates";
 import { raiseBillingActionInTx } from "../billing-actions";
 import { takeCouponPlaceInTx } from "../coupon-checkout";
@@ -18,6 +19,7 @@ import { holdPayerOffersInTx } from "../offers";
 import type { PeriodBill } from "../period-bill";
 import { periodBill, periodBillSchema } from "../period-bill";
 import { offerHeld, samePayer, tokenOfferHolders } from "../same-payer";
+import { SAROH_TIMEZONE } from "../saroh-invoice-terms";
 import { holdXactLock } from "../xact-lock";
 import type { BillInputsRequest } from "./bill-inputs";
 import { billInputsInTx } from "./bill-inputs";
@@ -38,7 +40,7 @@ export const billingCycleLock = (organizationId: string): string =>
 export class RenewalInFlight extends ConflictException {
     constructor(readonly renewalOn: string) {
         super({
-            message: `Your renewal of ${renewalOn} is being collected. Try again once it has gone through.`,
+            message: `Your renewal is being collected. Try again after ${dayWords(istStartOf(renewalOn), SAROH_TIMEZONE)}.`,
             details: { reason: "renewal-in-flight", date: renewalOn },
         });
     }

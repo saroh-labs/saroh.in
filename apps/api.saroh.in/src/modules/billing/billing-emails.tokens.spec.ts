@@ -24,7 +24,7 @@ const opened = (
         ...base,
         variant: "NO_AUTOPAY",
         reason: "AUTOPAY_OFF",
-        cycle: "month",
+        period: "16 Jul 2030 to 15 Aug 2030",
         payBy: "16 Jul 2030",
         dueAt: "23 Jul 2030",
         planUrl: "https://app.example.com/settings/billing",
@@ -37,22 +37,17 @@ const text = (html: string) =>
         .replace(/&amp;/g, "&");
 
 describe("token-path billing mail (billing map U8)", () => {
-    it("BILL_TO_PAY OPENED, no autopay: ready, GST included, pay by, the link's privacy, one Pay button", () => {
+    it("BILL_TO_PAY OPENED, no autopay: board BT6's sentence, one Pay button, the link's line under it", () => {
         const e = opened();
         expect(e.subject).toBe("Asha's Shop's bill for Plan B is ready");
         expect(text(e.html)).toContain(
-            "next month of Plan B is ₹127.45, GST included. Pay by 16 Jul 2030 to keep going without a break.",
-        );
-        expect(text(e.html)).toContain(
-            "It shows only the amount and your business name.",
+            "Your Saroh bill for 16 Jul 2030 to 15 Aug 2030 is ready: ₹127.45. Pay by 16 Jul 2030.",
         );
         expect(e.html).toContain("Pay ₹127.45");
         expect(text(e.html)).not.toMatch(/fail|due/i);
-        // The payer may not be the owner: the link can go on to them.
-        expect(text(e.html)).toContain(
-            "You can forward this link to whoever pays.",
-        );
-        expect(text(e.html)).not.toContain("Anyone with this link");
+        expect(
+            e.html.indexOf("Anyone with this link can pay this one bill."),
+        ).toBeGreaterThan(e.html.indexOf("Pay ₹127.45</a>"));
     });
 
     it.each([
@@ -93,9 +88,8 @@ describe("token-path billing mail (billing map U8)", () => {
     it("AUTOPAY_FAILED says it didn't go through, and NOTICE_FAILED says why", () => {
         const failed = opened({ variant: "AUTOPAY_FAILED", reason: "FAILED" });
         expect(failed.subject).toContain("didn't go through");
-        expect(text(failed.html)).toContain("Your autopay couldn't pay");
         expect(text(failed.html)).toContain(
-            "Pay by 23 Jul 2030 to keep Plan B",
+            "Your autopay payment didn't go through. Pay ₹127.45 by 23 Jul 2030 to keep Plan B.",
         );
         const notice = opened({
             variant: "AUTOPAY_FAILED",
@@ -107,12 +101,14 @@ describe("token-path billing mail (billing map U8)", () => {
         expect(text(notice.html)).not.toContain("advance notice");
     });
 
-    it("ADDONS: the packs bill, and the yearly plan paid to its end; never a failed word", () => {
-        const e = opened({ variant: "ADDONS", yearEnd: "31 Mar 2031" });
+    it("ADDONS: the packs bill, and the yearly plan isn't affected; never a failed word", () => {
+        const e = opened({ variant: "ADDONS", amount: "₹127.00" });
         expect(e.subject).toContain("packs bill is ready");
+        // Running text drops ".00"; the button keeps it.
         expect(text(e.html)).toContain(
-            "Plan B yearly itself is paid to 31 Mar 2031",
+            "Your packs bill for 16 Jul 2030 to 15 Aug 2030 is ₹127. Pay by 16 Jul 2030 to keep your packs; your yearly plan isn't affected.",
         );
+        expect(e.html).toContain("Pay ₹127.00");
         expect(text(e.html)).not.toMatch(/fail/i);
     });
 
@@ -167,7 +163,7 @@ describe("token-path billing mail (billing map U8)", () => {
 
     it("dollar bills carry no GST words", () => {
         const e = opened({ amount: "USD 22.00", inr: false, reason: "GLOBAL" });
-        expect(text(e.html)).toContain("is USD 22.00. Pay by");
+        expect(text(e.html)).toContain("is ready: USD 22.00. Pay by");
         expect(text(e.html)).not.toMatch(/GST/);
     });
 
@@ -190,33 +186,47 @@ describe("token-path billing mail (billing map U8)", () => {
         expect(text(card.html)).toContain(
             "The card ending 4242 expires before 16 Jul 2030",
         );
-        const offer = offerEndingEmail({
-            businessName: "B",
+        const offerWords = {
             planName: "Plan B",
             endsOn: "31 Jul 2030",
             firstFullDay: "16 Aug 2030",
             postOfferAmount: "₹131.00",
             inr: true,
             addons: false,
-            collect: "AUTOPAY",
             planUrl: "u",
+        };
+        const offer = offerEndingEmail({ ...offerWords, collect: "AUTOPAY" });
+        expect(offer.subject).toBe("Your launch price ends on 31 Jul 2030");
+        expect(text(offer.html)).toContain(
+            "From 16 Aug 2030 your Plan B bill is ₹131 a month with GST. Autopay pays it as usual; nothing to do.",
+        );
+        expect(offer.html).not.toContain("<a ");
+        const above = offerEndingEmail({
+            ...offerWords,
+            collect: "ABOVE_TOKEN",
         });
-        expect(text(offer.html)).toContain(
-            "From 16 Aug 2030, Plan B is ₹131.00 a month, GST included.",
+        expect(text(above.html)).toContain(
+            "₹131 a month with GST, above your autopay limit, so approve a higher limit or we'll email you the bill.",
         );
-        expect(text(offer.html)).toContain(
-            "Your autopay pays it. Nothing to do.",
+        expect(above.html).toContain("Set up autopay");
+        const dollars = offerEndingEmail({
+            ...offerWords,
+            postOfferAmount: "USD 22.00",
+            inr: false,
+            collect: "LINK",
+        });
+        expect(text(dollars.html)).toContain(
+            "your Plan B bill is USD 22 a month.",
         );
+        expect(text(dollars.html)).not.toMatch(/GST/);
         const off = autopayOffEmail({
             businessName: "B",
             planName: "Plan B",
-            lastDay: "15 Jul 2030",
             renewsOn: "16 Jul 2030",
-            planUrl: "u",
         });
-        expect(off.subject).toBe("Autopay is off for B");
+        expect(off.subject).toBe("Autopay turned off");
         expect(text(off.html)).toContain(
-            "Plan B stays until 15 Jul 2030. On 16 Jul 2030 we'll email you a bill to pay.",
+            "You turned off autopay. Plan B continues; we'll email you a bill on 16 Jul 2030.",
         );
     });
 

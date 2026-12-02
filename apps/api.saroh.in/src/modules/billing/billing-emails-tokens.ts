@@ -24,7 +24,11 @@ export interface BillWords {
     payUrl: string;
 }
 
-const gst = (w: Pick<BillWords, "inr">) => (w.inr ? ", GST included" : "");
+const gst = (w: { inr: boolean }) => (w.inr ? " with GST" : "");
+/** Running text drops ".00" ("₹236"); a button keeps the bill's figure. */
+const plain = (amount: string) => amount.replace(/\.00$/, "");
+/** Under every Pay button of a bill's email (board BT6). */
+const LINK_NOTE = "Anyone with this link can pay this one bill.";
 const payButton = (w: BillWords) => ({
     label: `Pay ${w.amount}`,
     href: w.payUrl,
@@ -36,13 +40,12 @@ export function billToPayOpenedEmail(
         variant: BillToPayVariant;
         /** The pay-link reason, for the NO_AUTOPAY and AUTOPAY_FAILED lines. */
         reason: string;
-        cycle: "month" | "year";
+        /** The bill's days: "16 Jul 2030 to 15 Aug 2030". */
+        period: string;
         payBy: string;
         dueAt: string;
         /** ABOVE_TOKEN: the token's limit. */
         limit?: string | null;
-        /** ADDONS: the yearly plan's last day. */
-        yearEnd?: string | null;
         /**
          * YEARLY: the year just paid was at an offer price and this one
          * isn't (the first renewal after it): say why the price went up.
@@ -64,19 +67,20 @@ export function billToPayOpenedEmail(
         };
     }
     if (w.variant === "AUTOPAY_FAILED") {
+        // No payment was tried when the bank's notice failed, so not "didn't go through".
         const first =
             w.reason === "NOTICE_FAILED"
                 ? "This month's autopay couldn't run."
-                : `Your autopay couldn't pay ${w.businessName}'s ${w.planName} bill of ${w.amount}.`;
+                : "Your autopay payment didn't go through.";
         return {
             subject: `Autopay for ${w.businessName} didn't go through`,
             html: wrapEmail(
                 "Autopay didn't go through",
                 [
-                    first,
-                    `Pay by ${w.dueAt} to keep ${w.planName}. You can pay with UPI, card or netbanking.`,
+                    `${first} Pay ${w.amount} by ${w.dueAt} to keep ${w.planName}.`,
                 ],
                 [payButton(w)],
+                LINK_NOTE,
             ),
         };
     }
@@ -86,9 +90,10 @@ export function billToPayOpenedEmail(
             html: wrapEmail(
                 "Your packs bill is ready",
                 [
-                    `Your packs on ${w.planName} yearly renew on ${w.payBy} for ${w.amount}. Pay by then to keep them. ${w.planName} yearly itself is paid to ${w.yearEnd ?? "the end of its year"}.`,
+                    `Your packs bill for ${w.period} is ${plain(w.amount)}. Pay by ${w.payBy} to keep your packs; your yearly plan isn't affected.`,
                 ],
                 [payButton(w)],
+                LINK_NOTE,
             ),
         };
     }
@@ -108,10 +113,11 @@ export function billToPayOpenedEmail(
         html: wrapEmail(
             "Your bill is ready",
             [
-                `${w.businessName}'s next ${w.cycle} of ${w.planName} is ${w.amount}${gst(w)}. Pay by ${w.payBy} to keep going without a break. You can forward this link to whoever pays. It shows only the amount and your business name.`,
+                `Your Saroh bill for ${w.period} is ready: ${w.amount}. Pay by ${w.payBy}.`,
                 ...(extra[w.reason] ? [extra[w.reason]] : []),
             ],
             [payButton(w)],
+            LINK_NOTE,
         ),
     };
 }
@@ -218,7 +224,6 @@ export function cardExpiringEmail(w: {
 
 /** `OFFER_ENDING` (R29): about 7 days before the first full-price cycle. */
 export function offerEndingEmail(w: {
-    businessName: string;
     planName: string;
     endsOn: string;
     firstFullDay: string;
@@ -230,44 +235,48 @@ export function offerEndingEmail(w: {
     collect: "AUTOPAY" | "ABOVE_TOKEN" | "LINK";
     planUrl: string;
 }): RenderedEmail {
+    const amount = `${plain(w.postOfferAmount)} a month${gst(w)}`;
     const how =
         w.collect === "AUTOPAY"
-            ? "Your autopay pays it. Nothing to do."
+            ? ". Autopay pays it as usual; nothing to do."
             : w.collect === "ABOVE_TOKEN"
-              ? "That's above your autopay limit, so set up autopay again or pay by link."
-              : null;
-    const lines = w.addons
-        ? [
-              `${w.businessName} has had the launch offer price on its packs on ${w.planName}. Packs return to their regular price from ${w.firstFullDay}: ${w.postOfferAmount} a month${gst(w)}.`,
-          ]
-        : [
-              `${w.businessName} has had the launch offer price on ${w.planName}. From ${w.firstFullDay}, ${w.planName} is ${w.postOfferAmount} a month${gst(w)}.`,
-          ];
-    if (how) lines.push(how);
-    return {
-        subject: `${w.businessName}'s offer price ends on ${w.endsOn}`,
-        html: wrapEmail("Your offer price is ending", lines, [
-            { label: "Open Plan and billing", href: w.planUrl },
-        ]),
-    };
+              ? ", above your autopay limit, so approve a higher limit or we'll email you the bill."
+              : ".";
+    const line = w.addons
+        ? `From ${w.firstFullDay} your packs on ${w.planName} are back at their regular price: ${amount}${how}`
+        : `From ${w.firstFullDay} your ${w.planName} bill is ${amount}${how}`;
+    const heading = `Your launch price ends on ${w.endsOn}`;
+    // Board BT14: nothing to press when autopay covers it.
+    const actions =
+        w.collect === "AUTOPAY"
+            ? []
+            : [
+                  {
+                      label:
+                          w.collect === "ABOVE_TOKEN"
+                              ? "Set up autopay"
+                              : "Open Plan and billing",
+                      href: w.planUrl,
+                  },
+              ];
+    return { subject: heading, html: wrapEmail(heading, [line], actions) };
 }
 
 /** `AUTOPAY_OFF`: the business turned autopay off; the plan stays. */
 export function autopayOffEmail(w: {
     businessName: string;
     planName: string;
-    lastDay: string;
     renewsOn: string;
-    planUrl: string;
 }): RenderedEmail {
     return {
-        subject: `Autopay is off for ${w.businessName}`,
+        subject: "Autopay turned off",
         html: wrapEmail(
-            "Autopay is off",
+            "Autopay turned off",
             [
-                `You turned off autopay for ${w.planName}. ${w.planName} stays until ${w.lastDay}. On ${w.renewsOn} we'll email you a bill to pay. To stop the plan instead, choose Free in Plan and billing.`,
+                `You turned off autopay. ${w.planName} continues; we'll email you a bill on ${w.renewsOn}.`,
             ],
-            [{ label: "Open Plan and billing", href: w.planUrl }],
+            [],
+            `${w.businessName} · Settings › Plan and billing`,
         ),
     };
 }
