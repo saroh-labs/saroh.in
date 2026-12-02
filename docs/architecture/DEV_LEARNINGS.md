@@ -7671,3 +7671,10 @@ object doesn't prove the read carries the field.
 **Cause**: they skip on the waitlist build, which is the only saroh.in CI built. Production builds the site open, so the pages customers see had no browser test.
 **Fix**: CI builds `web` a second time with the launch switch open (`build:open`, `.next-open`, port 3009, `E2E_WEB_OPEN_URL`) and those tests open it.
 **Rule**: a test that skips on CI's only build is no test. A page behind a build switch gets a second build, as Global has (`docs/patterns/devops-tooling-and-deploy.md`).
+
+## Code scanning flagged the Ask AI stream and a generated file, both safe (2 Dec 2026)
+
+**Symptom**: two open CodeQL alerts, `js/reflected-xss` on `res.write` in the Ask AI stream and `js/bad-code-sanitization` on the generated tools list. Sixteen alerts of the same family had been dismissed before.
+**Cause**: the stream sets `text/event-stream`, but CodeQL's Nest model never reads a response header, so every `res.write` of request data reads as HTML. The generated file put a checked slug through `JSON.stringify`, which is the exact shape that query looks for.
+**Fix**: `sseFrame` writes `<`, `>` and `&` as `\uXXXX` escapes (still the same JSON to the reader). The tools list quotes the checked slug directly.
+**Rule**: write the shape the scanner understands before dismissing. `docs/patterns/devops-tooling-and-deploy.md` → Code scanning.
