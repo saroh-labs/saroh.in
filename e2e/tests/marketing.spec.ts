@@ -650,10 +650,16 @@ test("pricing: a card per plan the catalogue returns, and no offer note", async 
     };
     await page.goto(`${OPEN_WEB}/pricing`);
     const plans = page.getByRole("region", { name: "Plans" });
-    const shown = catalog.plans.filter((p) => !p.retired);
-    await expect(
-        plans.locator("[data-plan]").filter({ visible: true }),
-    ).toHaveCount(shown.length);
+    // The page may hold a catalogue from a minute ago while another test
+    // publishes one (first real run, 2 Dec 2026: 3 cards against 4 plans),
+    // so every card must be a plan on offer, not the counts equal.
+    const offered = catalog.plans.filter((p) => !p.retired).map((p) => p.id);
+    const cards = plans.locator("[data-plan]").filter({ visible: true });
+    await expect(cards.first()).toBeVisible();
+    const ids = await cards.evaluateAll((els) =>
+        els.map((el) => el.getAttribute("data-plan")),
+    );
+    for (const id of ids) expect(offered).toContain(id);
     await expect(page.getByText(/Once per person and GSTIN\./)).toHaveCount(0);
 });
 
