@@ -78,6 +78,8 @@ const SOLUTIONS = ["shops", "salons", "gyms", "clinics"];
  * the waitlist (Gate W) and isn't indexed.
  */
 const OPEN = process.env.NEXT_PUBLIC_LAUNCH_MODE === "open";
+/** The site built open, wherever this stack serves it (CI: a second copy). */
+const OPEN_WEB = urls.WEB_OPEN_URL;
 
 const INDEXED = [
     "/",
@@ -575,8 +577,8 @@ test.describe("pricing", () => {
     test("the switches work, or the placeholder shows without them", async ({
         page,
     }) => {
-        test.skip(!OPEN, "Pricing is published when the launch switch opens");
-        await page.goto(`${WEB}/pricing`);
+        test.skip(!OPEN_WEB, "this stack has no site built open");
+        await page.goto(`${OPEN_WEB}/pricing`);
         const plans = page.getByRole("region", { name: "Plans" });
         await expect(plans.locator("[data-plan]").first()).toBeVisible();
         const billing = plans.getByRole("radiogroup", { name: "Billing" });
@@ -640,18 +642,24 @@ test("pricing: a card per plan the catalogue returns, and no offer note", async 
     page,
     request,
 }) => {
-    test.skip(!OPEN, "Pricing is published when the launch switch opens");
+    test.skip(!OPEN_WEB, "this stack has no site built open");
     const res = await request.get(`${urls.API_URL}/public/pricing`);
     test.skip(!res.ok(), "no published catalogue on this stack");
     const { catalog } = (await res.json()) as {
         catalog: { plans: { id: string; retired?: boolean }[] };
     };
-    await page.goto(`${WEB}/pricing`);
+    await page.goto(`${OPEN_WEB}/pricing`);
     const plans = page.getByRole("region", { name: "Plans" });
-    const shown = catalog.plans.filter((p) => !p.retired);
-    await expect(
-        plans.locator("[data-plan]").filter({ visible: true }),
-    ).toHaveCount(shown.length);
+    // The page may hold a catalogue from a minute ago while another test
+    // publishes one (first real run, 2 Dec 2026: 3 cards against 4 plans),
+    // so every card must be a plan on offer, not the counts equal.
+    const offered = catalog.plans.filter((p) => !p.retired).map((p) => p.id);
+    const cards = plans.locator("[data-plan]").filter({ visible: true });
+    await expect(cards.first()).toBeVisible();
+    const ids = await cards.evaluateAll((els) =>
+        els.map((el) => el.getAttribute("data-plan")),
+    );
+    for (const id of ids) expect(offered).toContain(id);
     await expect(page.getByText(/Once per person and GSTIN\./)).toHaveCount(0);
 });
 

@@ -3699,3 +3699,13 @@ yearly offer price
 - Decision: **Escape still closes the checkout, and the page holds the typed details.** The next checkout opened in the same visit to the plans page, for the same plan or another, starts with them. Cancel and the close button are still decisions and drop them, and so does a checkout that finishes. Nothing is stored past the page visit, and no "changes not saved" prompt is added. Every other overlay keeps the rule: Escape drops the draft.
 - Limits (security review, 2 Dec 2026): the held details belong to the business they were typed for, so another business opened in place starts with none (`change-plan-screen.tsx` keys the picker by the open business). A checkout quotes with and sends them only after their fields were drawn in it. Every call the checkout makes carries its business, so one opened in another tab is refused.
 - Rules: `apps/app.saroh.in/components/settings/plan-billing/change-plan-dialog.tsx` (`keptDetails`, `onKeepDetails`), `plan-chooser.tsx`, `docs/patterns/frontend-forms.md` → Ways out.
+
+## DEC-286 Global's sign-in pages offer no Google until Google has verified the app
+
+**Status: Accepted — 2026-12-02** · owner (2 Dec 2026: "disable google auth in saroh.tech for now, as we have not yet been verified")
+
+- Context: Google sign-in is one client for both editions, so setting its keys turned it on for Global too, where Google shows its unverified-app warning.
+- Decision: **Global's sign-in and sign-up pages do not offer Google for now.** India's are unchanged. Email sign-in and Global's own GitHub pair are unchanged.
+- Limits: this hides the offer (`GET /public/sign-in-options`); the Google round trip itself is not refused on Global's address. Someone who already signed up there with Google sets a password by "Forgot password" until it is back.
+- To turn it back on: `googleSignIn: true` for `GLOBAL` in `packages/edition/src/index.ts`, with the next release.
+- Rules: `packages/edition/src/index.ts` (`googleSignIn`), `apps/api.saroh.in/src/modules/sign-in-options/sign-in-options.ts`.

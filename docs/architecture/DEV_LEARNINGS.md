@@ -7664,3 +7664,10 @@ object doesn't prove the read carries the field.
 **Fix**: `scripts/check-media-headers.mjs` tells a challenge apart (a 403 carrying `cf-mitigated: challenge`, never the header alone, since 2 Dec) and writes a warning on the run instead of failing. Since 2 Dec a run where every domain was challenged fails, because nothing was verified (`exitCode`). Bot Fight Mode stays on (owner).
 **Rule**: a live check run from CI against a Cloudflare zone treats a challenge as "not checked", never as a pass or a wrong answer, fails when nothing at all was checked, and says how to check by hand (`backend-integrations.md` → Media storage). Test: `check-media-headers.test.mjs`.
 **Category**: deploy · CI
+
+## The pricing page's browser tests never ran in CI (2 Dec 2026)
+
+**Symptom**: `pricing-calculator.spec.ts` and the open-only Pricing tests in `marketing.spec.ts` were green on every run and tested nothing.
+**Cause**: they skip on the waitlist build, which is the only saroh.in CI built. Production builds the site open, so the pages customers see had no browser test.
+**Fix**: CI builds `web` a second time with the launch switch open (`build:open`, `.next-open`, port 3009, `E2E_WEB_OPEN_URL`) and those tests open it.
+**Rule**: a test that skips on CI's only build is no test. A page behind a build switch gets a second build, as Global has (`docs/patterns/devops-tooling-and-deploy.md`).

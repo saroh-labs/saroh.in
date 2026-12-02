@@ -17,11 +17,10 @@ import { urls } from "../playwright.config";
  *   least 44px, and its answer rides at the bottom once it scrolls away.
  */
 
-// /pricing is drawn only once the launch switch is open (marketing.spec.ts).
-const OPEN = process.env.NEXT_PUBLIC_LAUNCH_MODE === "open";
-const PRICING = `${urls.WEB_URL}/pricing`;
+// /pricing is drawn only by the site built with the launch switch open.
+const PRICING = `${urls.WEB_OPEN_URL}/pricing`;
 
-test.skip(!OPEN, "/pricing is the waitlist until the launch switch is open");
+test.skip(!urls.WEB_OPEN_URL, "this stack has no site built open");
 
 test("answers from the server, then follows presets and numbers", async ({
     page,
