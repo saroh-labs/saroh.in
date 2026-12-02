@@ -26,6 +26,8 @@ export function useCheckoutConfirm(
     planName: string,
     /** What a declined payment says when the API gives no words (a bill isn't a plan to choose again). */
     failedWords?: { lead: string; detail: string },
+    /** The business the checkout was opened for: a confirm never checks another's. */
+    orgId?: string,
 ) {
     const [phase, setPhase] = useState<ConfirmPhase>("idle");
     const busy = useRef(false);
@@ -57,7 +59,7 @@ export function useCheckoutConfirm(
             setPhase("checking");
             try {
                 for (let i = 0; i < tries; i += 1) {
-                    const res = await confirmCheckoutAction(returned);
+                    const res = await confirmCheckoutAction(returned, orgId);
                     const state = res.ok ? res.data.state : "waiting";
                     if (state !== "waiting") {
                         setPhase("settled");
@@ -110,7 +112,7 @@ export function useCheckoutConfirm(
                 busy.current = false;
             }
         },
-        [planName, failedWords],
+        [planName, failedWords, orgId],
     );
 
     return { phase, confirm, takeNext, takeDeclined };

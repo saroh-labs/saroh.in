@@ -63,6 +63,8 @@ import { BILL_ZONE, PAY_NOW_HREF } from "@/lib/saroh-billing/token-view";
 
 import { runAction } from "@/lib/api/run-action";
 import { afterSettingsSave } from "@/lib/query/invalidate";
+import { useOrgIdOrNull } from "@/lib/query/org";
+import { asOrg } from "@/lib/settings/use-settings";
 import { ChangeBillingProfileSheet } from "./billing-profile-sheets";
 import type {
     DetailErrors,
@@ -100,9 +102,9 @@ type Quoting =
     | { state: "failed"; error: string };
 
 /** A quote's answer, for the request it answers. */
-type Answer =
-    | { key: string; state: "ready"; quote: ChangeQuote }
-    | { key: string; state: "failed"; error: string };
+type Answer = { key: string; gstin: string } & (
+    { state: "ready"; quote: ChangeQuote } | { state: "failed"; error: string }
+);
 
 export { addressProblems } from "./invoice-details";
 
@@ -206,6 +208,9 @@ export function ChangePlanDialog({
         closed();
     };
     const escaped = useRef(false);
+    // The business this checkout was opened for goes with every call it makes, so a
+    // business opened in another tab is refused (`writeAsOrg`), never quoted or charged.
+    const orgId = useOrgIdOrNull() ?? undefined;
     const doneRef = useRef<HTMLButtonElement>(null);
     // A new plan changes the rail's locks and the plan banners.
     const changed = () => {
@@ -220,7 +225,7 @@ export function ChangePlanDialog({
         confirm: confirmPaid,
         takeNext,
         takeDeclined,
-    } = useCheckoutConfirm(picked?.name ?? "");
+    } = useCheckoutConfirm(picked?.name ?? "", undefined, orgId);
     // Board CKB: the bill and how to pay, then the details alone.
     const [step, setStep] = useState<"bill" | "details">("bill");
     const contentRef = useRef<HTMLDivElement>(null);
@@ -228,8 +233,9 @@ export function ChangePlanDialog({
     const [payProblem, setPayProblem] = useState<string | null>(null);
     // "Billed to": the profile's name and place, read once details are saved.
     const [billed, setBilled] = useState<string | null>(null);
-    // Whether the offer was refused before any GSTIN was typed.
-    const [bareRefused, setBareRefused] = useState(false);
+    // Whether a quote made here with no GSTIN carried the offer: only then is
+    // a refusal after a GSTIN known to be the GSTIN's.
+    const [bareOffered, setBareOffered] = useState(false);
     // U16 Y1, Y3: a yearly plan paid, its packs' first monthly bill offered next.
     const [packs, setPacks] = useState<TokenQuote | null>(null);
     const [answer, setAnswer] = useState<Answer | null>(null);
@@ -237,9 +243,17 @@ export function ChangePlanDialog({
         code: string;
         error: string;
     } | null>(null);
-    const [details, setDetails] = useState<DetailsDraft>(
-        keptDetails ?? EMPTY_DETAILS,
+    const [details, setDetails] = useState<DetailsDraft>(EMPTY_DETAILS);
+    // Details kept from the last checkout (DEC-285) wait here until their fields are
+    // drawn: nothing the person hasn't seen in this checkout is quoted with or sent.
+    const [unseen, setUnseen] = useState<DetailsDraft | null>(
+        keptDetails ?? null,
     );
+    function showKept() {
+        if (!unseen) return;
+        setDetails(unseen);
+        setUnseen(null);
+    }
     const [detailErrors, setDetailErrors] = useState<DetailErrors>({});
     const detailsRef = useRef<HTMLDetailsElement>(null);
     const [pending, start] = useTransition();
@@ -277,9 +291,12 @@ export function ChangePlanDialog({
 
     /** Open "Choose who Saroh bills" over the dialog. */
     async function chooseProfile() {
-        const res = await runAction(() => billingProfileViewAction(), {
-            setBusy: setLoadingProfiles,
-        });
+        const res = await runAction(
+            () => billingProfileViewAction(...asOrg(orgId)),
+            {
+                setBusy: setLoadingProfiles,
+            },
+        );
         if (!res) return;
         if (!res.ok) {
             showError(res.error);
@@ -300,6 +317,9 @@ export function ChangePlanDialog({
     // Loading until the answer for this very request has landed.
     const quoting: Quoting =
         answer?.key === key && key ? answer : { state: "loading" };
+    // The quote on screen was made for another GSTIN than the one typed now:
+    // its total isn't what Pay would charge, so Pay waits for the new one.
+    const requoting = quoting.state === "ready" && answer?.gstin !== gstin;
     // A refusal holds until the dialog is quoted again (a profile chosen).
     const profileRefused = refused?.key === key ? refused : null;
     const sharedWith =
@@ -310,28 +330,30 @@ export function ChangePlanDialog({
     useEffect(() => {
         if (!picked) return;
         let live = true;
-        void quoteChangeAction({
-            plan: picked.planId,
-            cycle: picked.cycle,
-            coupon: code || undefined,
-            autopay,
-            gstin: gstin || undefined,
-        }).then((res) => {
+        void quoteChangeAction(
+            {
+                plan: picked.planId,
+                cycle: picked.cycle,
+                coupon: code || undefined,
+                autopay,
+                gstin: gstin || undefined,
+            },
+            ...asOrg(orgId),
+        ).then((res) => {
             if (!live) return;
             if (res.ok) {
                 if (!gstin) {
-                    setBareRefused(
-                        isTokenQuote(res.data) &&
-                            Boolean(res.data.offer.refusal),
+                    setBareOffered(
+                        isTokenQuote(res.data) && !res.data.offer.refusal,
                     );
                 }
-                setAnswer({ key, state: "ready", quote: res.data });
+                setAnswer({ key, gstin, state: "ready", quote: res.data });
             } else if (res.field === "coupon" && code) {
                 // Quoted again without it: the parent clears the code.
                 setDropped({ code, error: res.error });
                 onCouponRefused(res.error);
             } else {
-                setAnswer({ key, state: "failed", error: res.error });
+                setAnswer({ key, gstin, state: "failed", error: res.error });
             }
         });
         return () => {
@@ -395,6 +417,17 @@ export function ChangePlanDialog({
         (quoting.quote.billingDetails?.profile === null ||
             Boolean(quoting.quote.billingDetails?.missing.includes("profile")));
 
+    // The older checkout draws its fields beside the bill: kept details show (opened) with it.
+    if (
+        unseen &&
+        quoting.state === "ready" &&
+        summary?.toPayment &&
+        !tokenSummary &&
+        !noProfile
+    ) {
+        showKept();
+    }
+
     /** Board 5: ask to be told when Global's card payments open (the Free note's own ask). */
     async function tellMe() {
         const res = await runAction(tellMeWhenPaidPlans, {
@@ -415,7 +448,7 @@ export function ChangePlanDialog({
     useEffect(() => {
         if (!showBilled) return;
         let live = true;
-        void billingProfileViewAction().then((res) => {
+        void billingProfileViewAction(...asOrg(orgId)).then((res) => {
             const p = res.ok ? res.data.current : null;
             if (!live || !p) return;
             const place = p.mine
@@ -426,10 +459,11 @@ export function ChangePlanDialog({
         return () => {
             live = false;
         };
-    }, [showBilled, attempt]);
+    }, [showBilled, attempt, orgId]);
 
     /** Move between the steps: the keyboard to the first field, or back to the dialog. */
     function toStep(next: "bill" | "details") {
+        if (next === "details") showKept();
         setStep(next);
         requestAnimationFrame(() => {
             const first =
@@ -444,6 +478,7 @@ export function ChangePlanDialog({
 
     /** Open the details and put the keyboard on the first field in error. */
     function showProblems() {
+        showKept();
         if (tokenSummary) setStep("details");
         if (detailsRef.current) detailsRef.current.open = true;
         requestAnimationFrame(() => focusFirstError(contentRef.current));
@@ -465,7 +500,7 @@ export function ChangePlanDialog({
     }
 
     function confirm() {
-        if (!picked || quoting.state !== "ready") return;
+        if (!picked || quoting.state !== "ready" || requoting) return;
         if (noProfile) {
             void chooseProfile();
             return;
@@ -481,14 +516,17 @@ export function ChangePlanDialog({
         setPayProblem(null);
         start(async () => {
             const res = await runAction(() =>
-                changePlanAction({
-                    plan: picked.planId,
-                    cycle: picked.cycle,
-                    coupon: code || undefined,
-                    ...(tokenQuote ? { autopay } : {}),
-                    ...detailsSent(details, asked),
-                    ...(sharedWith ? { confirmSharedProfile: true } : {}),
-                }),
+                changePlanAction(
+                    {
+                        plan: picked.planId,
+                        cycle: picked.cycle,
+                        coupon: code || undefined,
+                        ...(tokenQuote ? { autopay } : {}),
+                        ...detailsSent(details, asked),
+                        ...(sharedWith ? { confirmSharedProfile: true } : {}),
+                    },
+                    ...asOrg(orgId),
+                ),
             );
             if (!res) return;
             if (!res.ok) {
@@ -637,6 +675,7 @@ export function ChangePlanDialog({
         return (
             <PacksNext
                 quote={packs}
+                orgId={orgId}
                 onDone={() => {
                     setPacks(null);
                     onClose();
@@ -805,7 +844,9 @@ export function ChangePlanDialog({
         );
     }
 
-    const typed = DETAIL_FIELDS.some((f) => details[f].trim());
+    // What Escape keeps: the typed details, or kept ones not opened this time.
+    const draft = unseen ?? details;
+    const typed = DETAIL_FIELDS.some((f) => draft[f].trim());
     const totalLine = tokenSummary?.lines[tokenSummary.lines.length - 1];
     // Anything the details step would draw for a business with nothing missing.
     const editable =
@@ -828,7 +869,7 @@ export function ChangePlanDialog({
                 if (open || pending) return;
                 // Escape may be a slip: the page keeps what was typed (DEC-285).
                 if (byEscape && typed && onKeepDetails) {
-                    onKeepDetails(details);
+                    onKeepDetails(draft);
                     closed();
                 } else onClose();
             }}
@@ -1135,7 +1176,11 @@ export function ChangePlanDialog({
                                 <details
                                     ref={detailsRef}
                                     // Open from the start when something must be given.
-                                    open={required || undefined}
+                                    open={
+                                        required ||
+                                        Boolean(keptDetails) ||
+                                        undefined
+                                    }
                                     className="group rounded-lg border border-border px-3.5 py-2.5 text-[13px]"
                                 >
                                     <summary className="cursor-pointer font-semibold">
@@ -1205,7 +1250,7 @@ export function ChangePlanDialog({
                             className="px-3 py-2.5 text-[13px]"
                         >
                             <p className="text-pretty font-medium">
-                                {gstin && !bareRefused
+                                {gstin && bareOffered
                                     ? OFFER_USED_WITH_GSTIN
                                     : tokenSummary.offerRefused}
                             </p>
@@ -1247,8 +1292,12 @@ export function ChangePlanDialog({
                                     data-ph-unmask=""
                                     className="max-sm:flex-1"
                                     onClick={confirm}
-                                    busy={pending}
-                                    busyLabel="Opening the payment…"
+                                    busy={pending || requoting}
+                                    busyLabel={
+                                        requoting
+                                            ? "Working out the price…"
+                                            : "Opening the payment…"
+                                    }
                                 >
                                     {sharedWith
                                         ? `Save for ${sharedWith} businesses and continue`
@@ -1307,11 +1356,13 @@ export function ChangePlanDialog({
                                 <Button
                                     type="button"
                                     onClick={confirm}
-                                    busy={pending}
+                                    busy={pending || requoting}
                                     busyLabel={
-                                        summary.toPayment
-                                            ? "Opening the payment…"
-                                            : "Changing…"
+                                        requoting
+                                            ? "Working out the price…"
+                                            : summary.toPayment
+                                              ? "Opening the payment…"
+                                              : "Changing…"
                                     }
                                 >
                                     {sharedWith

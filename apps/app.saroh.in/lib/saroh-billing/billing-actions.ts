@@ -221,7 +221,10 @@ function tokenRefusalOf(body: unknown): { reason?: string; date?: string } {
 /** What moving to a plan would be and cost; a coupon refused names `coupon`. */
 export async function quoteChangeAction(
     input: unknown,
+    orgId?: string,
 ): Promise<ApiResult<ChangeQuote>> {
+    // A checkout sends its business: a quote is never another business's.
+    if (orgId) return writeAsOrg(orgId, () => quoteChangeAction(input));
     const c = clean(input);
     if (!c) return { ok: false, error: QUOTE_FAILED };
     if (c.coupon && !COUPON.test(c.coupon)) {
@@ -340,7 +343,9 @@ const CONFIRM_STATES = new Set([
  */
 export async function confirmCheckoutAction(
     returned?: unknown,
+    orgId?: string,
 ): Promise<ApiResult<ConfirmResult>> {
+    if (orgId) return writeAsOrg(orgId, () => confirmCheckoutAction(returned));
     const res = await forgetGateAfter(
         await send<ConfirmResult>(
             "/billing/checkout/confirm",
@@ -524,9 +529,10 @@ function cleanProfile(input: unknown): ProfileEdit {
 }
 
 /** Who Saroh bills, read for a sheet opened away from Plan & billing. */
-export async function billingProfileViewAction(): Promise<
-    ApiResult<BusinessBillingProfile>
-> {
+export async function billingProfileViewAction(
+    orgId?: string,
+): Promise<ApiResult<BusinessBillingProfile>> {
+    if (orgId) return writeAsOrg(orgId, () => billingProfileViewAction());
     return send<BusinessBillingProfile>(
         "/billing/profile",
         PROFILE_READ_FAILED,
