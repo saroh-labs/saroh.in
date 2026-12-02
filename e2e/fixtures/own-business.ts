@@ -65,7 +65,14 @@ export async function makeBusiness(
     page: Page,
     testInfo: TestInfo,
     prefix = "own",
-    { country = "IN" }: { country?: OwnCountry } = {},
+    {
+        country = "IN",
+        newBillingProfile,
+    }: {
+        country?: OwnCountry;
+        /** A billing profile made with the business, in place of her first (India). */
+        newBillingProfile?: Record<string, string>;
+    } = {},
 ): Promise<OwnBusiness> {
     await useSession(page, "founder");
     const address = ownAddress(prefix, testInfo);
@@ -81,7 +88,11 @@ export async function makeBusiness(
             kind: "BUSINESS",
             address,
             profile: { country, timezone: COUNTRIES[country].timezone },
-            ...(india ? await billingChoice(page) : {}),
+            ...(!india
+                ? {}
+                : newBillingProfile
+                  ? { newBillingProfile }
+                  : await billingChoice(page)),
         },
     });
     expect(res.ok(), `set up ${name}: ${await res.text()}`).toBe(true);
