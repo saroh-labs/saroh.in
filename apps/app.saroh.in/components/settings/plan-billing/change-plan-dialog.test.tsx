@@ -6,7 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ChangeQuote } from "@/lib/saroh-billing/plan-view";
 
+import { OrgProvider } from "@/lib/query/org";
+
 import { addressProblems, ChangePlanDialog } from "./change-plan-dialog";
+import { EMPTY_DETAILS } from "./invoice-details";
 
 vi.mock("next/navigation", () => ({
     useRouter: () => ({ refresh: vi.fn(), replace: vi.fn() }),
@@ -376,7 +379,11 @@ describe("ChangePlanDialog: the registered address for Saroh's invoice (Rule 46(
         type(field(dialog, "bill-address-line1"), "4 Mill Road");
         type(field(dialog, "bill-city"), "Pune");
         type(field(dialog, "bill-pin"), "411001");
+        // The button waits for the GSTIN's own quote.
+        await act(() => Promise.resolve());
         type(field(dialog, "bill-phone"), "+91 98450 12345");
+        // The button waits for the GSTIN's own quote.
+        await act(() => Promise.resolve());
         await press(dialog, "Continue to payment");
         expect(changePlanAction).toHaveBeenCalledWith(
             expect.objectContaining({
@@ -556,6 +563,8 @@ describe("ChangePlanDialog: a checkout that would change the billing profile (18
         type(field(dialog, "bill-address-line1"), "4 Mill Road");
         type(field(dialog, "bill-city"), "Pune");
         type(field(dialog, "bill-pin"), "411001");
+        // The button waits for the GSTIN's own quote.
+        await act(() => Promise.resolve());
         await press(dialog, "Continue to payment");
     }
 
@@ -1058,5 +1067,147 @@ describe("ChangePlanDialog: Saroh's own bills (boards 2, 5, 11)", () => {
         expect(alerts(dialog)).toEqual([
             "3 things to fix, starting with the address.",
         ]);
+    });
+
+    // Security review, 2 Dec 2026.
+    const GSTIN = "29AAAAA0000A1ZY";
+    const kept = { ...EMPTY_DETAILS, gstin: GSTIN, billingState: "29" };
+    const dearer = () => {
+        const q = token({
+            registeredAddress: false,
+            billingDetails: { missing: ["address", "state"], phone: false },
+            offer: { applied: false, endsOn: null, refusal: "GSTIN" },
+        });
+        q.bill.totals = {
+            taxPaise: 2_700,
+            totalPaise: 17_700,
+            discountPaise: 0,
+        };
+        return q;
+    };
+
+    it("kept details the checkout never drew are not quoted with or sent", async () => {
+        changePlanAction.mockResolvedValue({ ok: false, error: "stop" });
+        await render(token(), { keptDetails: kept, onKeepDetails: vi.fn() });
+        await press(dialogNow(), "Pay ₹130.98");
+        const sent = changePlanAction.mock.calls[0][0] as Record<
+            string,
+            unknown
+        >;
+        expect(sent.gstin).toBeUndefined();
+        expect(sent.billingState).toBeUndefined();
+        expect(
+            quoteChangeAction.mock.calls.some(
+                (c) => (c[0] as { gstin?: string }).gstin,
+            ),
+        ).toBe(false);
+        // Opened, they are drawn, and from then on they count.
+        await press(dialogNow(), "Change");
+        expect(field(dialogNow(), "bill-gstin").value).toBe(GSTIN);
+        await tick();
+        expect(quoteChangeAction).toHaveBeenLastCalledWith(
+            expect.objectContaining({ gstin: GSTIN }),
+        );
+        await press(dialogNow(), "Pay ₹130.98");
+        expect(changePlanAction).toHaveBeenLastCalledWith(
+            expect.objectContaining({ gstin: GSTIN, billingState: "29" }),
+        );
+    });
+
+    it("kept details not opened this time are still kept by Escape", async () => {
+        const onKeepDetails = vi.fn();
+        await render(token(), { keptDetails: kept, onKeepDetails });
+        await act(async () => {
+            document.activeElement?.dispatchEvent(
+                new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+            );
+            await Promise.resolve();
+        });
+        expect(onKeepDetails).toHaveBeenLastCalledWith(kept);
+    });
+
+    it("every call the checkout makes carries the business it was opened for", async () => {
+        changePlanAction.mockResolvedValue({
+            ok: true,
+            data: { kind: "TOKENS", result: { kind: "SETUP", handoff: {} } },
+        });
+        openRazorpayWindow.mockResolvedValue("paid");
+        confirmCheckoutAction.mockResolvedValue({
+            ok: true,
+            data: { state: "failed" },
+        });
+        quoteChangeAction.mockResolvedValue({ ok: true, data: token() });
+        await act(async () => {
+            root.render(
+                <OrgProvider orgId="org_x">
+                    <ChangePlanDialog
+                        picked={{ planId: "c", name: "Plan C", cycle: "month" }}
+                        coupon=""
+                        currentPlan="Plan B"
+                        onCouponRefused={vi.fn()}
+                        onClose={vi.fn()}
+                        onChanged={vi.fn()}
+                    />
+                </OrgProvider>,
+            );
+            await Promise.resolve();
+        });
+        await tick();
+        await press(dialogNow(), "Pay ₹130.98");
+        await tick();
+        await tick();
+        for (const action of [
+            quoteChangeAction,
+            changePlanAction,
+            confirmCheckoutAction,
+            billingProfileViewAction,
+        ]) {
+            expect(action).toHaveBeenCalled();
+            for (const call of action.mock.calls) {
+                expect(call[call.length - 1]).toBe("org_x");
+            }
+        }
+    });
+
+    it("Pay waits, busy, while a typed GSTIN is quoted again, then says the new total", async () => {
+        await render(missing());
+        const dialog = dialogNow();
+        await press(dialog, "Continue");
+        let land: (v: unknown) => void = () => undefined;
+        quoteChangeAction.mockReturnValue(new Promise((r) => (land = r)));
+        type(field(dialog, "bill-gstin"), GSTIN);
+        await tick();
+        const pay = Array.from(dialog.querySelectorAll("button")).find(
+            (b) => b.getAttribute("aria-busy") === "true",
+        );
+        expect(pay?.textContent).toBe("Working out the price…");
+        expect(buttons(dialog)).not.toContain("Pay ₹130.98");
+        await act(async () => {
+            pay?.click();
+            await Promise.resolve();
+        });
+        expect(changePlanAction).not.toHaveBeenCalled();
+        await act(async () => {
+            land({ ok: true, data: dearer() });
+            await Promise.resolve();
+        });
+        expect(buttons(dialog)).toContain("Pay ₹177.00");
+    });
+
+    it("an offer refused before any GSTIN was typed is said in the server's words, GSTIN or not", async () => {
+        const refused = () =>
+            token({
+                registeredAddress: false,
+                billingDetails: { missing: ["address", "state"], phone: false },
+                offer: { applied: false, endsOn: null, refusal: "ACCOUNT" },
+            });
+        await render(refused());
+        const dialog = dialogNow();
+        await press(dialog, "Continue");
+        type(field(dialog, "bill-gstin"), GSTIN);
+        await tick();
+        expect(dialog.querySelector('[role="status"]')?.textContent).toBe(
+            "The launch offer has already been used on an account linked to you or your GSTIN, so this plan is at the regular price.",
+        );
     });
 });

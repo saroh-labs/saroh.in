@@ -4,6 +4,7 @@ import { test } from "node:test";
 import {
     MEDIA_HEADERS,
     challenged,
+    exitCode,
     headerProblems,
 } from "./check-media-headers.mjs";
 
@@ -30,8 +31,22 @@ test("a missing or changed header fails", () => {
     assert.equal(headerProblems(loose).length, 1);
 });
 
-test("a Cloudflare challenge is told apart from the file's answer", () => {
-    assert.equal(challenged(new Headers({ "cf-mitigated": "challenge" })), true);
-    assert.equal(challenged({ "CF-Mitigated": "challenge" }), true);
-    assert.equal(challenged(new Headers(MEDIA_HEADERS)), false);
+test("a Cloudflare challenge is a 403 that says so, told apart from the file's answer", () => {
+    const header = { "cf-mitigated": "challenge" };
+    assert.equal(challenged(403, new Headers(header)), true);
+    assert.equal(challenged(403, { "CF-Mitigated": "challenge" }), true);
+    // The header alone, on any other answer, is not a challenge.
+    assert.equal(challenged(200, new Headers(header)), false);
+    assert.equal(challenged(404, new Headers(header)), false);
+    assert.equal(challenged(403, new Headers(MEDIA_HEADERS)), false);
+});
+
+test("a challenged domain beside a verified one warns; nothing verified fails", () => {
+    assert.equal(exitCode(["ok", "ok"]), 0);
+    assert.equal(exitCode(["ok", "challenged"]), 0);
+    assert.equal(exitCode(["ok", "fail"]), 1);
+    assert.equal(exitCode(["fail", "challenged"]), 1);
+    assert.equal(exitCode(["challenged"]), 1);
+    assert.equal(exitCode(["challenged", "challenged"]), 1);
+    assert.equal(exitCode([]), 1);
 });
