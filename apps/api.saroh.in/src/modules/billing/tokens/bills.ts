@@ -465,9 +465,7 @@ export async function reopenOnTimeInTx(
     });
     if (newer > 0) return false;
     if (
-        (bill.holdsOfferId ||
-            (bill.kind === "FIRST" &&
-                periodBillSchema.parse(bill.bill).applied.offer)) &&
+        (await takesNewOfferInTx(tx, bill)) &&
         (await launchOfferTakenInTx(tx, bill.organizationId, paidAt, {
             othersOnly: true,
         }))
@@ -588,6 +586,30 @@ export async function refreezeOpenBillsInTx(
         );
     }
     return out;
+}
+
+/**
+ * Whether paying this bill takes the launch offer now: it holds one, or it
+ * is a FIRST bill priced with one that its subscription does not carry yet.
+ * A bill priced from the business's own stamp (a re-buy inside its offer
+ * months) takes nothing new, so the payer's other businesses don't end it.
+ */
+export async function takesNewOfferInTx(
+    tx: Tx,
+    bill: Pick<SarohBill, "subscriptionId" | "kind" | "holdsOfferId" | "bill">,
+): Promise<boolean> {
+    if (bill.holdsOfferId) return true;
+    if (
+        bill.kind !== "FIRST" ||
+        !periodBillSchema.parse(bill.bill).applied.offer
+    ) {
+        return false;
+    }
+    const sub = await tx.subscription.findUnique({
+        where: { id: bill.subscriptionId },
+        select: { offerId: true },
+    });
+    return !sub?.offerId;
 }
 
 /**

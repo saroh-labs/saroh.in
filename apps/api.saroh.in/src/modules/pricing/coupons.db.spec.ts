@@ -158,6 +158,59 @@ describe("coupons (DB, U4)", () => {
         ).resolves.toBeUndefined();
     });
 
+    it("is never used by a business of a colleague who changed it, at the quote or the freeze", async () => {
+        const c = await create({ active: true });
+        const row = await prisma.pricingCoupon.findUniqueOrThrow({
+            where: { id: c.id },
+        });
+        const colleague = await prisma.user.create({
+            data: { email: `coupons-b-${tag}-${++n}@example.com`, name: "B" },
+        });
+        const theirs = await prisma.organization.create({
+            data: { name: "B's", slug: `coupons-b-${tag}-${n}` },
+        });
+        await prisma.membership.create({
+            data: {
+                organizationId: theirs.id,
+                userId: colleague.id,
+                role: "OWNER",
+            },
+        });
+        const ask = () =>
+            findUsableCoupon({
+                code: c.code,
+                organizationId: theirs.id,
+                edition: row.edition,
+                planId: "b",
+                planName: "B",
+                now: new Date(),
+            });
+        await expect(ask()).resolves.toMatchObject({ id: c.id });
+
+        await controller.updateCoupon(
+            { ...me(), userId: colleague.id } as never,
+            c.id,
+            {
+                maxRedemptions: 9,
+                reason: "more",
+                idempotencyKey: key(),
+            } as never,
+        );
+
+        await expect(ask()).rejects.toMatchObject({
+            status: 400,
+            response: { message: couponMadeInsideWords(c.code) },
+        });
+        await expect(
+            prisma.$transaction((tx) =>
+                takeCouponPlaceInTx(tx, row, theirs.id, new Date()),
+            ),
+        ).rejects.toMatchObject({
+            status: 409,
+            response: { message: couponMadeInsideWords(c.code) },
+        });
+    });
+
     it("refuses a code that exists, whatever its case", async () => {
         await create();
         await expect(create({ code: "FAKE-111" })).rejects.toMatchObject({

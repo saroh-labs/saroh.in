@@ -19,7 +19,6 @@ import {
     AdminAuditService,
 } from "../admin/admin-audit.service";
 import { AdminPermission } from "../admin/admin-permissions";
-import { isOwnBusiness } from "../admin/own-business";
 import { autopayTakes } from "../billing/autopay-currency";
 import { couponMonthPaise } from "../billing/checkout-quote";
 import {
@@ -793,18 +792,32 @@ export async function couponUsedByPayer(
 
 /**
  * Saroh's money is never moved by someone inside the business it is about
- * (`assertNotOwnBusiness`): a coupon is never used by a business its maker
- * belongs to. Asked at the quote (`couponProblem`) and at the freeze
- * (`takeCouponPlaceInTx`).
+ * (`assertNotOwnBusiness`): a coupon is never used by a business that its
+ * maker, or anyone who changed it since, belongs to. The editors are the
+ * actors of the coupon's own audit rows (every write leaves one on its
+ * transaction), which also outlive a deleted maker. A coupon nobody is
+ * known to have written (seeded) is open to every business. Asked at the
+ * quote (`couponProblem`) and at the freeze (`takeCouponPlaceInTx`).
  */
 export async function couponMadeInside(
-    coupon: Pick<PricingCoupon, "createdByUserId">,
+    coupon: Pick<PricingCoupon, "id" | "createdByUserId">,
     organizationId: string,
 ): Promise<boolean> {
-    return (
-        !!coupon.createdByUserId &&
-        isOwnBusiness(coupon.createdByUserId, organizationId)
-    );
+    return outsideOrgContext(async () => {
+        const wrote = await prisma.adminAuditEvent.findMany({
+            where: { targetType: "pricing_coupon", targetId: coupon.id },
+            select: { actorUserId: true },
+            distinct: ["actorUserId"],
+        });
+        const userIds = wrote.map((w) => w.actorUserId);
+        if (coupon.createdByUserId) userIds.push(coupon.createdByUserId);
+        if (userIds.length === 0) return false;
+        const member = await prisma.membership.findFirst({
+            where: { organizationId, userId: { in: userIds } },
+            select: { id: true },
+        });
+        return member !== null;
+    });
 }
 
 export const couponMadeInsideWords = (code: string) =>

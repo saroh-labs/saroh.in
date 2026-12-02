@@ -11,6 +11,7 @@ import type { Edition } from "@saroh/edition";
 import type { PlatformAdminInfo } from "../../common/decorators/platform-admin-context.decorator";
 import type { BillingActionCode } from "../billing/billing-actions";
 import {
+    ALREADY_RESOLVED,
     ISSUABLE_CODES,
     issueRefusedInvoice,
     NOT_ISSUABLE,
@@ -299,7 +300,12 @@ export class AdminBillingActionsService {
                         resolution: reason,
                     },
                 });
-                changed = count > 0 || !invoice.already;
+                // The row's lock and second look: resolved by someone else since it was
+                // read above (decided: no invoice), the invoice just written rolls back.
+                if (count === 0 && !invoice.already) {
+                    throw new ConflictException(ALREADY_RESOLVED);
+                }
+                changed = count > 0;
                 if (!changed) return;
                 await this.audit.write(tx, {
                     actorUserId: staff.userId,

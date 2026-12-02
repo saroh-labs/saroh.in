@@ -428,6 +428,32 @@ describe("Issue the invoice (Needs action, 1 Dec 2026)", () => {
         expect(await ledger(row!.id)).toHaveLength(0);
     });
 
+    it("writes nothing when the row is resolved by hand while Razorpay is being asked", async () => {
+        const ctx = await globalBusiness();
+        await buys(ctx, "b");
+        const [row] = await rowsOf(ctx.organizationId);
+        Object.assign(seller, SET);
+
+        // Another operator's Resolve lands after the row was read, before the invoice's transaction.
+        const facts = fake.tokens.paymentFacts.bind(fake.tokens);
+        jest.spyOn(fake.tokens, "paymentFacts").mockImplementation(
+            async (input) => {
+                await actions.resolve(staff, row!.id, "Refunded by hand");
+                return facts(input);
+            },
+        );
+        await expect(
+            actions.issueInvoice(staff, row!.id, "Settings set"),
+        ).rejects.toMatchObject({ status: 409, message: ALREADY_RESOLVED });
+
+        expect(
+            await prisma.sarohInvoice.count({
+                where: { organizationId: ctx.organizationId },
+            }),
+        ).toBe(0);
+        expect(await ledger(row!.id)).toHaveLength(0);
+    });
+
     it("is refused on a row resolved by hand, on a refunded payment, and from another edition's console", async () => {
         const ctx = await globalBusiness();
         const paid = await buys(ctx, "b");

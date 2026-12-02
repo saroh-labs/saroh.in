@@ -979,6 +979,52 @@ describe("a capture after the bill was paid or its checkout ran out (review 1 De
         },
     );
 
+    // Security review (1 Dec): a re-buy priced from the business's own stamp takes no new offer,
+    // so a sibling's paid plan never ends it.
+    it.each([
+        ["left open (the sweep hasn't run)", false],
+        ["ended by the sweep", true],
+    ])(
+        "a re-buy on the business's own offer stamp, a same-GSTIN business on a paid plan, %s: the on-time payment is applied",
+        async (_, swept) => {
+            const gstin = `29AAAAB${String(Date.now()).slice(-4)}A1ZY`;
+            const own = await tokenBusiness({
+                planRowId: rows.get("a:month")!,
+                gstin,
+                sub: {
+                    offerId: OFFER.offerId,
+                    offerEndsAt: new Date(`${OFFER.endsOn}T00:00:00.000Z`),
+                    offerStampedAt: new Date("2030-06-01T06:00:00Z"),
+                },
+            });
+            await tokenBusiness({ planRowId: rows.get("b:month")!, gstin });
+            const frozen = await freeze({
+                organizationId: own.organizationId,
+                kind: "FIRST",
+                stream: "PLAN",
+                target: { planId: "b", cycle: "month", addons: [] },
+            });
+            expect(frozen.bill.holdsOfferId).toBeNull();
+            expect(frozen.periodBill.applied.offer).toBeTruthy();
+            const order = await ordered(frozen);
+            const ends = frozen.bill.expiresAt!;
+            if (swept) {
+                await renewalWorld().sweep.expireCheckouts(minute(ends, 1), {
+                    organizationId: own.organizationId,
+                });
+            }
+            expect(
+                await pay(order, {
+                    amountPaise: frozen.bill.totalPaise,
+                    paidAt: minute(ends, -1),
+                    capturedAt: minute(ends, 10),
+                    via: "WEBHOOK",
+                }),
+            ).toMatchObject({ outcome: "APPLIED" });
+            expect(await refundsFor(own.organizationId)).toHaveLength(0);
+        },
+    );
+
     it("an expired checkout lets its SETUP charge and setup go, so nothing is held 'being collected'", async () => {
         const { b, frozen } = await firstBill();
         const mandate = await prisma.sarohMandate.create({

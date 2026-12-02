@@ -64,7 +64,7 @@ export async function takeCouponPlaceInTx(
     const made = await outsideOrgContext(() =>
         prisma.pricingCoupon.findUnique({
             where: { id: coupon.id },
-            select: { createdByUserId: true },
+            select: { id: true, createdByUserId: true },
         }),
     );
     if (made && (await couponMadeInside(made, organizationId))) {

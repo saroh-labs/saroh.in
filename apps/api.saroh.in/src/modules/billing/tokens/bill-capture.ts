@@ -35,6 +35,7 @@ import {
     expireBillInTx,
     launchOfferTakenInTx,
     reopenOnTimeInTx,
+    takesNewOfferInTx,
 } from "./bills";
 
 type Tx = Prisma.TransactionClient;
@@ -261,7 +262,7 @@ export async function applyBillCaptureInTx(
         bill.kind === "FIRST" &&
         bill.expiresAt &&
         bill.expiresAt <= payment.capturedAt &&
-        periodBillSchema.parse(bill.bill).applied.offer &&
+        (await takesNewOfferInTx(tx, bill)) &&
         (await launchOfferTakenInTx(
             tx,
             bill.organizationId,
