@@ -168,6 +168,14 @@ seconds). Shared setup is `.github/actions/setup`.
   first). India's stack is unchanged but for 3007 and 3008 in
   `BETTER_AUTH_TRUSTED_ORIGINS`. `pnpm prepush --e2e` builds and starts it
   only when a Global spec runs.
+- **Current** (2026-12-02) — **The browser stack serves saroh.in twice:
+  the waitlist build and the open build.** `NEXT_PUBLIC_LAUNCH_MODE` is a
+  build switch for the whole site, so it is never flipped on the one build.
+  Each shard builds `web` again with it open (turbo task `build:open`, into
+  `.next-open`, after the first build) and starts it on **3009** at
+  `E2E_WEB_OPEN_URL`. A test of a page only the open site draws (Pricing,
+  its calculator) opens `urls.WEB_OPEN_URL` and skips when it is empty. The
+  local `--e2e` stack has no open copy, so those tests run in CI only.
 - **Current** — **Postgres services poll `pg_isready -h 127.0.0.1` every 2s.**
   The check goes over TCP because the image's init server listens on the
   socket only.

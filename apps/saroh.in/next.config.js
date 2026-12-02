@@ -74,6 +74,9 @@ const PAGE_POLICIES = pageSecurityHeaders({
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+    // The browser stack's open copy builds and starts from `.next-open`
+    // (`build:open`, CI's browser shards), beside the waitlist build's `.next`.
+    distDir: process.env.NEXT_DIST_DIR || ".next",
     // @saroh/ui ships its entries as source, so Next must compile it.
     transpilePackages: [
         "@saroh/ui",

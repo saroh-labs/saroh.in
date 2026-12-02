@@ -6,6 +6,7 @@
         "dev": "tsx docs-content.config.ts && portless saroh next dev",
         "dev:app": "tsx docs-content.config.ts && next dev",
         "build": "node search-pages.config.js && tsx docs-content.config.ts && next build",
+        "build:open": "NEXT_DIST_DIR=.next-open NEXT_PUBLIC_LAUNCH_MODE=open next build",
         "start": "next start",
         "lint": "eslint .",
         "typecheck": "tsc --noEmit",

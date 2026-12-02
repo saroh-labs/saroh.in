@@ -38,7 +38,9 @@
     ".next/types/**/*.ts",
     "**/*.js",
     "eslint.config.mjs",
-    ".next/dev/types/**/*.ts"
+    ".next/dev/types/**/*.ts",
+    ".next-open/types/**/*.ts",
+    ".next-open/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules",

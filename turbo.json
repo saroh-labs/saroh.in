@@ -264,6 +264,22 @@
             ],
             "outputs": [".next-global/**", "!.next-global/cache/**"]
         },
+        // saroh.in as production builds it, with the launch switch open, for
+        // the browser stack only: into `.next-open`, after the waitlist build
+        // (which writes the generated content both read).
+        "build:open": {
+            "dependsOn": ["^build", "build"],
+            "inputs": [
+                "$TURBO_DEFAULT$",
+                "!**/*.test.{ts,tsx,js,mjs}",
+                "!**/*.spec.{ts,tsx,js,mjs}",
+                "!**/*.stories.{ts,tsx}",
+                "!**/__tests__/**",
+                "!**/*.md",
+                "!**/vitest.config.*"
+            ],
+            "outputs": [".next-open/**", "!.next-open/cache/**"]
+        },
         "db:migrate:deploy": {},
         "db:push": {},
         // Seeding validates every section it lays down through the block
