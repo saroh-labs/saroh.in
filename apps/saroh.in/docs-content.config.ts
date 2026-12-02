@@ -186,7 +186,9 @@ export function writeSearchContent(
         .sort()
         .map(
             (slug) =>
-                `    ${JSON.stringify(slug)}: lazy(() => import(${JSON.stringify(`@saroh/search-pages/tools/${slug}`)})),`,
+                // The slug is quoted as it is: the filter above is what makes
+                // it safe in code, and JSON.stringify is no code escaper.
+                `    "${slug}": lazy(() => import("@saroh/search-pages/tools/${slug}")),`,
         );
     fs.writeFileSync(
         toolsFile,

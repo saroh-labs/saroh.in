@@ -4,11 +4,16 @@ import type { ButtonVariant } from "@saroh/marketing/button";
 import { Button } from "@saroh/marketing/button";
 import { ChallengeWidget } from "@saroh/site-blocks/challenge";
 import type { FormEvent } from "react";
-import { useId, useRef, useState } from "react";
+import { useId, useRef, useState, useSyncExternalStore } from "react";
 
 import { Field } from "@/components/shared/field";
 import { TELL_ME } from "@/content/plan-words";
-import { emailLooksRight, sendTellMeWhen } from "@/lib/tell-me-when";
+import {
+    askedBefore,
+    emailLooksRight,
+    rememberAsked,
+    sendTellMeWhen,
+} from "@/lib/tell-me-when";
 import { site } from "@/site.config";
 
 const copy = TELL_ME;
@@ -16,10 +21,33 @@ const copy = TELL_ME;
 type Send = "idle" | "sending" | "failed" | "check";
 
 /**
+ * One state for every "Tell me when" on the page: it is one list, whichever
+ * plan's button was pressed. So one form is open at a time, and once an
+ * address is sent every button says "We'll tell you".
+ */
+let shared: { openId: string | null; asked: boolean } = {
+    openId: null,
+    asked: false,
+};
+const watchers = new Set<() => void>();
+const share = (next: Partial<typeof shared>) => {
+    shared = { ...shared, ...next };
+    for (const tell of watchers) tell();
+};
+const watch = (tell: () => void) => {
+    watchers.add(tell);
+    return () => {
+        watchers.delete(tell);
+    };
+};
+const read = () => shared;
+
+/**
  * "Tell me when" under a paid plan (Global launch plan KTD8). A press opens
- * one email field and Turnstile's check; once sent the button says "We'll
- * tell you", whether or not the address was already on the list (the API
- * answers both alike). A failed send keeps the email typed.
+ * one email field and Turnstile's check, and closes any other plan's; once
+ * sent every plan's button says "We'll tell you". An address this browser
+ * has asked with before is told so and not sent again (the API answers a
+ * new and a repeat address alike). A failed send keeps the email typed.
  */
 export function TellMeWhen({
     plan,
@@ -30,10 +58,11 @@ export function TellMeWhen({
     look?: { variant: ButtonVariant; className: string };
 }) {
     const id = useId();
-    const [open, setOpen] = useState(false);
-    const [asked, setAsked] = useState(false);
+    const { openId, asked } = useSyncExternalStore(watch, read, read);
+    const open = openId === id;
     const [email, setEmail] = useState("");
     const [badEmail, setBadEmail] = useState(false);
+    const [already, setAlready] = useState(false);
     const [send, setSend] = useState<Send>("idle");
     // A token passes once: each send draws a fresh check.
     const [round, setRound] = useState(0);
@@ -47,7 +76,7 @@ export function TellMeWhen({
                     className={look?.className}
                     size="sm"
                     disabled={asked}
-                    onClick={() => setOpen(true)}
+                    onClick={() => share({ openId: id })}
                     data-cta={`tell-me-when-${plan}`}
                 >
                     {asked ? copy.asked : copy.ask}
@@ -72,6 +101,10 @@ export function TellMeWhen({
             return;
         }
         setBadEmail(false);
+        if (askedBefore(email)) {
+            setAlready(true);
+            return;
+        }
         setSend("sending");
         const sent = token.current;
         token.current = null;
@@ -79,7 +112,8 @@ export function TellMeWhen({
         if (sent) setRound((r) => r + 1);
         if (result === "sent") {
             setSend("idle");
-            setAsked(true);
+            rememberAsked(email);
+            share({ asked: true, openId: null });
         } else if (result === "email") {
             setSend("idle");
             setBadEmail(true);
@@ -102,6 +136,7 @@ export function TellMeWhen({
                 error={badEmail ? copy.invalid : undefined}
                 onChange={(e) => {
                     setEmail(e.target.value);
+                    setAlready(false);
                     if (send !== "sending") setSend("idle");
                 }}
             />
@@ -120,6 +155,11 @@ export function TellMeWhen({
                     className="m-0 text-[14px] font-semibold text-destructive"
                 >
                     {send === "check" ? copy.check : copy.failed}
+                </p>
+            ) : null}
+            {already ? (
+                <p role="status" className="m-0 text-[14px] font-semibold">
+                    {copy.already}
                 </p>
             ) : null}
             <div>
