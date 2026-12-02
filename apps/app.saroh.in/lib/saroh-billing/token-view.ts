@@ -90,6 +90,8 @@ export interface NextBills {
     token?: AutopayToken | null;
     /** The last setup was a card the bank rejected after it paid this cycle (board 7). */
     cardRefused?: boolean;
+    /** The plan's line on the bill that paid for this cycle: regular price and what was charged. */
+    planNow?: { unitPaise: number; taxablePaise: number } | null;
 }
 
 // ── Words ──────────────────────────────────────────────────────────────
@@ -320,7 +322,23 @@ export function offerLine(
 export function planOffer(
     next: NextBills,
     now: Date,
+    /** A move to another plan waits: the next bill is that plan's, not this one's. */
+    moving = false,
 ): { was: string | null; amount: string; offer: string | null } | null {
+    if (moving) {
+        // What this cycle was charged, and no "then": it leaves the plan first.
+        const paid = next.planNow;
+        const currency = next.plan?.currency ?? next.addons?.currency;
+        if (!paid || !currency) return null;
+        return {
+            was:
+                paid.taxablePaise < paid.unitPaise
+                    ? textMoney(paid.unitPaise, currency)
+                    : null,
+            amount: textMoney(paid.taxablePaise, currency),
+            offer: null,
+        };
+    }
     const plan = next.plan;
     if (!plan || plan.payLinkReason === "YEARLY") return null;
     const line = offerLine(plan, saidOf(now).today);

@@ -219,10 +219,11 @@ export const billingServer: ServerRead<
                     now,
                 });
         // The owner's card says the launch offer as the next bill has it (board 1).
-        // Not while a move waits: the next bill is then the coming plan's.
+        // While a move waits the next bill is the coming plan's, so the card
+        // says what this cycle was charged instead.
         const offer =
-            canChange && next && next !== "failed" && !cards.waiting
-                ? planOffer(next, now)
+            canChange && next && next !== "failed"
+                ? planOffer(next, now, Boolean(cards.waiting))
                 : null;
         const addonList = addonsView ? addonRows(addonsView) : [];
         return {

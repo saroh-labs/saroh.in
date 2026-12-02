@@ -613,3 +613,29 @@ describe("tokenBanner (board 7)", () => {
         ).toBeNull();
     });
 });
+
+describe("planOffer while a move waits", () => {
+    it("says what this cycle was charged, struck from the regular price, with no 'then'", async () => {
+        const { planOffer } = await import("./token-view");
+        const next = {
+            collection: "TOKENS",
+            plan: { currency: "INR" },
+            addons: null,
+            planNow: { unitPaise: 3_300, taxablePaise: 2_475 },
+        } as unknown as Parameters<typeof planOffer>[0];
+        expect(planOffer(next, new Date("2030-06-20T06:00:00Z"), true)).toEqual(
+            {
+                was: "₹33",
+                amount: "₹24.75",
+                offer: null,
+            },
+        );
+        expect(
+            planOffer(
+                { ...next, planNow: null },
+                new Date("2030-06-20T06:00:00Z"),
+                true,
+            ),
+        ).toBeNull();
+    });
+});

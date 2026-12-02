@@ -3,7 +3,7 @@
  * fake client: only the bank's no on a card setup whose first payment paid
  * a bill still running. Sample ids only.
  */
-import { cardRefusedOf } from "./next-bill";
+import { cardRefusedOf, planNowOf } from "./next-bill";
 
 const NOW = new Date("2030-06-20T06:00:00Z");
 
@@ -91,5 +91,40 @@ describe("cardRefusedOf (F2)", () => {
                 NOW,
             ),
         ).resolves.toBe(false);
+    });
+});
+
+describe("planNowOf", () => {
+    const paidWith = (bill: unknown) =>
+        ({
+            sarohBill: {
+                findFirst: jest.fn().mockResolvedValue(bill ? { bill } : null),
+            },
+        }) as unknown as Parameters<typeof planNowOf>[0];
+
+    it("is null with no paid bill for the running cycle, or one it can't read", async () => {
+        await expect(
+            planNowOf(paidWith(null), "org_1", NOW),
+        ).resolves.toBeNull();
+        await expect(
+            planNowOf(paidWith({ lines: "nope" }), "org_1", NOW),
+        ).resolves.toBeNull();
+    });
+
+    it("asks for the paid plan bill whose cycle holds today, the latest first", async () => {
+        const db = paidWith(null);
+        await planNowOf(db, "org_1", NOW);
+        expect(
+            (db.sarohBill.findFirst as jest.Mock).mock.calls[0][0],
+        ).toMatchObject({
+            where: {
+                organizationId: "org_1",
+                stream: "PLAN",
+                status: "PAID",
+                cycleStart: { lte: NOW },
+                cycleEnd: { gt: NOW },
+            },
+            orderBy: [{ cycleStart: "desc" }, { createdAt: "desc" }],
+        });
     });
 });
