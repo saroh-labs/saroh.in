@@ -217,7 +217,9 @@ export function tokenNotes(
     // The bill autopay pays, as the Autopay row picks it: a yearly plan's packs.
     const on = plan?.payLinkReason === "YEARLY" ? packs : (plan ?? packs);
     const auto = on?.autopay;
-    if (on && auto && !payable(on) && autopayApplies(on)) {
+    // A setup is waiting for its bank beside a token that can't pay: never ask to set up twice.
+    const waiting = Boolean(auto?.replacing) && auto?.state !== "ON";
+    if (on && auto && !payable(on) && autopayApplies(on) && !waiting) {
         const day = dayText(on.renewsOn, s.today);
         if (auto.state === "BELOW_BILL") {
             out.push(
@@ -269,7 +271,7 @@ export function tokenNotes(
             ),
         );
     }
-    if (auto?.state === "SETTING_UP") {
+    if (auto?.state === "SETTING_UP" || waiting) {
         out.push(
             note(
                 "settingUp",
@@ -427,10 +429,10 @@ export function billFoot(
             : "Each month we email you a bill to pay by card.";
     }
     if (payable(bill)) return null;
-    if (bill.standing === "COLLECTING") {
-        return `Autopay pays this from ${day}.`;
+    if (bill.standing === "COLLECTING" || !linkPaid(bill)) {
+        // Board 1: collection starts two days before the cycle (the API's CHARGE_LEAD_MS).
+        return `Autopay pays this from ${dayText(plusDays(bill.renewsOn, -2), s.today)}.`;
     }
-    if (!linkPaid(bill)) return `Autopay pays this from ${day}.`;
     const yearly = bill.payLinkReason === "YEARLY";
     const emailed = dayText(
         plusDays(bill.renewsOn, yearly ? -30 : -7),
@@ -461,7 +463,9 @@ export function billBlocks(
             // Board 11: while the bank confirms autopay, nothing says how
             // the bill is paid; the note above and the Autopay row do.
             foot:
-                next.plan.autopay?.state === "SETTING_UP"
+                next.plan.autopay.state === "SETTING_UP" ||
+                (next.plan.autopay.replacing &&
+                    next.plan.autopay.state !== "ON")
                     ? null
                     : billFoot(next.plan, s, opts.yearly),
         });
@@ -531,7 +535,9 @@ export function autopayRow(
     }
     const token = next.token ?? null;
     const state = bill.autopay.state;
-    if (state === "PAUSED") {
+    // A new setup waits for its bank beside a paused, expiring or too-small token.
+    const waiting = bill.autopay.replacing && state !== "ON";
+    if (state === "PAUSED" && !waiting) {
         return {
             kind: "paused",
             method: token?.method ?? null,
@@ -560,7 +566,7 @@ export function autopayRow(
     }
     const method = token.method === "CARD" ? "Card" : "UPI";
     const limit = ` · up to ${textMoney(token.limitPaise, "INR")} a month`;
-    if (token.pending) {
+    if (token.pending || waiting) {
         return {
             kind: "settingUp",
             method: token.method,

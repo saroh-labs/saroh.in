@@ -368,7 +368,7 @@ describe("billRows: the bill as frozen, line by line", () => {
         expect(blocks[0]?.foot).toBe(
             "We'll email you this bill on 2 Mar 2031 to pay by 1 Apr 2031.",
         );
-        expect(blocks[1]?.foot).toBe("Autopay pays this from 1 Nov.");
+        expect(blocks[1]?.foot).toBe("Autopay pays this from 30 Oct.");
     });
 });
 
@@ -401,6 +401,21 @@ describe("autopayRow (board 1, 4, 11, 12)", () => {
             kind: "on",
             replacing: "Approving a higher limit",
         });
+    });
+
+    it("set up again beside a paused or too-small token: being set up, never a second Set up", () => {
+        for (const state of ["PAUSED", "BELOW_BILL"] as const) {
+            const next = tokens({
+                plan: bill({
+                    autopay: { state, canCharge: false, replacing: true },
+                }),
+            });
+            expect(kinds(next)).toEqual(["settingUp"]);
+            expect(row(next)).toMatchObject({
+                kind: "settingUp",
+                action: null,
+            });
+        }
     });
 
     it("off and paused: Set up autopay", () => {

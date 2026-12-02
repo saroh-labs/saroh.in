@@ -136,7 +136,6 @@ export function AddonsCard({
                 showError(res.error);
                 return;
             }
-            afterSettingsSave();
             // A plan paid one month at a time (stage 9): a whole month of
             // it is paid now, and it's held once the payment lands.
             const handoff = res.data.payment?.handoff;
@@ -174,6 +173,9 @@ export function AddonsCard({
                 afterSettingsSave();
                 return;
             }
+            // No payment to wait for. With one, the page is read after it is paid or
+            // given up, so "waiting for their payment" never shows behind the bill.
+            afterSettingsSave();
             if (row.isModule) {
                 showSuccess(
                     quantity
