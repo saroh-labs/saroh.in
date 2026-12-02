@@ -266,6 +266,7 @@ export function PaySheet({
                     <Field
                         label="Phone number"
                         hint={PHONE_HINT}
+                        holdsData={false}
                         error={phoneError}
                     >
                         <BusinessPhoneInput

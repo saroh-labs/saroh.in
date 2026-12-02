@@ -775,6 +775,7 @@ export function ChangePlanDialog({
                     <div className="grid gap-2">
                         <p
                             id="pay-each-month"
+                            data-ph-unmask=""
                             className="text-[13px] font-semibold"
                         >
                             How to pay each month
