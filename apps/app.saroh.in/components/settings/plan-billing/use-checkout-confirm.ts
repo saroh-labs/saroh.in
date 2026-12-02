@@ -36,13 +36,20 @@ export function useCheckoutConfirm(
         next.current = null;
         return quote;
     }, []);
+    // A quiet confirm's declined payment, in the API's words if it gave any, read once.
+    const declined = useRef<string | null>(null);
+    const takeDeclined = useCallback(() => {
+        const said = declined.current;
+        declined.current = null;
+        return said;
+    }, []);
 
     const confirm = useCallback(
         async (
             tries = 1,
             gapMs = 2500,
             returned?: WindowReturn,
-            /** The caller's own screen says "completed": no toast for it. */
+            /** The caller's own screen says "completed" and "failed": no toast for them. */
             quietDone = false,
         ): Promise<ConfirmResult["state"]> => {
             if (busy.current) return "waiting";
@@ -82,7 +89,8 @@ export function useCheckoutConfirm(
                         } else if (state === "failed") {
                             // The API's own words first (a refund it claimed).
                             const said = res.ok ? res.data.message : null;
-                            if (said) showError(said);
+                            if (quietDone) declined.current = said ?? null;
+                            else if (said) showError(said);
                             else if (failedWords) {
                                 showError(failedWords.lead, failedWords.detail);
                             } else {
@@ -105,5 +113,5 @@ export function useCheckoutConfirm(
         [planName, failedWords],
     );
 
-    return { phase, confirm, takeNext };
+    return { phase, confirm, takeNext, takeDeclined };
 }

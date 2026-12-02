@@ -10,6 +10,7 @@ import {
     EMPTY_DETAILS,
     InvoiceDetailsFields,
     needsDetails,
+    problemsSaid,
 } from "./invoice-details";
 
 const draw = (india: boolean) =>
@@ -81,5 +82,21 @@ describe("a payer abroad in the change-plan dialog", () => {
         expect(addressProblems(a, true, true).postalCode).toBe(
             "A PIN code is six digits, like 560038.",
         );
+    });
+});
+
+describe("problemsSaid", () => {
+    it("says how many and where they start, in the form's order; nothing for none", () => {
+        expect(problemsSaid({})).toBeNull();
+        expect(problemsSaid({ gstin: "A GSTIN is 15 characters." })).toBe(
+            "1 thing to fix: the GSTIN.",
+        );
+        expect(
+            problemsSaid({
+                billingState: "x",
+                city: "x",
+                addressLine1: "x",
+            }),
+        ).toBe("3 things to fix, starting with the address.");
     });
 });

@@ -15,6 +15,13 @@ vi.mock("next/navigation", () => ({
 const quoteChangeAction = vi.fn();
 const changePlanAction = vi.fn();
 const billingProfileViewAction = vi.fn();
+const confirmCheckoutAction = vi.fn();
+const openRazorpayWindow = vi.fn();
+vi.mock("@/lib/saroh-billing/razorpay-window", async (original) => ({
+    ...(await original<Record<string, unknown>>()),
+    openRazorpayWindow: (...args: unknown[]) =>
+        openRazorpayWindow(...args) as unknown,
+}));
 vi.mock("@/lib/saroh-billing/billing-actions", () => ({
     billingProfileViewAction: (...args: unknown[]) =>
         billingProfileViewAction(...args) as unknown,
@@ -23,7 +30,8 @@ vi.mock("@/lib/saroh-billing/billing-actions", () => ({
     updateBillingProfileAction: vi.fn(),
     changePlanAction: (...args: unknown[]) =>
         changePlanAction(...args) as unknown,
-    confirmCheckoutAction: vi.fn(),
+    confirmCheckoutAction: (...args: unknown[]) =>
+        confirmCheckoutAction(...args) as unknown,
     quoteChangeAction: (...args: unknown[]) =>
         quoteChangeAction(...args) as unknown,
 }));
@@ -79,6 +87,8 @@ beforeEach(() => {
     quoteChangeAction.mockReset();
     changePlanAction.mockReset();
     billingProfileViewAction.mockReset();
+    confirmCheckoutAction.mockReset();
+    openRazorpayWindow.mockReset();
     billingProfileViewAction.mockResolvedValue({
         ok: true,
         data: {
@@ -770,5 +780,177 @@ describe("ChangePlanDialog: Saroh's own bills (boards 2, 5, 11)", () => {
             "Nothing to pay. Your new cycle starts today.",
         );
         expect(buttons(dialog)).toContain("Done");
+    });
+
+    // Board CKB (owner, 2 Dec 2026): two steps and a pinned foot.
+    const missing = () =>
+        token({
+            registeredAddress: false,
+            billingDetails: { missing: ["address", "state"], phone: false },
+        });
+    const alerts = (dialog: Element) =>
+        Array.from(
+            dialog.querySelectorAll('[role="alert"]'),
+            (a) => a.textContent,
+        );
+    const tick = () => act(() => Promise.resolve());
+
+    it("CKB 1: details missing: the bill and how to pay first, and the button is Continue, not Pay", async () => {
+        const dialog = await open(missing());
+        expect(dialog.textContent).toContain("How to pay each month");
+        expect(dialog.querySelector("#bill-address-line1")).toBeNull();
+        expect(buttons(dialog)).toContain("Continue");
+        expect(buttons(dialog).some((b) => b.startsWith("Pay ₹"))).toBe(false);
+        expect(dialog.textContent).not.toContain("Billed to");
+        await press(dialog, "Continue");
+        expect(changePlanAction).not.toHaveBeenCalled();
+    });
+
+    it("CKB 2: step 2 is the details alone, with the total, how it's paid, Back and Pay under them", async () => {
+        const dialog = await open(missing());
+        await press(dialog, "Continue");
+        expect(dialog.querySelector("h2")?.textContent).toBe(
+            "Details for Saroh's invoice",
+        );
+        expect(dialog.textContent).toContain("Step 2 of 2");
+        expect(dialog.textContent).not.toContain("How to pay each month");
+        expect(dialog.querySelector("details")).toBeNull();
+        expect(dialog.querySelector("#bill-address-line1")).not.toBeNull();
+        expect(dialog.querySelector("#bill-gstin")).not.toBeNull();
+        expect(dialog.querySelector("#bill-phone")).not.toBeNull();
+        expect(dialog.textContent).toContain("Total · UPI autopay₹130.98");
+        expect(buttons(dialog)).toContain("Back");
+        expect(buttons(dialog)).toContain("Pay ₹130.98");
+        expect(buttons(dialog)).not.toContain("Cancel");
+    });
+
+    it("CKB 4: Back keeps what was typed", async () => {
+        const dialog = await open(missing());
+        await press(dialog, "Continue");
+        type(field(dialog, "bill-address-line1"), "4 Mill Road");
+        await press(dialog, "Back");
+        expect(dialog.textContent).toContain("How to pay each month");
+        await press(dialog, "Continue");
+        expect(field(dialog, "bill-address-line1").value).toBe("4 Mill Road");
+    });
+
+    it("CKB 9: Pay with fields missing sends nothing, marks each field, and says one alert", async () => {
+        const dialog = await open(missing());
+        await press(dialog, "Continue");
+        await press(dialog, "Pay ₹130.98");
+        expect(changePlanAction).not.toHaveBeenCalled();
+        for (const id of ["bill-address-line1", "bill-city", "bill-pin"]) {
+            expect(field(dialog, id).getAttribute("aria-invalid")).toBe("true");
+        }
+        expect(dialog.textContent).toContain("Add the city.");
+        expect(alerts(dialog)).toEqual([
+            "4 things to fix, starting with the address.",
+        ]);
+    });
+
+    it("CKB 4: details saved: one step, 'Billed to' with the profile's name and place, and Pay", async () => {
+        billingProfileViewAction.mockResolvedValue({
+            ok: true,
+            data: {
+                current: {
+                    mine: true,
+                    legalName: "Asha Foods LLP",
+                    city: "Bengaluru",
+                    postalCode: "560038",
+                },
+                mine: [],
+                businessesOnCurrent: 1,
+            },
+        });
+        const dialog = await open(token());
+        await tick();
+        expect(dialog.textContent).toContain(
+            "Billed toAsha Foods LLP, Bengaluru 560038Change",
+        );
+        expect(buttons(dialog)).toContain("Pay ₹130.98");
+        expect(buttons(dialog)).not.toContain("Continue");
+        expect(dialog.querySelector("details")).toBeNull();
+        // Change: the optional fields, with no step count, and back.
+        await press(dialog, "Change");
+        expect(dialog.querySelector("#bill-gstin")).not.toBeNull();
+        expect(dialog.textContent).not.toContain("Step 2 of 2");
+        await press(dialog, "Back");
+        expect(dialog.textContent).toContain("Billed to");
+    });
+
+    it("CKB 3: a GSTIN that loses the offer: the foot's total changes and one line says why", async () => {
+        const dialog = await open(missing());
+        await press(dialog, "Continue");
+        const dearer = token({
+            registeredAddress: false,
+            billingDetails: { missing: ["address", "state"], phone: false },
+            offer: { applied: false, endsOn: null, refusal: "GSTIN" },
+        });
+        dearer.bill.totals = {
+            taxPaise: 2_700,
+            totalPaise: 17_700,
+            discountPaise: 0,
+        };
+        quoteChangeAction.mockResolvedValue({ ok: true, data: dearer });
+        type(field(dialog, "bill-gstin"), "29AAAAA0000A1ZY");
+        await tick();
+        expect(dialog.querySelector('[role="status"]')?.textContent).toBe(
+            "The launch offer was used with this GSTIN, so this is the regular price.",
+        );
+        expect(dialog.textContent).toContain("Total · UPI autopay₹177.00");
+        expect(buttons(dialog)).toContain("Pay ₹177.00");
+        // What was typed stays through the new quote.
+        expect(field(dialog, "bill-gstin").value).toBe("29AAAAA0000A1ZY");
+    });
+
+    it("CKB 10: a payment not finished is the one message above the buttons, and the dialog stays as it was", async () => {
+        changePlanAction.mockResolvedValue({
+            ok: true,
+            data: { kind: "TOKENS", result: { kind: "SETUP", handoff: {} } },
+        });
+        openRazorpayWindow.mockResolvedValue("closed");
+        await press(await open(token()), "Pay ₹130.98");
+        await tick();
+        const dialog = dialogNow();
+        expect(alerts(dialog)).toEqual([
+            "Payment not finished. Nothing was charged.",
+        ]);
+        expect(dialog.textContent).toContain("How to pay each month");
+        expect(buttons(dialog)).toContain("Pay ₹130.98");
+    });
+
+    it("CKB 10: a declined payment says so above the buttons and keeps the dialog open", async () => {
+        const onClose = vi.fn();
+        changePlanAction.mockResolvedValue({
+            ok: true,
+            data: { kind: "TOKENS", result: { kind: "SETUP", handoff: {} } },
+        });
+        openRazorpayWindow.mockResolvedValue("paid");
+        confirmCheckoutAction.mockResolvedValue({
+            ok: true,
+            data: { state: "failed" },
+        });
+        quoteChangeAction.mockResolvedValue({ ok: true, data: token() });
+        await act(async () => {
+            root.render(
+                <ChangePlanDialog
+                    picked={{ planId: "c", name: "Plan C", cycle: "month" }}
+                    coupon=""
+                    currentPlan="Plan B"
+                    onCouponRefused={vi.fn()}
+                    onClose={onClose}
+                    onChanged={vi.fn()}
+                />,
+            );
+            await Promise.resolve();
+        });
+        await press(dialogNow(), "Pay ₹130.98");
+        await tick();
+        await tick();
+        expect(onClose).not.toHaveBeenCalled();
+        expect(alerts(dialogNow())).toEqual([
+            "The payment didn't go through. Try again or use another way to pay.",
+        ]);
+        expect(buttons(dialogNow())).toContain("Pay ₹130.98");
     });
 });

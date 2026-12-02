@@ -14,7 +14,9 @@ import {
 } from "@saroh/ui/dialog";
 import { focusFirstError } from "@saroh/ui/field";
 import { Notice } from "@saroh/ui/notice";
+import { OverlayBody } from "@saroh/ui/overlay-form";
 import { Skeleton } from "@saroh/ui/skeleton";
+import { TextLink } from "@saroh/ui/text-link";
 import { showError, showSuccess } from "@saroh/ui/toast";
 import { Check, Info, LoaderCircle } from "lucide-react";
 import { useEffect, useRef, useState, useTransition } from "react";
@@ -30,6 +32,7 @@ import {
 import type { ChangeQuote, Cycle } from "@/lib/saroh-billing/plan-view";
 import { RadioCards } from "@saroh/ui/choice-group";
 
+import { PROFILE } from "@/lib/edition";
 import { formatDay, localDateKey } from "@/lib/format/datetime";
 import { FREE_NOTE } from "@/lib/saroh-billing/global-free";
 import { tellMeWhenPaidPlans } from "@/lib/saroh-billing/paid-plans-actions";
@@ -75,6 +78,7 @@ import {
     EMPTY_DETAILS,
     InvoiceDetailsFields,
     needsDetails,
+    problemsSaid,
 } from "./invoice-details";
 import { PacksNext } from "./packs-next";
 import { BILLING_HREF } from "./styles";
@@ -101,6 +105,21 @@ type Answer =
     | { key: string; state: "failed"; error: string };
 
 export { addressProblems } from "./invoice-details";
+
+/** How the months after are paid, by the choice sent to the API. */
+const PAY_WAYS = {
+    UPI: "UPI autopay",
+    CARD: "Card autopay",
+    OFF: "Pay each month by link",
+} as const;
+
+/** Said above the buttons when a payment the window took was declined (board CKB, frame 10). */
+const PAY_FAILED =
+    "The payment didn't go through. Try again or use another way to pay.";
+
+/** Said above the total when a GSTIN typed in step 2 lost the offer (board CKB, frame 3). */
+const OFFER_USED_WITH_GSTIN =
+    "The launch offer was used with this GSTIN, so this is the regular price.";
 
 const NOTHING_ASKED: DetailsAsked = {
     name: false,
@@ -136,6 +155,16 @@ const NOTHING_ASKED: DetailsAsked = {
  * which sends it again confirmed; another owner's profile can't be
  * changed here, and "Choose one of my profiles" opens the Change sheet.
  * What was typed stays.
+ *
+ * Laid out as board CKB (owner, 2 Dec 2026): the title and the buttons
+ * stay and the body scrolls between them, at every width. Saroh's own
+ * bills take two steps when details are missing: the bill and how to pay
+ * ("Continue"), then "Step 2 of 2", the details alone, with the total,
+ * Back and Pay under them. With details saved it is one step and a
+ * "Billed to … · Change" row. One message at a time sits above the
+ * buttons: a profile refusal, a payment that didn't finish, or why a
+ * GSTIN changed the total. A press outside keeps a typed draft, and the
+ * keyboard never starts on Cancel. The older checkout keeps its body.
  *
  * The design moves plan on a click; real money asks first (design
  * deviation, U14).
@@ -176,7 +205,17 @@ export function ChangePlanDialog({
         phase,
         confirm: confirmPaid,
         takeNext,
+        takeDeclined,
     } = useCheckoutConfirm(picked?.name ?? "");
+    // Board CKB: the bill and how to pay, then the details alone.
+    const [step, setStep] = useState<"bill" | "details">("bill");
+    const contentRef = useRef<HTMLDivElement>(null);
+    // A payment that didn't finish: the one message above the buttons, never a toast.
+    const [payProblem, setPayProblem] = useState<string | null>(null);
+    // "Billed to": the profile's name and place, read once details are saved.
+    const [billed, setBilled] = useState<string | null>(null);
+    // Whether the offer was refused before any GSTIN was typed.
+    const [bareRefused, setBareRefused] = useState(false);
     // U16 Y1, Y3: a yearly plan paid, its packs' first monthly bill offered next.
     const [packs, setPacks] = useState<TokenQuote | null>(null);
     const [answer, setAnswer] = useState<Answer | null>(null);
@@ -264,6 +303,12 @@ export function ChangePlanDialog({
         }).then((res) => {
             if (!live) return;
             if (res.ok) {
+                if (!gstin) {
+                    setBareRefused(
+                        isTokenQuote(res.data) &&
+                            Boolean(res.data.offer.refusal),
+                    );
+                }
                 setAnswer({ key, state: "ready", quote: res.data });
             } else if (res.field === "coupon" && code) {
                 // Quoted again without it: the parent clears the code.
@@ -347,10 +392,53 @@ export function ChangePlanDialog({
         setTold(true);
     }
 
+    // Saroh's own bill with a payment to open: laid out in steps (board CKB).
+    const stepped = Boolean(tokenSummary?.toPayment) && !noProfile && !blocked;
+    const onDetails = stepped && step === "details";
+    const showBilled = stepped && !required;
+    useEffect(() => {
+        if (!showBilled) return;
+        let live = true;
+        void billingProfileViewAction().then((res) => {
+            const p = res.ok ? res.data.current : null;
+            if (!live || !p) return;
+            const place = p.mine
+                ? [p.city, p.postalCode].filter(Boolean).join(" ")
+                : "";
+            setBilled([p.legalName, place].filter(Boolean).join(", "));
+        });
+        return () => {
+            live = false;
+        };
+    }, [showBilled, attempt]);
+
+    /** Move between the steps: the keyboard to the first field, or back to the dialog. */
+    function toStep(next: "bill" | "details") {
+        setStep(next);
+        requestAnimationFrame(() => {
+            const first =
+                next === "details"
+                    ? contentRef.current?.querySelector<HTMLElement>(
+                          "[data-overlay-body] input, [data-overlay-body] [role='combobox']",
+                      )
+                    : null;
+            (first ?? contentRef.current)?.focus();
+        });
+    }
+
     /** Open the details and put the keyboard on the first field in error. */
     function showProblems() {
+        if (tokenSummary) setStep("details");
         if (detailsRef.current) detailsRef.current.open = true;
-        requestAnimationFrame(() => focusFirstError(detailsRef.current));
+        requestAnimationFrame(() => focusFirstError(contentRef.current));
+    }
+
+    function changeDetail(field: DetailField, v: string) {
+        setDetails((d) => ({ ...d, [field]: v }));
+        setDetailErrors((e) => {
+            const { [field]: _gone, ...rest } = e;
+            return rest;
+        });
     }
 
     function confirm() {
@@ -367,6 +455,7 @@ export function ChangePlanDialog({
             showProblems();
             return;
         }
+        setPayProblem(null);
         start(async () => {
             const res = await runAction(() =>
                 changePlanAction({
@@ -423,6 +512,11 @@ export function ChangePlanDialog({
                         );
                         if (state !== "waiting") {
                             setPaying("no");
+                            if (state === "failed") {
+                                // Kept open with everything as it was (board CKB, frame 10).
+                                setPayProblem(takeDeclined() ?? PAY_FAILED);
+                                return;
+                            }
                             const next = takeNext();
                             if (state === "completed" && next) {
                                 showSuccess(`You're on ${picked.name}.`);
@@ -445,7 +539,7 @@ export function ChangePlanDialog({
                         return;
                     }
                     setPaying("no");
-                    showError(
+                    setPayProblem(
                         outcome === "closed"
                             ? NOT_FINISHED
                             : "Razorpay's payment window couldn't open, so nothing was charged.",
@@ -680,6 +774,20 @@ export function ChangePlanDialog({
         );
     }
 
+    const typed = DETAIL_FIELDS.some((f) => details[f].trim());
+    const totalLine = tokenSummary?.lines[tokenSummary.lines.length - 1];
+    // Anything the details step would draw for a business with nothing missing.
+    const editable =
+        PROFILE.address === "indian-state-and-pin" ||
+        asked.phone ||
+        Boolean(asked.phoneRequired);
+    const billedTo =
+        billed ??
+        (quoting.state === "ready"
+            ? quoting.quote.billingDetails?.profile?.legalName
+            : null) ??
+        null;
+
     return (
         <Dialog
             open={picked !== null && paying === "no"}
@@ -687,312 +795,492 @@ export function ChangePlanDialog({
                 if (!open && !pending) onClose();
             }}
         >
-            <DialogContent size="md">
-                <DialogHeader>
+            <DialogContent
+                ref={contentRef}
+                size="md"
+                // The title and the buttons stay; only the body scrolls.
+                className="flex flex-col gap-0 overflow-hidden p-0 outline-none"
+                {...(onDetails && !required
+                    ? { "aria-describedby": undefined }
+                    : {})}
+                // Never on Cancel: the dialog itself, so its title is read first.
+                onOpenAutoFocus={(event) => {
+                    event.preventDefault();
+                    contentRef.current?.focus();
+                }}
+                // A stray tap must not throw a typed address away.
+                onInteractOutside={(event) => {
+                    if (pending || typed) event.preventDefault();
+                }}
+            >
+                <DialogHeader className="shrink-0 px-6 pb-3.5 pr-14 pt-6 max-sm:pb-3 max-sm:pt-5">
                     <DialogTitle>
-                        {summary?.title ?? `Change to ${picked?.name ?? ""}`}
+                        {onDetails
+                            ? "Details for Saroh's invoice"
+                            : (summary?.title ??
+                              `Change to ${picked?.name ?? ""}`)}
                     </DialogTitle>
-                    <DialogDescription className="text-pretty text-[13px] leading-[1.55] text-foreground/80">
-                        {quoting.state === "ready" && summary?.from ? (
-                            <>
-                                From <ViewerDate iso={summary.from.iso} />: you
-                                keep {summary.from.keep} until then.{" "}
-                            </>
-                        ) : null}
-                        {quoting.state === "loading"
-                            ? "Working out the price…"
-                            : quoting.state === "failed"
-                              ? quoting.error
-                              : summary?.lead}
-                    </DialogDescription>
+                    {onDetails ? (
+                        required ? (
+                            <DialogDescription
+                                data-ph-unmask=""
+                                className="text-[13px] leading-[1.55] text-foreground/80"
+                            >
+                                Step 2 of 2
+                            </DialogDescription>
+                        ) : null
+                    ) : (
+                        <DialogDescription className="text-pretty text-[13px] leading-[1.55] text-foreground/80">
+                            {quoting.state === "ready" && summary?.from ? (
+                                <>
+                                    From <ViewerDate iso={summary.from.iso} />:
+                                    you keep {summary.from.keep} until
+                                    then.{" "}
+                                </>
+                            ) : null}
+                            {quoting.state === "loading"
+                                ? "Working out the price…"
+                                : quoting.state === "failed"
+                                  ? quoting.error
+                                  : summary?.lead}
+                        </DialogDescription>
+                    )}
                 </DialogHeader>
 
-                {quoting.state === "loading" ? (
-                    <div
-                        aria-busy="true"
-                        aria-label="Working out the price"
-                        className="grid gap-2"
-                    >
-                        <Skeleton className="h-4 w-3/4" />
-                        <Skeleton className="h-4 w-2/3" />
-                        <Skeleton className="h-4 w-1/2" />
-                    </div>
-                ) : null}
-
-                {tokenSummary ? (
-                    <TokenQuoteBody summary={tokenSummary} />
-                ) : summary && summary.lines.length > 0 ? (
-                    <dl className="grid gap-0 overflow-hidden rounded-lg border border-border text-[13px]">
-                        {summary.lines.map((l, i) => (
-                            // The label keeps its own words' width (up to
-                            // a little over half the row) and the amount
-                            // wraps beside it. A label column that may
-                            // shrink to nothing breaks "Autopay" a letter a
-                            // line once the amount is a sentence.
-                            <div
-                                key={l.label}
-                                className={
-                                    "grid grid-cols-[fit-content(55%)_minmax(0,1fr)] gap-4 px-3.5 py-2.5" +
-                                    (i > 0 ? " border-t border-border/70" : "")
-                                }
-                            >
-                                <dt className="text-muted-foreground">
-                                    {l.label}
-                                </dt>
-                                <dd className="m-0 text-right font-medium tabular-nums">
-                                    {l.was ? (
-                                        <s className="mr-1.5 font-normal text-muted-foreground">
-                                            <span
-                                                data-ph-unmask=""
-                                                className="sr-only"
-                                            >
-                                                Regular price{" "}
-                                            </span>
-                                            {l.was}
-                                        </s>
-                                    ) : null}
-                                    {l.iso ? (
-                                        <ViewerDate iso={l.iso} />
-                                    ) : (
-                                        l.value
-                                    )}
-                                </dd>
-                            </div>
-                        ))}
-                    </dl>
-                ) : null}
-
-                {offerNotes.map((note) => (
-                    <p
-                        key={note}
-                        role="note"
-                        className="text-pretty text-[12.5px] text-foreground/80"
-                    >
-                        {note}
-                    </p>
-                ))}
-                {tokenSummary?.chooses && !blocked ? (
-                    <div className="grid gap-2">
-                        <p
-                            id="pay-each-month"
-                            data-ph-unmask=""
-                            className="text-[13px] font-semibold"
-                        >
-                            How to pay each month
-                        </p>
-                        <RadioCards
-                            labelledBy="pay-each-month"
-                            options={[
-                                {
-                                    value: "UPI",
-                                    label: "UPI autopay",
-                                    note: upiNote ?? undefined,
-                                },
-                                {
-                                    value: "CARD",
-                                    label: "Card autopay",
-                                    // The board draws Card unpicked; picked, its own limit is said here.
-                                    note:
-                                        autopay === "CARD"
-                                            ? (approves ?? undefined)
-                                            : undefined,
-                                },
-                                ...(tokenSummary.chooses.link
-                                    ? [
-                                          {
-                                              value: "OFF" as const,
-                                              label: "Pay each month by link",
-                                              note: "Paid once now by any method, then a bill by email each month.",
-                                          },
-                                      ]
-                                    : []),
-                            ]}
-                            value={autopay}
-                            onChange={setAutopay}
-                        />
-                    </div>
-                ) : null}
-                {blocked?.kind === "REFUSED_CARDS_OFF" ? (
-                    // Board 5: the refusal, with the Free note's own "Tell me when".
-                    <Notice tone="warning" role="alert">
-                        <p className="text-pretty font-medium">
-                            {blocked.error}
-                        </p>
-                        <p className="mt-2.5">
-                            <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                disabled={told}
-                                busy={telling}
-                                busyLabel="Sending…"
-                                onClick={() => void tellMe()}
-                            >
-                                {told ? FREE_NOTE.asked : FREE_NOTE.ask}
-                            </Button>
-                        </p>
-                    </Notice>
-                ) : null}
-                {quoting.state === "ready" &&
-                summary?.toPayment &&
-                quoting.quote.cycle === "year" ? (
-                    <p
-                        role="note"
-                        className="text-pretty text-[12.5px] text-foreground/80"
-                    >
-                        {NO_REFUNDS_LINE}
-                    </p>
-                ) : null}
-
-                {endingAddons ? (
-                    <p
-                        role="note"
-                        className="text-pretty text-[12.5px] text-foreground/80"
-                    >
-                        {endingAddons}
-                    </p>
-                ) : null}
-
-                {dropped ? (
-                    <p role="note" className="text-[12.5px] text-foreground/80">
-                        Coupon {dropped.code} can&apos;t be used here:{" "}
-                        {dropped.error} This is the price without it.
-                    </p>
-                ) : null}
-
-                {blocked ? null : noProfile ? (
-                    <div className="grid gap-2 rounded-lg border border-border px-3.5 py-3 text-[13px]">
-                        <p data-ph-unmask="" className="font-semibold">
-                            Choose who Saroh bills
-                        </p>
-                        <p data-ph-unmask="" className="text-foreground/80">
-                            Saroh&apos;s invoices for this business need a
-                            billing profile before the payment opens.
-                        </p>
-                        <p>
-                            <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                busy={loadingProfiles}
-                                busyLabel="Opening…"
-                                onClick={() => void chooseProfile()}
-                            >
-                                Choose who Saroh bills
-                            </Button>
-                        </p>
-                    </div>
-                ) : summary?.toPayment ? (
-                    <details
-                        ref={detailsRef}
-                        // Open from the start when something must be given.
-                        open={required || undefined}
-                        className="group rounded-lg border border-border px-3.5 py-2.5 text-[13px]"
-                    >
-                        <summary className="cursor-pointer font-semibold">
-                            Details for Saroh&apos;s invoice
-                            {required ? null : " (optional)"}
-                        </summary>
-                        <div className="mt-3">
+                <OverlayBody className="mx-0 grid-cols-[minmax(0,1fr)] gap-4 px-6 pb-5 pt-0.5 max-sm:gap-3 max-sm:pb-3">
+                    {onDetails ? (
+                        <>
                             <InvoiceDetailsFields
                                 asked={asked}
                                 value={details}
                                 errors={detailErrors}
-                                onChange={(field, v) => {
-                                    setDetails((d) => ({ ...d, [field]: v }));
-                                    setDetailErrors((e) => {
-                                        const { [field]: _gone, ...rest } = e;
-                                        return rest;
-                                    });
-                                }}
+                                onChange={changeDetail}
+                                announce={false}
                             />
-                        </div>
-                    </details>
-                ) : null}
+                            {problemsSaid(detailErrors) ? (
+                                // Each field shows its own line: this is the one alert.
+                                <p role="alert" className="sr-only">
+                                    {problemsSaid(detailErrors)}
+                                </p>
+                            ) : null}
+                        </>
+                    ) : (
+                        <>
+                            {quoting.state === "loading" ? (
+                                <div
+                                    aria-busy="true"
+                                    aria-label="Working out the price"
+                                    className="grid gap-2"
+                                >
+                                    <Skeleton className="h-4 w-3/4" />
+                                    <Skeleton className="h-4 w-2/3" />
+                                    <Skeleton className="h-4 w-1/2" />
+                                </div>
+                            ) : null}
 
-                {profileRefused ? (
-                    <Notice tone="warning" role="alert">
-                        <p className="text-pretty">{profileRefused.error}</p>
-                        {profileRefused.profile.code === "profile-not-yours" ? (
-                            <p>
+                            {tokenSummary ? (
+                                <TokenQuoteBody summary={tokenSummary} />
+                            ) : summary && summary.lines.length > 0 ? (
+                                <dl className="grid gap-0 overflow-hidden rounded-lg border border-border text-[13px]">
+                                    {summary.lines.map((l, i) => (
+                                        // The label keeps its own words' width (up to
+                                        // a little over half the row) and the amount
+                                        // wraps beside it. A label column that may
+                                        // shrink to nothing breaks "Autopay" a letter a
+                                        // line once the amount is a sentence.
+                                        <div
+                                            key={l.label}
+                                            className={
+                                                "grid grid-cols-[fit-content(55%)_minmax(0,1fr)] gap-4 px-3.5 py-2.5" +
+                                                (i > 0
+                                                    ? " border-t border-border/70"
+                                                    : "")
+                                            }
+                                        >
+                                            <dt className="text-muted-foreground">
+                                                {l.label}
+                                            </dt>
+                                            <dd className="m-0 text-right font-medium tabular-nums">
+                                                {l.was ? (
+                                                    <s className="mr-1.5 font-normal text-muted-foreground">
+                                                        <span
+                                                            data-ph-unmask=""
+                                                            className="sr-only"
+                                                        >
+                                                            Regular price{" "}
+                                                        </span>
+                                                        {l.was}
+                                                    </s>
+                                                ) : null}
+                                                {l.iso ? (
+                                                    <ViewerDate iso={l.iso} />
+                                                ) : (
+                                                    l.value
+                                                )}
+                                            </dd>
+                                        </div>
+                                    ))}
+                                </dl>
+                            ) : null}
+
+                            {offerNotes.map((note) => (
+                                <p
+                                    key={note}
+                                    role="note"
+                                    className="text-pretty text-[12.5px] text-foreground/80"
+                                >
+                                    {note}
+                                </p>
+                            ))}
+                            {tokenSummary?.chooses && !blocked ? (
+                                <div className="grid gap-2">
+                                    <p
+                                        id="pay-each-month"
+                                        data-ph-unmask=""
+                                        className="text-[13px] font-semibold"
+                                    >
+                                        How to pay each month
+                                    </p>
+                                    <RadioCards
+                                        labelledBy="pay-each-month"
+                                        options={[
+                                            {
+                                                value: "UPI",
+                                                label: PAY_WAYS.UPI,
+                                                note: upiNote ?? undefined,
+                                            },
+                                            {
+                                                value: "CARD",
+                                                label: PAY_WAYS.CARD,
+                                                // The board draws Card unpicked; picked, its own limit is said here.
+                                                note:
+                                                    autopay === "CARD"
+                                                        ? (approves ??
+                                                          undefined)
+                                                        : undefined,
+                                            },
+                                            ...(tokenSummary.chooses.link
+                                                ? [
+                                                      {
+                                                          value: "OFF" as const,
+                                                          label: PAY_WAYS.OFF,
+                                                          note: "Paid once now by any method, then a bill by email each month.",
+                                                      },
+                                                  ]
+                                                : []),
+                                        ]}
+                                        value={autopay}
+                                        onChange={setAutopay}
+                                    />
+                                </div>
+                            ) : null}
+                            {blocked?.kind === "REFUSED_CARDS_OFF" ? (
+                                // Board 5: the refusal, with the Free note's own "Tell me when".
+                                <Notice tone="warning" role="alert">
+                                    <p className="text-pretty font-medium">
+                                        {blocked.error}
+                                    </p>
+                                    <p className="mt-2.5">
+                                        <Button
+                                            type="button"
+                                            variant="outline"
+                                            size="sm"
+                                            disabled={told}
+                                            busy={telling}
+                                            busyLabel="Sending…"
+                                            onClick={() => void tellMe()}
+                                        >
+                                            {told
+                                                ? FREE_NOTE.asked
+                                                : FREE_NOTE.ask}
+                                        </Button>
+                                    </p>
+                                </Notice>
+                            ) : null}
+                            {quoting.state === "ready" &&
+                            summary?.toPayment &&
+                            quoting.quote.cycle === "year" ? (
+                                <p
+                                    role="note"
+                                    className="text-pretty text-[12.5px] text-foreground/80"
+                                >
+                                    {NO_REFUNDS_LINE}
+                                </p>
+                            ) : null}
+
+                            {endingAddons ? (
+                                <p
+                                    role="note"
+                                    className="text-pretty text-[12.5px] text-foreground/80"
+                                >
+                                    {endingAddons}
+                                </p>
+                            ) : null}
+
+                            {dropped ? (
+                                <p
+                                    role="note"
+                                    className="text-[12.5px] text-foreground/80"
+                                >
+                                    Coupon {dropped.code} can&apos;t be used
+                                    here: {dropped.error} This is the price
+                                    without it.
+                                </p>
+                            ) : null}
+
+                            {blocked ? null : noProfile ? (
+                                <div className="grid gap-2 rounded-lg border border-border px-3.5 py-3 text-[13px]">
+                                    <p
+                                        data-ph-unmask=""
+                                        className="font-semibold"
+                                    >
+                                        Choose who Saroh bills
+                                    </p>
+                                    <p
+                                        data-ph-unmask=""
+                                        className="text-foreground/80"
+                                    >
+                                        Saroh&apos;s invoices for this business
+                                        need a billing profile before the
+                                        payment opens.
+                                    </p>
+                                    <p>
+                                        <Button
+                                            type="button"
+                                            variant="outline"
+                                            size="sm"
+                                            busy={loadingProfiles}
+                                            busyLabel="Opening…"
+                                            onClick={() => void chooseProfile()}
+                                        >
+                                            Choose who Saroh bills
+                                        </Button>
+                                    </p>
+                                </div>
+                            ) : showBilled ? (
+                                <div className="flex items-center gap-3 rounded-lg border border-border px-3.5 py-2.5 text-[13px] max-sm:py-2">
+                                    <div className="min-w-0 flex-1">
+                                        <span
+                                            data-ph-unmask=""
+                                            className="block text-[12.5px] text-muted-foreground"
+                                        >
+                                            Billed to
+                                        </span>
+                                        {billedTo ? (
+                                            <span className="block font-medium">
+                                                {billedTo}
+                                            </span>
+                                        ) : (
+                                            <span
+                                                data-ph-unmask=""
+                                                className="block font-medium"
+                                            >
+                                                This business&apos;s billing
+                                                profile
+                                            </span>
+                                        )}
+                                    </div>
+                                    {editable ? (
+                                        <TextLink
+                                            data-ph-unmask=""
+                                            className="whitespace-nowrap text-[13px] font-semibold"
+                                            onClick={() => toStep("details")}
+                                        >
+                                            Change
+                                        </TextLink>
+                                    ) : null}
+                                </div>
+                            ) : summary?.toPayment && !tokenSummary ? (
+                                <details
+                                    ref={detailsRef}
+                                    // Open from the start when something must be given.
+                                    open={required || undefined}
+                                    className="group rounded-lg border border-border px-3.5 py-2.5 text-[13px]"
+                                >
+                                    <summary className="cursor-pointer font-semibold">
+                                        Details for Saroh&apos;s invoice
+                                        {required ? null : " (optional)"}
+                                    </summary>
+                                    <div className="mt-3">
+                                        <InvoiceDetailsFields
+                                            asked={asked}
+                                            value={details}
+                                            errors={detailErrors}
+                                            onChange={changeDetail}
+                                        />
+                                    </div>
+                                </details>
+                            ) : null}
+
+                            {choosing ? (
+                                <ChangeBillingProfileSheet
+                                    view={choosing}
+                                    open
+                                    onClose={() => setChoosing(null)}
+                                    onSaved={() => setAttempt((n) => n + 1)}
+                                />
+                            ) : null}
+                        </>
+                    )}
+                </OverlayBody>
+
+                <div className="grid shrink-0 gap-2.5 border-t border-border bg-card px-6 py-3.5 max-sm:py-3">
+                    {/* One message at a time, above the buttons. */}
+                    {profileRefused ? (
+                        <Notice tone="warning" role="alert">
+                            <p className="text-pretty">
+                                {profileRefused.error}
+                            </p>
+                            {profileRefused.profile.code ===
+                            "profile-not-yours" ? (
+                                <p>
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="sm"
+                                        busy={loadingProfiles}
+                                        busyLabel="Opening…"
+                                        onClick={() => void chooseProfile()}
+                                    >
+                                        Choose one of my profiles
+                                    </Button>
+                                </p>
+                            ) : null}
+                        </Notice>
+                    ) : payProblem ? (
+                        <Notice
+                            tone="warning"
+                            role="alert"
+                            className="px-3 py-2.5 text-[13px]"
+                        >
+                            <p className="text-pretty font-medium">
+                                {payProblem}
+                            </p>
+                        </Notice>
+                    ) : onDetails && tokenSummary?.offerRefused ? (
+                        <Notice
+                            tone="neutral"
+                            role="status"
+                            className="px-3 py-2.5 text-[13px]"
+                        >
+                            <p className="text-pretty font-medium">
+                                {gstin && !bareRefused
+                                    ? OFFER_USED_WITH_GSTIN
+                                    : tokenSummary.offerRefused}
+                            </p>
+                        </Notice>
+                    ) : null}
+                    {onDetails ? (
+                        // Board CKB, step 2: the total and how it's paid, then Back beside Pay.
+                        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:gap-2">
+                            {totalLine ? (
+                                <p
+                                    aria-live="polite"
+                                    className="m-0 flex min-w-0 flex-1 items-baseline justify-between gap-3 text-[13px] text-muted-foreground sm:block sm:text-[12.5px] sm:leading-[1.35]"
+                                >
+                                    <span>
+                                        {totalLine.label}
+                                        {tokenSummary.chooses
+                                            ? ` · ${PAY_WAYS[autopay]}`
+                                            : ""}
+                                    </span>
+                                    <b className="whitespace-nowrap font-semibold tabular-nums text-foreground sm:block sm:text-[15px]">
+                                        {totalLine.value}
+                                    </b>
+                                </p>
+                            ) : (
+                                <span className="flex-1" />
+                            )}
+                            <div className="flex gap-2">
                                 <Button
                                     type="button"
                                     variant="outline"
-                                    size="sm"
-                                    busy={loadingProfiles}
-                                    busyLabel="Opening…"
-                                    onClick={() => void chooseProfile()}
+                                    onClick={() => toStep("bill")}
+                                    disabled={pending}
                                 >
-                                    Choose one of my profiles
+                                    Back
                                 </Button>
-                            </p>
-                        ) : null}
-                    </Notice>
-                ) : null}
-
-                {choosing ? (
-                    <ChangeBillingProfileSheet
-                        view={choosing}
-                        open
-                        onClose={() => setChoosing(null)}
-                        onSaved={() => setAttempt((n) => n + 1)}
-                    />
-                ) : null}
-
-                <DialogFooter
-                    className={
-                        blocked?.kind === "REFUSED_COLLECTING"
-                            ? "sm:items-center"
-                            : undefined
-                    }
-                >
-                    {blocked?.kind === "REFUSED_COLLECTING" ? (
-                        // Board 2, frame 5: the refusal takes the Pay button's place.
-                        <p
-                            role="alert"
-                            className="order-1 m-0 flex min-w-0 flex-1 items-start gap-2 text-pretty text-left text-[13px] leading-[1.5] text-info-subtle-foreground sm:order-none"
-                        >
-                            <Info
-                                aria-hidden
-                                className="mt-0.5 size-4 shrink-0"
-                            />
-                            {blocked.error}
-                        </p>
-                    ) : null}
-                    <Button
-                        type="button"
-                        variant="outline"
-                        onClick={onClose}
-                        disabled={pending}
-                    >
-                        {summary?.confirm && !blocked
-                            ? (tokenSummary?.cancel ?? "Cancel")
-                            : "Close"}
-                    </Button>
-                    {blocked ? null : quoting.state === "failed" ? (
-                        <Button
-                            type="button"
-                            onClick={() => setAttempt((n) => n + 1)}
-                        >
-                            Try again
-                        </Button>
-                    ) : summary?.confirm ? (
-                        <Button
-                            type="button"
-                            onClick={confirm}
-                            busy={pending}
-                            busyLabel={
-                                summary.toPayment
-                                    ? "Opening the payment…"
-                                    : "Changing…"
+                                <Button
+                                    type="button"
+                                    // "Pay" and an amount: digits stay hidden in a recording.
+                                    data-ph-unmask=""
+                                    className="max-sm:flex-1"
+                                    onClick={confirm}
+                                    busy={pending}
+                                    busyLabel="Opening the payment…"
+                                >
+                                    {sharedWith
+                                        ? `Save for ${sharedWith} businesses and continue`
+                                        : totalLine
+                                          ? `Pay ${totalLine.value}`
+                                          : summary?.confirm}
+                                </Button>
+                            </div>
+                        </div>
+                    ) : (
+                        <DialogFooter
+                            className={
+                                blocked?.kind === "REFUSED_COLLECTING"
+                                    ? "sm:items-center"
+                                    : undefined
                             }
                         >
-                            {sharedWith
-                                ? `Save for ${sharedWith} businesses and continue`
-                                : summary.confirm}
-                        </Button>
-                    ) : null}
-                </DialogFooter>
+                            {blocked?.kind === "REFUSED_COLLECTING" ? (
+                                // Board 2, frame 5: the refusal takes the Pay button's place.
+                                <p
+                                    role="alert"
+                                    className="order-1 m-0 flex min-w-0 flex-1 items-start gap-2 text-pretty text-left text-[13px] leading-[1.5] text-info-subtle-foreground sm:order-none"
+                                >
+                                    <Info
+                                        aria-hidden
+                                        className="mt-0.5 size-4 shrink-0"
+                                    />
+                                    {blocked.error}
+                                </p>
+                            ) : null}
+                            <Button
+                                type="button"
+                                variant="outline"
+                                onClick={onClose}
+                                disabled={pending}
+                            >
+                                {summary?.confirm && !blocked
+                                    ? (tokenSummary?.cancel ?? "Cancel")
+                                    : "Close"}
+                            </Button>
+                            {blocked ? null : quoting.state === "failed" ? (
+                                <Button
+                                    type="button"
+                                    onClick={() => setAttempt((n) => n + 1)}
+                                >
+                                    Try again
+                                </Button>
+                            ) : stepped && required ? (
+                                <Button
+                                    type="button"
+                                    onClick={() => toStep("details")}
+                                >
+                                    Continue
+                                </Button>
+                            ) : summary?.confirm ? (
+                                <Button
+                                    type="button"
+                                    onClick={confirm}
+                                    busy={pending}
+                                    busyLabel={
+                                        summary.toPayment
+                                            ? "Opening the payment…"
+                                            : "Changing…"
+                                    }
+                                >
+                                    {sharedWith
+                                        ? `Save for ${sharedWith} businesses and continue`
+                                        : summary.confirm}
+                                </Button>
+                            ) : null}
+                        </DialogFooter>
+                    )}
+                </div>
             </DialogContent>
         </Dialog>
     );

@@ -54,7 +54,8 @@ export function TokenQuoteBody({ summary }: { summary: TokenQuoteSummary }) {
                                 // Two lines may say the same words (a discount on each of two items).
                                 key={`${i}:${l.label}`}
                                 className={cn(
-                                    "grid grid-cols-[minmax(0,1fr)_auto] gap-4 px-3.5 py-2.5",
+                                    // A phone keeps the whole bill, the choices and Pay on one screen (board CKB, frame 4).
+                                    "grid grid-cols-[minmax(0,1fr)_auto] gap-4 px-3.5 py-2.5 max-sm:py-2",
                                     i > 0 && "border-t border-border/70",
                                     total && "bg-muted font-semibold",
                                 )}
@@ -104,7 +105,7 @@ export function TokenQuoteBody({ summary }: { summary: TokenQuoteSummary }) {
                 </p>
             ))}
             {summary.next ? (
-                <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-4 rounded-lg border border-border px-3.5 py-2.5 text-[13px]">
+                <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-4 rounded-lg border border-border px-3.5 py-2.5 text-[13px] max-sm:py-2">
                     <span className="text-foreground/80">
                         {summary.next.label}
                     </span>
@@ -115,7 +116,7 @@ export function TokenQuoteBody({ summary }: { summary: TokenQuoteSummary }) {
             ) : null}
             {summary.payBy ? (
                 <>
-                    <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-4 rounded-lg border border-border px-3.5 py-2.5 text-[13px]">
+                    <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-4 rounded-lg border border-border px-3.5 py-2.5 text-[13px] max-sm:py-2">
                         <span className="text-foreground/80">
                             {summary.payBy.label}
                         </span>
