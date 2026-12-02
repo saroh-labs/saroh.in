@@ -790,6 +790,39 @@ export async function couponUsedByPayer(
     });
 }
 
+/**
+ * Saroh's money is never moved by someone inside the business it is about
+ * (`assertNotOwnBusiness`): a coupon is never used by a business that its
+ * maker, or anyone who changed it since, belongs to. The editors are the
+ * actors of the coupon's own audit rows (every write leaves one on its
+ * transaction), which also outlive a deleted maker. A coupon nobody is
+ * known to have written (seeded) is open to every business. Asked at the
+ * quote (`couponProblem`) and at the freeze (`takeCouponPlaceInTx`).
+ */
+export async function couponMadeInside(
+    coupon: Pick<PricingCoupon, "id" | "createdByUserId">,
+    organizationId: string,
+): Promise<boolean> {
+    return outsideOrgContext(async () => {
+        const wrote = await prisma.adminAuditEvent.findMany({
+            where: { targetType: "pricing_coupon", targetId: coupon.id },
+            select: { actorUserId: true },
+            distinct: ["actorUserId"],
+        });
+        const userIds = wrote.map((w) => w.actorUserId);
+        if (coupon.createdByUserId) userIds.push(coupon.createdByUserId);
+        if (userIds.length === 0) return false;
+        const member = await prisma.membership.findFirst({
+            where: { organizationId, userId: { in: userIds } },
+            select: { id: true },
+        });
+        return member !== null;
+    });
+}
+
+export const couponMadeInsideWords = (code: string) =>
+    `Coupon ${code} was made by someone in this business, so it can't be used here.`;
+
 /** Said when a launch offer was had by a business sharing this one's payer. */
 export const LAUNCH_OFFER_USED_ELSEWHERE =
     "The launch discount is once per person, and you've already had it, or paid for a plan, with another business.";
@@ -818,6 +851,9 @@ async function couponProblem(
     }
     if (!coupon.planIds.includes(input.planId)) {
         return `Coupon ${code} doesn't apply to ${input.planName}.`;
+    }
+    if (await couponMadeInside(coupon, input.organizationId)) {
+        return couponMadeInsideWords(code);
     }
     if (coupon.automatic) {
         const had = await hadPaidPlanOrLaunchOffer(input.organizationId);

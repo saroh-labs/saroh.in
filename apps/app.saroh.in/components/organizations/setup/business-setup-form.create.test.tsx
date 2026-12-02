@@ -65,11 +65,8 @@ vi.mock("@/lib/organizations/time-zones", async (actual) => ({
     ...(await actual<object>()),
     browserZone: () => browserZone(),
 }));
-const startCheckout = vi.fn();
 const takeOffer = vi.fn();
 vi.mock("@/lib/saroh-billing/checkout-actions", () => ({
-    startCheckoutAfterOnboarding: (...args: unknown[]) =>
-        startCheckout(...args) as unknown,
     takeLaunchOfferAfterOnboarding: (...args: unknown[]) =>
         takeOffer(...args) as unknown,
 }));
@@ -105,7 +102,6 @@ beforeEach(() => {
         startWithGoalAction,
         push,
         updateUser,
-        startCheckout,
         takeOffer,
         showError,
         showInfo,
@@ -462,39 +458,24 @@ describe("a paid plan picked on saroh.in (U27)", () => {
 
     beforeEach(() => mount({ checkout: GROW }));
 
-    it("goes on to its checkout once the business exists, sending only the plan and cycle", async () => {
-        startCheckout.mockResolvedValue({ kind: "done" });
+    it("opens Plan and billing on it once the business exists (owner, 1 Dec 2026)", async () => {
         await toFirst();
         await press();
         expect(createOrganization).toHaveBeenCalled();
-        expect(startCheckout).toHaveBeenCalledWith({
-            plan: "grow",
-            cycle: "month",
-        });
+        expect(push).toHaveBeenCalledWith(
+            "/settings/billing?plan=grow&cycle=month",
+        );
         expect(showError).not.toHaveBeenCalled();
     });
 
-    it("says so when the checkout can't start, and the business stays", async () => {
-        startCheckout.mockResolvedValue({
-            kind: "failed",
-            error: "The payment page couldn't be opened, so it's on Free for now.",
-        });
-        await toFirst();
-        await press();
-        expect(showError).toHaveBeenCalledWith(
-            "Rye & Co. Bakery is set up, but Grow isn't started yet.",
-            "The payment page couldn't be opened, so it's on Free for now.",
-        );
-    });
-
-    it("never starts a checkout when the business wasn't made", async () => {
+    it("stays on setup when the business wasn't made", async () => {
         createOrganization.mockResolvedValue({
             ok: false,
             error: "That didn't go through. Try again.",
         });
         await toFirst();
         await press();
-        expect(startCheckout).not.toHaveBeenCalled();
+        expect(push).not.toHaveBeenCalled();
     });
 
     it("says the plan on every step, where the page passes its line", async () => {
@@ -526,7 +507,9 @@ describe("an opening-day invite (U31)", () => {
             expect.objectContaining({ name: "Asha Salon" }),
         );
         expect(takeOffer).toHaveBeenCalledWith(TOKEN);
-        expect(startCheckout).not.toHaveBeenCalled();
+        expect(push).not.toHaveBeenCalledWith(
+            expect.stringContaining("/settings/billing"),
+        );
         expect(showError).not.toHaveBeenCalled();
     });
 

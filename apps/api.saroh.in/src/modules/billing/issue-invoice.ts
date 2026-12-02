@@ -53,6 +53,10 @@ export const OTHER_PAYMENT =
 export const PROVIDER_DOWN = "Razorpay didn't answer. Try again in a minute.";
 export const BILL_ENDED =
     "This bill has ended or been replaced since, so this payment is owed back, not invoiced. Refund it in Razorpay.";
+export const ALREADY_RESOLVED =
+    "This row was marked resolved without an invoice, so there's nothing to issue from it. If the payment is still owed one, invoice it by hand.";
+export const PART_REFUNDED =
+    "Some of this payment has been refunded or disputed, so Saroh can't invoice it in full. Invoice what was kept by hand.";
 export const NOT_WRITTEN =
     "Saroh still couldn't write this invoice. Check what Saroh recorded on the row.";
 
@@ -103,6 +107,8 @@ export async function issueRefusedInvoice(
         organizationId: string;
         refs: Record<string, string>;
         now: Date;
+        /** The row is resolved already: answered with its invoice, never a new one. */
+        resolved?: boolean;
     },
     inTx: (tx: Tx, invoice: IssuedInvoice) => Promise<void>,
 ): Promise<IssuedInvoice> {
@@ -127,6 +133,18 @@ export async function issueRefusedInvoice(
         await prisma.$transaction((tx) => inTx(tx, issued));
         return issued;
     }
+    if (input.resolved) throw new ConflictException(ALREADY_RESOLVED);
+    // shortcut: refunds Saroh has recorded only, and refused rather than invoiced net (no credit-note path here); read Razorpay's amount_refunded if one slips by.
+    const refunded = await prisma.billingRefund.count({
+        where: {
+            providerPaymentId: paymentId,
+            NOT: [
+                { kind: "REFUND", status: "FAILED" },
+                { kind: "DISPUTE", status: "WON" },
+            ],
+        },
+    });
+    if (refunded > 0) throw new ConflictException(PART_REFUNDED);
 
     const target = await targetOf(organizationId, chargeKey, paymentId);
     const payment = await paymentOf(

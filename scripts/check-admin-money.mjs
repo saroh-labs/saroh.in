@@ -2,7 +2,7 @@
 // row's own currency, else the business's (`money` from the API), else the
 // catalogue's (`lib/plan-money.ts`). A "₹" or "in rupees" written into a
 // screen says rupees to a Global business billed in dollars (owner, 1 Dec
-// 2026: a USD checkout read "₹120.00 before GST"). Only the helpers that
+// 2026: a USD checkout read "₹90.00 before GST"). Only the helpers that
 // format or parse an amount by its currency may name the rupee.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";

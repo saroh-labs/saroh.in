@@ -44,6 +44,7 @@ import {
     COUPON_FIRST_ONLY,
     day,
     OFFER_REFUSED,
+    OFFER_REFUSED_GLOBAL,
     oneTimeWords,
     postOfferFrom,
     priced,
@@ -269,7 +270,11 @@ export function preview(
         return {
             pb,
             offerEndsOn: offer?.endsOn ?? null,
-            refusal: taken ? OFFER_REFUSED : null,
+            refusal: taken
+                ? pb.currency === "INR"
+                    ? OFFER_REFUSED
+                    : OFFER_REFUSED_GLOBAL
+                : null,
             current,
             settingUp: !current && pending !== null,
             hasPhone: Boolean(nonEmpty(party.profile?.phone)),

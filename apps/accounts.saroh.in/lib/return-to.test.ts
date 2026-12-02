@@ -17,6 +17,7 @@ import {
     defaultDestination,
     SIGNED_OUT_PAGES,
     signedInDestination,
+    signedInLanding,
 } from "./return-to";
 
 beforeEach(() => {
@@ -81,6 +82,34 @@ describe("signedInDestination: a signed-in visit to a sign-in page", () => {
     it("takes the first of a repeated redirect", () => {
         expect(signedInDestination(["/account", "https://evil.example"])).toBe(
             "/account",
+        );
+    });
+});
+
+describe("signedInLanding (a signed-in visitor on a sign-in page)", () => {
+    it("takes a plan picked on saroh.in on to onboarding with it", () => {
+        expect(
+            signedInLanding(new URLSearchParams("plan=grow&cycle=year")),
+        ).toBe(`${getOnboardingUrl()}?plan=grow&cycle=year`);
+    });
+
+    it("lets a redirect win over the plan", () => {
+        expect(
+            signedInLanding(
+                new URLSearchParams({
+                    redirect: `${APP}/settings`,
+                    plan: "grow",
+                }),
+            ),
+        ).toBe(`${APP}/settings`);
+    });
+
+    it("goes to Saroh with no plan, or Free", () => {
+        expect(signedInLanding(new URLSearchParams())).toBe(
+            defaultDestination(),
+        );
+        expect(signedInLanding(new URLSearchParams("plan=free"))).toBe(
+            defaultDestination(),
         );
     });
 });

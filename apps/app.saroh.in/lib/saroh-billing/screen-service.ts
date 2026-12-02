@@ -346,6 +346,8 @@ export const plansServer: ServerRead<
             yearly: cards.yearly,
             cycle: cards.cycle,
             currentPlan: cards.currentPlan,
+            // It speaks of the owner's other accounts: the owner's alone.
+            offerRefused: canChange ? cards.offerRefused : null,
             // A waiting payment's window is the owner's: never sent to a reader.
             pending:
                 open && canChange

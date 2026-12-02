@@ -11,6 +11,7 @@ import type { Edition } from "@saroh/edition";
 import type { PlatformAdminInfo } from "../../common/decorators/platform-admin-context.decorator";
 import type { BillingActionCode } from "../billing/billing-actions";
 import {
+    ALREADY_RESOLVED,
     ISSUABLE_CODES,
     issueRefusedInvoice,
     NOT_ISSUABLE,
@@ -208,8 +209,11 @@ export class AdminBillingActionsService {
         assertSarohBillingActor(staff);
         const reason = requireReason(reasonText);
         return prisma.$transaction(async (tx) => {
-            const action = await tx.billingAction.findUnique({
-                where: { id: actionId },
+            const action = await tx.billingAction.findFirst({
+                where: {
+                    id: actionId,
+                    ...(await byBusinessIds(staff.edition)),
+                },
                 select: { id: true, organizationId: true, code: true },
             });
             if (!action) throw new NotFoundException("Action not found");
@@ -258,9 +262,16 @@ export class AdminBillingActionsService {
     }> {
         assertSarohBillingActor(staff);
         const reason = requireReason(reasonText);
-        const action = await prisma.billingAction.findUnique({
-            where: { id: actionId },
-            select: { id: true, organizationId: true, code: true, refs: true },
+        // Only the console's edition, as the list shows (DEC-204): another's is not found.
+        const action = await prisma.billingAction.findFirst({
+            where: { id: actionId, ...(await byBusinessIds(staff.edition)) },
+            select: {
+                id: true,
+                organizationId: true,
+                code: true,
+                refs: true,
+                resolvedAt: true,
+            },
         });
         if (!action) throw new NotFoundException("Action not found");
         const organizationId = action.organizationId;
@@ -274,7 +285,12 @@ export class AdminBillingActionsService {
         let changed = false;
         const issued = await issueRefusedInvoice(
             { providers: this.providers, invoices: this.invoices },
-            { organizationId, refs: stringRecord(action.refs), now },
+            {
+                organizationId,
+                refs: stringRecord(action.refs),
+                now,
+                resolved: action.resolvedAt !== null,
+            },
             async (tx, invoice) => {
                 const { count } = await tx.billingAction.updateMany({
                     where: { id: action.id, resolvedAt: null },
@@ -284,7 +300,12 @@ export class AdminBillingActionsService {
                         resolution: reason,
                     },
                 });
-                changed = count > 0 || !invoice.already;
+                // The row's lock and second look: resolved by someone else since it was
+                // read above (decided: no invoice), the invoice just written rolls back.
+                if (count === 0 && !invoice.already) {
+                    throw new ConflictException(ALREADY_RESOLVED);
+                }
+                changed = count > 0;
                 if (!changed) return;
                 await this.audit.write(tx, {
                     actorUserId: staff.userId,

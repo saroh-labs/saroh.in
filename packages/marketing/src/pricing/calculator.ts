@@ -499,8 +499,9 @@ export function quote(
             total: M(T(year)),
             was: year < regYear ? M(T(regYear)) : null,
             per: `a year${perTax}, paid once for the year`,
-            // Whole units a month ("₹3,333", never "₹3,333.33"), and the saving rounded (2 months of 12 is 17%).
-            then: `${M(T(Math.round(year / 1200) * 100))} a month, paid once for the year${save > 0 ? ` · Save ${M(T(save))} (${Math.round((100 * save) / (12 * p.price))}%) against monthly` : ""}`,
+            // Whole units a month, tax added first ("₹3,933", never "₹3,932.94"); the saving
+            // rounded down, as the plan cards and the Yearly toggle say it (pricing-view.ts).
+            then: `${M(Math.round(T(year) / 1200) * 100)} a month, paid once for the year${save > 0 ? ` · Save ${M(T(save))} (${Math.floor((100 * save) / (12 * p.price))}%) against monthly` : ""}`,
             sum:
                 pct === null
                     ? null

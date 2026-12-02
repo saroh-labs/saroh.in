@@ -101,6 +101,14 @@ const buttons = (html: string) =>
     ).map(untagged);
 
 describe("PlanChooser", () => {
+    it("says once, above the cards, why there is no launch offer", () => {
+        const why = "The launch offer has already been used.";
+        const html = chooser(rows, { offerRefused: why });
+        expect(html.split(why)).toHaveLength(2);
+        expect(html.indexOf(why)).toBeLessThan(html.indexOf("<li data-plan="));
+        expect(chooser(rows)).not.toContain("offer-refused");
+    });
+
     it("draws each plan as a card: its name, its price largest, who it's for and every line", () => {
         const many = [
             rows[0],

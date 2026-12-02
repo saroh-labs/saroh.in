@@ -19,7 +19,7 @@ import {
     waitingMove,
     yearlyOffer,
 } from "./plan-view";
-import { offerStrike } from "./quote-words-tokens";
+import { isTokenQuote, offerStrike } from "./quote-words-tokens";
 import {
     getBillingAccess,
     getCheckouts,
@@ -75,6 +75,8 @@ export interface PlanCards {
     currentPlan: string;
     /** A change already made that waits for its date. */
     waiting: WaitingMove | null;
+    /** Why no launch offer shows on the cards (R36), in the API's words. */
+    offerRefused: string | null;
 }
 
 /**
@@ -115,6 +117,7 @@ export async function readPlanCards(
         year: new Map(),
     };
     const months = catalog?.offer?.months ?? null;
+    let offerRefused: string | null = null;
     for (const { planId, cycle, quote } of await Promise.all(
         asked.map(async (a) => ({
             ...a,
@@ -122,6 +125,7 @@ export async function readPlanCards(
         })),
     )) {
         if (quote) quotes[cycle].set(planId, quote);
+        if (isTokenQuote(quote)) offerRefused ??= quote.offer.refusal ?? null;
         // Saroh's own bills only: the old path's quote is never a token quote.
         const strike = offerStrike(quote, { months });
         if (strike) strikes[cycle].set(planId, strike);
@@ -167,6 +171,7 @@ export async function readPlanCards(
                 ? (access.plan?.name ?? "Free")
                 : (subscription?.plan.name ?? "Free"),
         waiting,
+        offerRefused,
     };
 }
 

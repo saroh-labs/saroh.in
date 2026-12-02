@@ -137,7 +137,7 @@ export async function runMoneyCheck(now: Date): Promise<MoneyReport> {
         ["invoice", () => invoicesWithoutCapture(now)],
         ["paid", paidWithoutInvoice],
         ["tokens", twoCurrentTokens],
-        ["series", () => seriesGaps(today)],
+        ["series", () => seriesGaps()],
         ["lapse", () => lapsesMissed(now)],
     ];
     for (const [name, find] of invariants) {
@@ -402,7 +402,7 @@ async function twoCurrentTokens(): Promise<Breach[]> {
 }
 
 // 6.
-async function seriesGaps(today: string): Promise<Breach[]> {
+async function seriesGaps(): Promise<Breach[]> {
     const [sequences, counts] = await Promise.all([
         prisma.sarohInvoiceSequence.findMany({
             select: { series: true, last: true },
@@ -417,7 +417,9 @@ async function seriesGaps(today: string): Promise<Breach[]> {
             organizationId: null,
             refs: { series: s.series },
             note: `Invoice series ${s.series} has given out ${s.last} numbers but ${written.get(s.series) ?? 0} invoices carry them. Find the missing number and ask the CA how to record it.`,
-            dedupeKey: `saroh_invoice_series_gap:prefix:${s.series}:${today}`,
+            // Once per gap, not per day: a gap never closes, so the key carries how many
+            // numbers are missing, and a later gap in the same series raises again.
+            dedupeKey: `saroh_invoice_series_gap:prefix:${s.series}:missing:${s.last - (written.get(s.series) ?? 0)}`,
         }));
 }
 

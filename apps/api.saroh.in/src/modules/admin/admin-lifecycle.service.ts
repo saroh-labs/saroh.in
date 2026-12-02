@@ -282,6 +282,8 @@ export class AdminLifecycleService {
 
     /** Lift a suspension, or cancel a scheduled deletion: back to active. */
     async reinstate(command: OperatorCommand) {
+        // DEC-283: never on a business the staff member belongs to.
+        await assertNotOwnBusiness(command.staff, command.organizationId);
         return this.transition(command, OrganizationLifecycleStatus.Active, {
             data: () => ({
                 suspendedAt: null,

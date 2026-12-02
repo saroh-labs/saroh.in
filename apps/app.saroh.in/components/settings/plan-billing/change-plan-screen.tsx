@@ -95,6 +95,7 @@ export function ChangePlanView({
                         yearly={p.yearly}
                         initialCycle={p.cycle}
                         currentPlan={p.currentPlan}
+                        offerRefused={p.offerRefused}
                         canChange={canChange}
                     />
                 </div>

@@ -42,7 +42,10 @@ export function Plans({
                 plan.cta.paid && on ? (
                     <ButtonLink
                         {...look}
-                        href={signupHref(src, { plan: plan.cta.plan })}
+                        href={signupHref(src, {
+                            plan: plan.cta.plan,
+                            cycle: plan.cta.cycle,
+                        })}
                         data-cta={`plan-${plan.cta.plan}`}
                     >
                         {`${planWords(on).paidCard} ${plan.cta.planName}`}

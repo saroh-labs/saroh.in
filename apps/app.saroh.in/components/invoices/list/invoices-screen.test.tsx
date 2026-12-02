@@ -78,7 +78,10 @@ vi.mock("@/components/gst-rates/gst-rates-sheet", () => ({
 }));
 
 const DAY = 86_400_000;
-const NOW = Date.now();
+// Pinned to midday: "13 days late" counts calendar days, so a real clock
+// just past midnight reads 12.
+const NOW = new Date().setHours(12, 0, 0, 0);
+vi.setSystemTime(NOW);
 
 function invoice(id: string, over: Partial<Invoice> = {}): Invoice {
     return {

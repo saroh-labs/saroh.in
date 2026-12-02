@@ -5,6 +5,8 @@ import { outsideOrgContext, prisma } from "@saroh/database";
 
 import {
     AUTOMATIC_COUPON_HOLD_MS,
+    couponMadeInside,
+    couponMadeInsideWords,
     couponPlacesTaken,
     couponUsedByPayer,
     lockCouponPlacesInTx,
@@ -58,6 +60,17 @@ export async function takeCouponPlaceInTx(
     now: Date,
 ): Promise<void> {
     await lockCouponPlacesInTx(tx, coupon.id);
+    // Asked again at the freeze: the quote's check is not the last word.
+    const made = await outsideOrgContext(() =>
+        prisma.pricingCoupon.findUnique({
+            where: { id: coupon.id },
+            select: { id: true, createdByUserId: true },
+        }),
+    );
+    if (made && (await couponMadeInside(made, organizationId))) {
+        // "used-up": an automatic coupon gives way to the full price, raising no Offer row.
+        throw new CouponNotTaken("used-up", couponMadeInsideWords(coupon.code));
+    }
     // Once per person, asked again under the payer's locks
     // (`holdPayerOffersInTx`, taken first): another of their businesses
     // may have taken it since the quote (N3).

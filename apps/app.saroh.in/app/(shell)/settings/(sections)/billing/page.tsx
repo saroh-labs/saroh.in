@@ -5,6 +5,7 @@ import { SettingsTabScreen } from "@/components/settings/settings-tab-screen";
 import { BillingView } from "@/components/settings/tabs/billing-tab";
 import { activeOrganizationOnce } from "@/lib/organizations/service";
 import { mayReadBilling } from "@/lib/saroh-billing/screen-service";
+import { plansOpen } from "@/lib/saroh-billing/service";
 import { requireSession } from "@/lib/session";
 
 /**
@@ -62,7 +63,9 @@ export default async function PlanBillingPage({
     // Where every "Upgrade" used to land: the plan's change opens on the
     // next screen now. Not kept by a browser: it is the address that moved.
     const query = (await searchParams) ?? {};
-    if (typeof query.plan === "string" && query.plan) {
+    // Only while its Change plan screen exists: where paid plans aren't sold
+    // (Global on Free), a plan link shows this page, not the not-found.
+    if (typeof query.plan === "string" && query.plan && (await plansOpen())) {
         const on = new URLSearchParams({ plan: query.plan });
         if (typeof query.cycle === "string") on.set("cycle", query.cycle);
         redirect(`${PLANS_HREF}?${on.toString()}`);

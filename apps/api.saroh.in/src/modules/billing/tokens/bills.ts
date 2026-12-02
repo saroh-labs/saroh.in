@@ -22,6 +22,7 @@ import { holdXactLock } from "../xact-lock";
 import type { BillInputsRequest } from "./bill-inputs";
 import { billInputsInTx } from "./bill-inputs";
 import { chargeInFlight } from "./bill-state";
+import { enqueueTokenSettleInTx } from "./token-job-queue";
 import type { BillCollectBy, ChargeKind, PayLinkReason } from "./values";
 import { billChargeKey } from "./values";
 
@@ -464,7 +465,7 @@ export async function reopenOnTimeInTx(
     });
     if (newer > 0) return false;
     if (
-        bill.holdsOfferId &&
+        (await takesNewOfferInTx(tx, bill)) &&
         (await launchOfferTakenInTx(tx, bill.organizationId, paidAt, {
             othersOnly: true,
         }))
@@ -491,6 +492,28 @@ export async function reopenOnTimeInTx(
         where: free,
         data: { billId: bill.id },
     });
+    // The expiry failed this bill's autopay setup; paid on time, it waits again and is
+    // read at Razorpay now, so a confirmed token goes live rather than being ignored.
+    const setups = await tx.sarohMandate.findMany({
+        where: {
+            setupBillId: bill.id,
+            status: "FAILED",
+            failureReason: "setup_expired",
+        },
+        select: { id: true },
+    });
+    for (const m of setups) {
+        // One PENDING setup a business (SarohMandate_one_setup): a newer one wins.
+        const waiting = await tx.sarohMandate.count({
+            where: { organizationId: bill.organizationId, status: "PENDING" },
+        });
+        if (waiting > 0) break;
+        await tx.sarohMandate.update({
+            where: { id: m.id },
+            data: { status: "PENDING", failedAt: null, failureReason: null },
+        });
+        await enqueueTokenSettleInTx(tx, m.id, paidAt);
+    }
     return true;
 }
 
@@ -566,10 +589,35 @@ export async function refreezeOpenBillsInTx(
 }
 
 /**
+ * Whether paying this bill takes the launch offer now: it holds one, or it
+ * is a FIRST bill priced with one that its subscription does not carry yet.
+ * A bill priced from the business's own stamp (a re-buy inside its offer
+ * months) takes nothing new, so the payer's other businesses don't end it.
+ */
+export async function takesNewOfferInTx(
+    tx: Tx,
+    bill: Pick<SarohBill, "subscriptionId" | "kind" | "holdsOfferId" | "bill">,
+): Promise<boolean> {
+    if (bill.holdsOfferId) return true;
+    if (
+        bill.kind !== "FIRST" ||
+        !periodBillSchema.parse(bill.bill).applied.offer
+    ) {
+        return false;
+    }
+    const sub = await tx.subscription.findUnique({
+        where: { id: bill.subscriptionId },
+        select: { offerId: true },
+    });
+    return !sub?.offerId;
+}
+
+/**
  * Whether a business of this one's payer group (`same-payer.ts`, itself
  * included) has had the launch offer or paid Saroh: a stamp or a FIRST
  * bill holding it (token path), an old-path launch-offer redemption, a
- * trial, or a paid plan (DEC-227). Read outside the business's row-level
+ * trial, or a paid plan (DEC-227), counting only businesses of its own
+ * edition (amended 1 Dec 2026). Read outside the business's row-level
  * security, while the caller holds the payer's locks. Returns the rule the
  * match came by, or null.
  */
@@ -582,9 +630,18 @@ export async function launchOfferTakenInTx(
 ): Promise<OfferRefusalRule | null> {
     return outsideOrgContext(async () => {
         const group = await samePayer(prisma, organizationId, opts.typedGstin);
-        const ids = opts.othersOnly
-            ? group.filter((id) => id !== organizationId)
-            : group;
+        // Once per person per edition (DEC-227, amended 1 Dec 2026): India and Global are counted apart.
+        const self = await prisma.organization.findUnique({
+            where: { id: organizationId },
+            select: { edition: true },
+        });
+        const sameEdition = await prisma.organization.findMany({
+            where: { id: { in: group }, edition: self?.edition },
+            select: { id: true },
+        });
+        const ids = sameEdition
+            .map((o) => o.id)
+            .filter((id) => !opts.othersOnly || id !== organizationId);
         if (ids.length === 0) return null;
         const [tokens, redeemed, trials, paid, invoiced] = await Promise.all([
             // Its own earlier checkout is voided by this freeze; a stamp of its own leaves no candidate.

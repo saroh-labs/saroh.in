@@ -1,4 +1,4 @@
-// @covers accounts:/signup app:/onboarding app:/ app:/choose api:organizations api:billing pkg:auth
+// @covers accounts:/signup app:/onboarding app:/ app:/choose app:/settings/billing app:/settings/billing/plans api:organizations api:billing pkg:auth
 import type { Page, TestInfo } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 
@@ -17,13 +17,24 @@ import { lastCode, readSiteCode } from "./site-codes";
  *
  * Every test makes an account of its own, with a stamped email, and the
  * business it sets up; the code comes from the API's fake code outbox (no
- * SMTP on a test stack). No checkout reaches a payment provider: the seeded
- * catalogue's paid plans have no provider plan synced, so the API refuses the
- * change before it calls one, and the business stays on Free, which is the
- * path this checks for a paid plan. The step that follows the provider's
- * page is the unit tests' (`apps/app.saroh.in/lib/saroh-billing/
- * plan-checkout.test.ts`).
+ * SMTP on a test stack). A paid plan lands on Plan and billing with the
+ * Change plan dialog open on it (owner, 1 Dec 2026), where who Saroh bills
+ * is asked and the plan is paid; nothing here presses Pay, so every
+ * business stays on Free.
  */
+
+/** Plan and billing, its Change plan dialog open on the plan named. */
+async function changePlanOpenOn(page: Page, planName: string) {
+    await page.waitForURL(
+        (url) =>
+            url.origin === new URL(urls.APP_URL).origin &&
+            url.pathname.startsWith("/settings/billing/plans"),
+        { timeout: 20_000 },
+    );
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText(planName);
+}
 
 /**
  * Sign up from the CTA's address with an email and the code sent to it (no
@@ -106,21 +117,19 @@ test.describe("sign-up from the marketing site (U27)", () => {
         expect(await planOf(page, name)).toBe("catalog.free");
     });
 
-    test("a paid plan: named in onboarding, then its checkout; refused, it stays on Free", async ({
+    test("a paid plan: named in onboarding, then Plan and billing with it picked", async ({
         page,
     }, testInfo) => {
         await signUp(page, testInfo, "plan=grow&cycle=month&src=pricing-plans");
         await expect(page).toHaveURL(/[?&]plan=grow/);
-        await expect(page.getByTestId("plan-intent")).toContainText(
-            /^You picked .+, billed monthly\./,
-        );
+        const note = page.getByTestId("plan-intent");
+        await expect(note).toContainText(/^You picked .+, billed monthly\./);
+        const planName =
+            /^You picked (.+), billed/.exec(await note.innerText())?.[1] ?? "";
         const name = `Paid ${stamp(testInfo)}`;
         await setUp(page, name);
-        // The checkout couldn't start (no provider plan on a test stack):
-        // said, and the business is on Free.
-        await expect(
-            page.getByText(`${name} is set up, but`, { exact: false }),
-        ).toBeVisible();
+        await changePlanOpenOn(page, planName);
+        // Nothing is paid until the dialog's Pay: it is on Free.
         expect(await planOf(page, name)).toBe("catalog.free");
     });
 
@@ -192,13 +201,22 @@ test.describe("sign-up from the marketing site (U27)", () => {
         await expect(page).not.toHaveURL(/\/onboarding/);
     });
 
-    test("signed in with a business, a plan link to onboarding goes to the workspace", async ({
+    test("signed in with a business, a paid plan link to onboarding opens Plan and billing on it", async ({
         page,
     }) => {
         await useSession(page, "founder");
         await page.goto("/onboarding?plan=grow&cycle=month");
-        await expect(page).toHaveURL(
-            (url) => !url.pathname.startsWith("/onboarding"),
+        await changePlanOpenOn(page, "Grow");
+    });
+
+    test("already signed in, a pricing link on accounts keeps the plan", async ({
+        page,
+    }) => {
+        // Asha owns her businesses: the dialog opens on the active one.
+        await useSession(page, "founder");
+        await page.goto(
+            `${urls.ACCOUNTS_URL}/signup?plan=grow&cycle=month&src=pricing-plans`,
         );
+        await changePlanOpenOn(page, "Grow");
     });
 });

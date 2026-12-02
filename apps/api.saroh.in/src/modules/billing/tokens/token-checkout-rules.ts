@@ -275,6 +275,9 @@ export interface TokenChangeResult {
 
 export const OFFER_REFUSED =
     "The launch offer has already been used on an account linked to you or your GSTIN, so this plan is at the regular price.";
+/** Global has no GSTIN (the app's `offerRefused`). */
+export const OFFER_REFUSED_GLOBAL =
+    "The launch offer has already been used on an account linked to you, so this plan is at the regular price.";
 export const COUPON_FIRST_ONLY = "Coupons apply to a first paid plan.";
 export const START_FAILED =
     "We couldn't start the payment. Try again in a minute.";

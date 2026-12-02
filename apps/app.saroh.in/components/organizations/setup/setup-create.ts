@@ -15,10 +15,8 @@ import {
 } from "@/lib/organizations/setup-steps";
 import { browserZone } from "@/lib/organizations/time-zones";
 import { invalidateOrganizations } from "@/lib/query/invalidate";
-import {
-    startCheckoutAfterOnboarding,
-    takeLaunchOfferAfterOnboarding,
-} from "@/lib/saroh-billing/checkout-actions";
+import { takeLaunchOfferAfterOnboarding } from "@/lib/saroh-billing/checkout-actions";
+import { planChangeHref } from "@/lib/saroh-billing/plan-checkout";
 
 /** What setup's last button came to. */
 export type SetupOutcome =
@@ -150,28 +148,10 @@ export async function createFromSetup(
                 taken.error,
             );
         }
-    } else if (checkout) {
-        const started = await startCheckoutAfterOnboarding({
-            plan: checkout.plan,
-            cycle: checkout.cycle,
-        });
-        if (started.kind === "authorise") {
-            // The provider's page, given once (U15). Leaving the app, so
-            // the button stays "Setting up…" until the page goes.
-            window.location.assign(started.url);
-            return new Promise<never>(() => undefined);
-        }
-        if (started.kind === "window") {
-            // Settings › Plan opens the waiting payment's window (U7).
-            return { made: true, href: "/settings/billing" };
-        }
-        if (started.kind === "failed") {
-            showError(
-                `${businessName} is set up, but ${checkout.name} isn't started yet.`,
-                started.error,
-            );
-        }
     }
     if (start.said) showInfo(start.said);
-    return { made: true, href: start.href };
+    // A paid plan is paid in Plan and billing, whose dialog asks who Saroh
+    // bills first (owner, 1 Dec 2026): India's API refuses a change without.
+    const href = !invite && checkout ? planChangeHref(checkout) : start.href;
+    return { made: true, href };
 }

@@ -874,6 +874,7 @@ describe("AdminLifecycleService - never on the operator's own business (DEC-283)
             (s: AdminLifecycleService) =>
                 s.setShowcase({ ...base, showcase: true }),
         ],
+        ["reinstate", (s: AdminLifecycleService) => s.reinstate(base)],
     ])("%s is refused and writes nothing", async (_name, run) => {
         (assertNotOwnBusiness as jest.Mock).mockRejectedValueOnce(
             new ForbiddenException("You belong to this business"),

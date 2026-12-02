@@ -118,6 +118,7 @@ describe("Change plan's read route", () => {
                 "currentPlan",
                 "cycle",
                 "kind",
+                "offerRefused",
                 "pending",
                 "rows",
                 "yearly",
@@ -131,6 +132,7 @@ describe("Change plan's read route", () => {
         as(ADMIN)();
         const admin = (await (await get()).json()) as Record<string, unknown>;
         expect(admin.pending).toBeNull();
+        expect(admin.offerRefused).toBeNull();
         expect(JSON.stringify(admin)).not.toContain("rzp_");
     });
 
