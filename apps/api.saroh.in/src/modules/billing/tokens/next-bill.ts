@@ -167,13 +167,7 @@ export async function planNowOf(
     const line = parsed?.success
         ? parsed.data.lines.find((l) => l.ref === "plan")
         : undefined;
-    if (
-        line?.quantity !== 1 ||
-        line.unitPaise === undefined ||
-        line.taxablePaise === undefined
-    ) {
-        return null;
-    }
+    if (line?.quantity !== 1) return null;
     return { unitPaise: line.unitPaise, taxablePaise: line.taxablePaise };
 }
 
