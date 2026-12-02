@@ -627,8 +627,12 @@ export class RazorpayMandates implements MandateCapability {
         if (res.ok) return json;
 
         const reason = errorReason(json);
+        // Which field and step Razorpay objected to: names only, never a
+        // value, so a refusal explains itself (2 Dec 2026: a set-up refused
+        // as input_validation_failed went through on the next press).
+        const where = errorWhere(json);
         this.logger.warn(
-            `Razorpay ${what} failed with HTTP ${res.status}${reason ? ` (${reason})` : ""}`,
+            `Razorpay ${what} ${method} ${path.replace(/\?.*$/, "").replace(/_[A-Za-z0-9]{6,}/g, "_*")} failed with HTTP ${res.status}${reason ? ` (${reason})` : ""}${where}`,
         );
         throw new MandateCallError(
             `Razorpay ${what} failed (HTTP ${res.status}${reason ? `, ${reason}` : ""})`,
@@ -750,6 +754,21 @@ function errorReason(body: Json): string | undefined {
     return typeof reason === "string" && /^[a-z0-9_]{1,64}$/.test(reason)
         ? reason
         : undefined;
+}
+
+/** " field=… step=… code=…" from Razorpay's error: its own short names only. */
+function errorWhere(body: Json): string {
+    const error = body.error;
+    if (!error || typeof error !== "object") return "";
+    return (["field", "step", "source", "code"] as const)
+        .map((key) => {
+            const value = (error as Json)[key];
+            return typeof value === "string" &&
+                /^[A-Za-z0-9_.[\]]{1,64}$/.test(value)
+                ? ` ${key}=${value}`
+                : "";
+        })
+        .join("");
 }
 
 function outcomeFor(
