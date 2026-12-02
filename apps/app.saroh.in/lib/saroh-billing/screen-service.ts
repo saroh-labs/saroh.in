@@ -40,6 +40,7 @@ import {
     autopayRow,
     billBlocks,
     paySheet,
+    planOffer,
 } from "@/lib/saroh-billing/token-view";
 
 import type { BillingScreen, PlansScreen, TokenScreen } from "./queries";
@@ -212,8 +213,17 @@ export const billingServer: ServerRead<
                     hasPhone: Boolean(
                         billed?.current?.mine && billed.current.phone,
                     ),
+                    phoneProfileId: billed?.current?.mine
+                        ? billed.current.id
+                        : null,
                     now,
                 });
+        // The owner's card says the launch offer as the next bill has it (board 1).
+        // Not while a move waits: the next bill is then the coming plan's.
+        const offer =
+            canChange && next && next !== "failed" && !cards.waiting
+                ? planOffer(next, now)
+                : null;
         const addonList = addonsView ? addonRows(addonsView) : [];
         return {
             kind: "plan",
@@ -224,7 +234,12 @@ export const billingServer: ServerRead<
             plan: canChange ? plan : { ...plan, pending: null, cancel: null },
             card:
                 onCatalogue && (current || cards.rows === null)
-                    ? { row: current }
+                    ? {
+                          row:
+                              current && offer
+                                  ? { ...current, ...offer }
+                                  : current,
+                      }
                     : null,
             coming:
                 cards.waiting && comingName
@@ -280,6 +295,7 @@ function tokenScreen(
         steps: number[];
         yearly: boolean;
         hasPhone: boolean;
+        phoneProfileId: string | null;
         now: Date;
     },
 ): TokenScreen {
@@ -291,6 +307,7 @@ function tokenScreen(
             autopay: null,
             pay: null,
             hasPhone: o.hasPhone,
+            phoneProfileId: o.phoneProfileId,
         };
     }
     return {
@@ -308,6 +325,7 @@ function tokenScreen(
         }),
         pay: paySheet(next, { steps: o.steps, now: o.now }),
         hasPhone: o.hasPhone,
+        phoneProfileId: o.phoneProfileId,
     };
 }
 
@@ -353,6 +371,8 @@ export const plansServer: ServerRead<
                 open && canChange
                     ? {
                           planName: open.plan.name,
+                          // Packs are said as packs, as on Plan and billing.
+                          ...(open.addons ? { addons: true } : {}),
                           expiresAt: open.expiresAt,
                           handoff: open.handoff ?? null,
                       }

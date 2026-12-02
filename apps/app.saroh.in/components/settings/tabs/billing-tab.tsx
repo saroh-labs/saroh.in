@@ -4,6 +4,8 @@ import { Button } from "@saroh/ui/button";
 import { FailedState, PermissionDeniedState } from "@saroh/ui/data-state";
 import { PartialRead } from "@saroh/ui/failed-read";
 import { IntentLink } from "@saroh/ui/intent-link";
+import { useState } from "react";
+
 import {
     NOTHING_CHANGED,
     couldntLoad,
@@ -13,7 +15,7 @@ import {
 
 import { AutopayRow } from "@/components/billing/autopay-row";
 import { NextBillCard } from "@/components/billing/next-bill";
-import { PaySheet } from "@/components/billing/pay-sheet";
+import { PaidSheet, PaySheet } from "@/components/billing/pay-sheet";
 
 import { SettingsLoading } from "@/components/settings/page/settings-loading";
 import {
@@ -158,6 +160,8 @@ function TokenBillingView({
     tokens: TokenScreen;
 }) {
     const header = <SettingsPanelHeader title={TITLE} holdsData={false} />;
+    // Board 6 frame 4: said here, as the paid bill's own sheet leaves with it.
+    const [paid, setPaid] = useState<string | null>(null);
     if (t.member) {
         return (
             <SettingsPanel header={header}>
@@ -207,11 +211,19 @@ function TokenBillingView({
                         block={block}
                         action={
                             t.pay?.stream === block.stream ? (
-                                <PaySheet sheet={t.pay} hasPhone={t.hasPhone} />
+                                <PaySheet
+                                    sheet={t.pay}
+                                    hasPhone={t.hasPhone}
+                                    phoneProfileId={t.phoneProfileId}
+                                    onPaidSettingUp={setPaid}
+                                />
                             ) : undefined
                         }
                     />
                 ))}
+                {paid ? (
+                    <PaidSheet title={paid} onClose={() => setPaid(null)} />
+                ) : null}
                 {t.autopay ? <AutopayRow row={t.autopay} canChange /> : null}
                 {b.askAi ? (
                     <AskAiUsageRow

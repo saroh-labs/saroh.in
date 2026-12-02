@@ -4,6 +4,7 @@ import { formatDate, formatDay, localDateKey } from "@/lib/format/datetime";
 
 import { billMoney, textMoney } from "./money";
 import type { PlanNote, StatusPart } from "./plan-status";
+import { tokenRefusal } from "./token-refusal";
 
 /**
  * Settings › Plan and billing on Saroh's own bills (billing map U11, boards
@@ -310,6 +311,31 @@ export function offerLine(
     return `Offer price until ${last}, then ${textMoney(line.unitPaise, plan.currency)}${tax} a month.`;
 }
 
+/**
+ * The plan card's launch offer (board 1): the regular price struck, the
+ * offer price now, and until when. Null off the offer, on a yearly plan
+ * (its line says "a month"), and once the offer's end is the page's note
+ * (board 14 draws the card with the price alone).
+ */
+export function planOffer(
+    next: NextBills,
+    now: Date,
+): { was: string | null; amount: string; offer: string | null } | null {
+    const plan = next.plan;
+    if (!plan || plan.payLinkReason === "YEARLY") return null;
+    const line = offerLine(plan, saidOf(now).today);
+    const priced = plan.lines.find((l) => l.ref === "plan");
+    if (!line || !priced) return null;
+    const amount = textMoney(priced.taxablePaise, plan.currency);
+    return plan.postOfferTotalPaise === null
+        ? {
+              was: textMoney(priced.unitPaise, plan.currency),
+              amount,
+              offer: line,
+          }
+        : { was: null, amount, offer: null };
+}
+
 // ── The next bill, line by line (board 1) ──────────────────────────────
 
 export interface BillRow {
@@ -414,7 +440,12 @@ export function billBlocks(
                 ? `${opts.planName} yearly · ${day}`
                 : `Next bill · ${day}`,
             rows: billRows(next.plan, s.today),
-            foot: billFoot(next.plan, s, opts.yearly),
+            // Board 11: while the bank confirms autopay, nothing says how
+            // the bill is paid; the note above and the Autopay row do.
+            foot:
+                next.plan.autopay?.state === "SETTING_UP"
+                    ? null
+                    : billFoot(next.plan, s, opts.yearly),
         });
     }
     if (next.addons) {
@@ -559,9 +590,12 @@ export function autopayRow(
 export interface PaySheetView {
     billId: string;
     stream: "PLAN" | "ADDONS";
+    /** "Bill · 16 Jul to 15 Aug" (board 6). */
     title: string;
     rows: BillRow[];
     pay: string;
+    /** Said in the button's place while autopay is collecting this bill (board 3). */
+    collecting: string;
     /** "Pay and set up autopay" in one step; null where it can't be. */
     setUp: { stepPaise: number; approve: string; pay: string } | null;
 }
@@ -582,6 +616,12 @@ export function paySheet(
           : null;
     if (!bill?.billId) return null;
     const total = billMoney(bill.totals.totalPaise, bill.currency);
+    const today = saidOf(opts.now).today;
+    const day = (key: string) => dayText(key, today);
+    // shortcut: next-bill sends no cycle end, so the span is read off the first line ("Grow, 16 Jul to 15 Aug"); print the API's cycle end once it sends one.
+    const span = /, ([^,]+ to [^,]+)$/.exec(
+        bill.lines[0]?.description ?? "",
+    )?.[1];
     const step =
         bill === next.plan && autopayApplies(bill) && !next.addons
             ? (opts.steps.find((p) => p >= bill.totals.totalPaise) ?? null)
@@ -589,10 +629,11 @@ export function paySheet(
     return {
         billId: bill.billId,
         stream: bill === next.plan ? "PLAN" : "ADDONS",
-        title:
-            bill === next.plan ? "Pay your Saroh bill" : "Pay your packs bill",
-        rows: billRows(bill, saidOf(opts.now).today),
+        title: `Bill · ${span ?? day(bill.renewsOn)}`,
+        rows: billRows(bill, today),
         pay: `Pay ${total}`,
+        collecting:
+            tokenRefusal("renewal-in-flight", bill.renewsOn, day)?.error ?? "",
         setUp:
             step === null
                 ? null

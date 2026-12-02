@@ -44,7 +44,12 @@ export interface TokenQuote {
             gstRateBps?: number;
             amountPaise: number;
         }[];
-        totals: { taxPaise: number; totalPaise: number };
+        totals: {
+            taxPaise: number;
+            totalPaise: number;
+            /** Every item's discount together, as the API summed it. */
+            discountPaise?: number;
+        };
         cycleStart: string;
         cycleLast: string;
     } | null;
@@ -114,56 +119,113 @@ export interface TokenQuoteSummary extends QuoteSummary {
     notes: string[];
     /** "Next bill · 16 Jul" in its own box under the bill (board 2), when the autopay line doesn't say it. */
     next: QuoteLine | null;
-    /** How the months after are paid, in its own muted line with a mark (board 2, 11, 15). */
-    autopay: { text: string; mark: "continues" | "raises" | "info" } | null;
+    /** R36 (board 2, frame 9): the offer refused, said above the bill. */
+    offerRefused: string | null;
+    /** The offer's price and what follows it, in bold under the bill (board 5, 14). */
+    strong: string | null;
+    /** "How you pay · Card only" with the API's line under it (board 5). */
+    payBy: { label: string; value: string; note: string | null } | null;
+    /** How the months after are paid, in its own line with a mark (board 2, 11, 15); "above" is board 15's blue note. */
+    autopay: {
+        text: string;
+        mark: "continues" | "raises" | "info" | "above";
+    } | null;
     /** What pauses on the day of a move down or to Free (board 12, 13). */
     pauses: { on: string; items: string[] } | null;
     /** The way out: "Cancel", or "Keep ‹plan›" for a move that waits (board 12, 13). */
     cancel: string;
-    /** The way the months after are paid can be chosen (board 2). */
-    chooses: { link: boolean } | null;
+    /** The way the months after are paid can be chosen (board 2); `approves`: the limit approved, said under the choice. */
+    chooses: { link: boolean; approves: string | null } | null;
     /** Nothing to pay: a credit covers it (Confirm, no window). */
     free: boolean;
     /** Board 13: the move waits past a bill already being collected. */
     notice: string | null;
 }
 
-/** The bill's lines, a discount on one item as its own minus line, GST, then "Total" (board 2). */
-export function quoteLines(q: TokenQuote, currency: string): QuoteLine[] {
+/** GST on the net, then the total (board 2; "Total, paid today" on board 5 and 14). */
+function billTail(q: TokenQuote, currency: string, total: string): QuoteLine[] {
     if (!q.bill) return [];
     const out: QuoteLine[] = [];
-    for (const l of q.bill.lines) {
+    const rate = q.bill.lines.find((l) => (l.gstRateBps ?? 0) > 0)?.gstRateBps;
+    if (q.bill.totals.taxPaise !== 0) {
+        out.push({
+            label: rate ? `GST ${rate / 100}%` : "GST",
+            value: billMoney(q.bill.totals.taxPaise, currency),
+        });
+    }
+    out.push({
+        label: total,
+        value: billMoney(q.bill.totals.totalPaise, currency),
+    });
+    return out;
+}
+
+/**
+ * The bill's lines, GST, then "Total" (board 2). The discount is one minus
+ * line after the items, each at its full price, when the API sent the
+ * bill's whole discount and every discounted item is a single unit (its
+ * unit price is its full price: the app works no amount out). Otherwise a
+ * single-unit item's discount is its own minus line, as before.
+ */
+export function quoteLines(
+    q: TokenQuote,
+    currency: string,
+    total = "Total",
+): QuoteLine[] {
+    if (!q.bill) return [];
+    const out: QuoteLine[] = [];
+    const off = q.coupon?.applied ? `Coupon ${q.coupon.code}` : "Launch offer";
+    const whole = q.bill.totals.discountPaise ?? 0;
+    const single = (l: (typeof q.bill.lines)[number]) =>
+        l.quantity === 1 && l.unitPaise !== undefined;
+    const once =
+        whole > 0 &&
+        q.bill.lines.every((l) => (l.discountPaise ?? 0) <= 0 || single(l));
+    const lastCharge = q.bill.lines.map((l) => l.kind).lastIndexOf("CHARGE");
+    q.bill.lines.forEach((l, i) => {
         const discount = l.discountPaise ?? 0;
-        if (discount > 0 && l.quantity === 1 && l.unitPaise !== undefined) {
+        if (discount > 0 && single(l) && l.unitPaise !== undefined) {
             out.push({
                 label: l.description,
                 value: billMoney(l.unitPaise, currency),
             });
-            out.push({
-                label: q.coupon?.applied
-                    ? `Coupon ${q.coupon.code}`
-                    : "Launch offer",
-                value: `−${billMoney(discount, currency)}`,
-            });
+            if (!once) {
+                out.push({
+                    label: off,
+                    value: `−${billMoney(discount, currency)}`,
+                });
+            }
         } else {
             out.push({
                 label: l.description,
                 value: billMoney(l.taxablePaise ?? l.amountPaise, currency),
             });
         }
-    }
-    const rate = q.bill.lines.find((l) => (l.gstRateBps ?? 0) > 0)?.gstRateBps;
-    if (q.bill.totals.taxPaise !== 0) {
-        out.push({
-            label: rate ? `GST (${rate / 100}%)` : "GST",
-            value: billMoney(q.bill.totals.taxPaise, currency),
-        });
-    }
-    out.push({
-        label: "Total",
-        value: billMoney(q.bill.totals.totalPaise, currency),
+        if (once && i === lastCharge) {
+            out.push({ label: off, value: `−${billMoney(whole, currency)}` });
+        }
     });
-    return out;
+    return [...out, ...billTail(q, currency, total)];
+}
+
+/** Board 11, frame 1: what the checkout says once it is paid, under "You're on ‹plan›." */
+export function paidWords(
+    q: TokenQuote,
+    setup: boolean,
+    today?: string,
+): string {
+    const cur = q.currency ?? PROFILE.sarohPlanMoney.currency;
+    const next = q.next;
+    return [
+        setup
+            ? "Your bank is confirming autopay. This can take up to a day."
+            : null,
+        next && next.renewalTotalPaise !== null
+            ? `Next bill ${textMoney(next.renewalTotalPaise, cur)} on ${day(next.renewalOn, today)}.`
+            : null,
+    ]
+        .filter(Boolean)
+        .join(" ");
 }
 
 /** "New cycle 16 Jun to 15 Jul", under the title (board 2). */
@@ -307,6 +369,10 @@ export function tokenQuoteSummary(
         today?: string;
         /** A pack's checkout (board 2): "Add 1 products pack". */
         title?: string;
+        /** The picked card's offer line (board 5, 14), said again in a first checkout paid once. */
+        offerLine?: string | null;
+        /** The catalogue's "pay N months, get 12" (board 14). */
+        yearlyPaid?: number | null;
     },
 ): TokenQuoteSummary {
     const plan = q.plan.name;
@@ -318,6 +384,9 @@ export function tokenQuoteSummary(
         from: null,
         lines: [] as QuoteLine[],
         notes: [] as string[],
+        offerRefused: null,
+        strong: null,
+        payBy: null,
         next: null,
         autopay: null,
         pauses: null,
@@ -384,23 +453,94 @@ export function tokenQuoteSummary(
     const free = q.bill?.totals.totalPaise === 0;
     const reason = q.collect?.reason ?? null;
     const said = collectNote(q, cur, today);
-    const notes = [
-        offerNote(q, cur, today),
+    const offerRefusedNote = q.offer.refusal ? offerRefused(cur) : null;
+    // The price after the offer is said once (board 2): a move up says the
+    // new plan's bill from its date (frame 4), anything else the offer's line.
+    const after =
         q.next?.postOfferFrom && q.next.postOfferTotalPaise !== null
             ? `From ${d(q.next.postOfferFrom)}: ${textMoney(q.next.postOfferTotalPaise, cur)} a month`
-            : null,
-        free ? "Nothing to pay. Your new cycle starts today." : null,
+            : null;
+    const offered = offerRefusedNote ? null : offerNote(q, cur, today);
+    const notes = [
+        after && q.kind === "UPGRADE" ? null : offered,
+        offered && q.kind !== "UPGRADE" ? null : after,
         q.collect?.problem ?? null,
     ]
         .filter((n): n is string => Boolean(n))
         .filter((n, i, all) => all.indexOf(n) === i && n !== said);
     const collect = q.collect;
+    // Boards 5 and 14: a first paid plan paid once (Global by card, or a year).
+    // shortcut: a year bought from a monthly plan is told apart by its credit line; upgrade when the API says what the business is on.
+    if (
+        q.bill &&
+        !free &&
+        collect?.by === "ONE_TIME" &&
+        (reason === "YEARLY" || reason === "NOT_INR") &&
+        (q.kind === "NEW" ||
+            (q.kind === "YEARLY" &&
+                q.bill.lines.every((l) => l.kind === "CHARGE")))
+    ) {
+        const yearly = q.cycle === "year";
+        const span = `${d(q.bill.cycleStart)} to ${d(q.bill.cycleLast)}`;
+        const offered =
+            q.offer.applied && !q.coupon?.applied ? opts.offerLine : null;
+        const strong =
+            offered && yearly && opts.yearlyPaid
+                ? offered.replace(
+                      /\.$/,
+                      ` (pay ${opts.yearlyPaid} months, get 12).`,
+                  )
+                : (offered ?? null);
+        return {
+            ...base,
+            title: `Start ${plan}`,
+            lead: `One payment for ${yearly ? "12 months" : "one month"}, no autopay. You're on ${plan} as soon as it goes through. If it doesn't go through, you stay on ${current}.`,
+            // A coupon keeps its own named line.
+            lines: q.coupon?.applied
+                ? quoteLines(q, cur, "Total, paid today")
+                : [
+                      ...q.bill.lines.map((l) => ({
+                          label:
+                              l.ref === "plan"
+                                  ? `${plan}, ${yearly ? "yearly" : "monthly"} · ${span}`
+                                  : l.description,
+                          value: billMoney(
+                              l.taxablePaise ?? l.amountPaise,
+                              cur,
+                          ),
+                          ...((l.discountPaise ?? 0) > 0 &&
+                          l.quantity === 1 &&
+                          l.unitPaise !== undefined
+                              ? { was: billMoney(l.unitPaise, cur) }
+                              : {}),
+                      })),
+                      ...billTail(q, cur, "Total, paid today"),
+                  ],
+            // The bold line says the offer; the plain one only when there is none to say.
+            notes: strong
+                ? notes.filter((n) => n !== offerNote(q, cur, today))
+                : notes,
+            offerRefused: offerRefusedNote,
+            strong,
+            payBy:
+                reason === "NOT_INR"
+                    ? { label: "How you pay", value: "Card only", note: said }
+                    : null,
+            confirm: "Continue to payment",
+            toPayment: true,
+        };
+    }
+    // Board 2, frame 7: a first plan's limit is said under its choice, not in a line of its own.
+    const approves =
+        q.kind === "NEW" && collect?.by === "SETUP" && reason === null
+            ? said
+            : null;
     const chooses =
         !free &&
         collect &&
         (collect.by === "SETUP" || collect.reason === "CHOSEN_OFF") &&
         q.kind !== "YEARLY"
-            ? { link: q.kind === "NEW" }
+            ? { link: q.kind === "NEW", approves }
             : null;
     // Within the step the autopay line says the next bill itself (board 2, 1 and 4).
     const next =
@@ -421,19 +561,26 @@ export function tokenQuoteSummary(
         lead: newCycle(q, today) ?? "",
         lines: quoteLines(q, cur),
         notes,
+        offerRefused: offerRefusedNote,
         next,
-        autopay:
-            said && !free
-                ? {
-                      text: said,
-                      mark:
-                          reason === "WITHIN_STEP"
-                              ? "continues"
-                              : raises
-                                ? "raises"
+        autopay: free
+            ? {
+                  text: "Nothing to pay. Your new cycle starts today.",
+                  mark: "info",
+              }
+            : said && !(chooses && approves)
+              ? {
+                    text: said,
+                    mark:
+                        reason === "WITHIN_STEP"
+                            ? "continues"
+                            : raises
+                              ? "raises"
+                              : reason === "ABOVE_TOP_STEP"
+                                ? "above"
                                 : "info",
-                  }
-                : null,
+                }
+              : null,
         chooses,
         free,
         confirm: free ? "Confirm" : `Pay ${total}`,

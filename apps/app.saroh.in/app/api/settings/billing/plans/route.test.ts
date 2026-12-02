@@ -133,6 +133,13 @@ describe("Change plan's read route", () => {
         const admin = (await (await get()).json()) as Record<string, unknown>;
         expect(admin.pending).toBeNull();
         expect(admin.offerRefused).toBeNull();
+        // A pack's payment is said as packs here too, never as a move.
+        as(OWNER)();
+        h.checkouts = { open: { ...OPEN, addons: true }, scheduled: null };
+        const packs = (await (await get()).json()) as {
+            pending: { addons?: boolean };
+        };
+        expect(packs.pending.addons).toBe(true);
         expect(JSON.stringify(admin)).not.toContain("rzp_");
     });
 

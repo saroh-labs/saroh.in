@@ -114,7 +114,12 @@ describe("a token change's result kinds (U11)", () => {
         });
         expect(tokenRefusal("open-bill-first", undefined, words)).toEqual({
             kind: "REFUSED_DUE",
-            error: "Pay the open bill first.",
+            error: "Pay the open bill first",
+        });
+        // Board 5: Global's cards aren't open yet.
+        expect(tokenRefusal("GLOBAL_CARDS_OFF", undefined, words)).toEqual({
+            kind: "REFUSED_CARDS_OFF",
+            error: "Paying by card from outside India isn't open yet. We'll email you when it is.",
         });
         expect(tokenRefusal("something-else", undefined, words)).toBeNull();
     });

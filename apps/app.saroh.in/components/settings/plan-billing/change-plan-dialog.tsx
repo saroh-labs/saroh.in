@@ -16,7 +16,7 @@ import { focusFirstError } from "@saroh/ui/field";
 import { Notice } from "@saroh/ui/notice";
 import { Skeleton } from "@saroh/ui/skeleton";
 import { showError, showSuccess } from "@saroh/ui/toast";
-import { LoaderCircle } from "lucide-react";
+import { Check, Info, LoaderCircle } from "lucide-react";
 import { useEffect, useRef, useState, useTransition } from "react";
 
 import { ViewerDate } from "@/components/shared/dates/viewer-date";
@@ -31,6 +31,9 @@ import type { ChangeQuote, Cycle } from "@/lib/saroh-billing/plan-view";
 import { RadioCards } from "@saroh/ui/choice-group";
 
 import { formatDay, localDateKey } from "@/lib/format/datetime";
+import { FREE_NOTE } from "@/lib/saroh-billing/global-free";
+import { tellMeWhenPaidPlans } from "@/lib/saroh-billing/paid-plans-actions";
+import type { TokenRefusal } from "@/lib/saroh-billing/plan-checkout";
 import {
     tokenDoneWords,
     tokenRefusal,
@@ -45,6 +48,7 @@ import type {
 } from "@/lib/saroh-billing/quote-words-tokens";
 import {
     isTokenQuote,
+    paidWords,
     tokenQuoteSummary,
 } from "@/lib/saroh-billing/quote-words-tokens";
 import type { WindowReturn } from "@/lib/saroh-billing/razorpay-window";
@@ -82,6 +86,8 @@ export interface PickedPlan {
     planId: string;
     name: string;
     cycle: Cycle;
+    /** The card's offer line, said again in a first checkout paid once (board 5, 14). */
+    offer?: string | null;
 }
 
 type Quoting =
@@ -142,6 +148,7 @@ export function ChangePlanDialog({
     onClose,
     onChanged,
     returnTo,
+    yearlyPaid,
 }: {
     picked: PickedPlan | null;
     coupon: string;
@@ -154,6 +161,8 @@ export function ChangePlanDialog({
     onChanged: () => void;
     /** The address the browser's Back returns to from the provider's page. */
     returnTo?: string;
+    /** The catalogue's "pay N months, get 12", for a yearly checkout (board 14). */
+    yearlyPaid?: number | null;
 }) {
     // A new plan changes the rail's locks and the plan banners.
     const changed = () => {
@@ -190,10 +199,14 @@ export function ChangePlanDialog({
         setAutopay("UPI");
     }
     // A token change refused before anything was made (board 3).
-    const [blocked, setBlocked] = useState<{
-        error: string;
-        pay: boolean;
-    } | null>(null);
+    const [blocked, setBlocked] = useState<TokenRefusal | null>(null);
+    // Board 5: "Tell me when", then "We'll tell you".
+    const [telling, setTelling] = useState(false);
+    const [told, setTold] = useState(false);
+    // Board 11: paid, said in the dialog with Done. What is said under "You're on ‹plan›."
+    const [done, setDone] = useState<string | null>(null);
+    // Board 2: the limit approved, said under its choice and kept while another is picked.
+    const [upiNote, setUpiNote] = useState<string | null>(null);
     // Who Saroh bills, read when the business has no profile to bill.
     const [choosing, setChoosing] = useState<BusinessBillingProfile | null>(
         null,
@@ -277,8 +290,14 @@ export function ChangePlanDialog({
         ? tokenQuoteSummary(tokenQuote, {
               currentPlan,
               today: localDateKey(new Date(), BILL_ZONE),
+              offerLine: picked?.offer,
+              yearlyPaid,
           })
         : null;
+    const approves = tokenSummary?.chooses?.approves ?? null;
+    if (autopay === "UPI" && approves && approves !== upiNote) {
+        setUpiNote(approves);
+    }
     // Pay by link isn't offered on this quote: never send a choice the page doesn't show.
     if (
         tokenSummary?.chooses &&
@@ -314,6 +333,19 @@ export function ChangePlanDialog({
         Boolean(summary?.toPayment) &&
         (quoting.quote.billingDetails?.profile === null ||
             Boolean(quoting.quote.billingDetails?.missing.includes("profile")));
+
+    /** Board 5: ask to be told when Global's card payments open (the Free note's own ask). */
+    async function tellMe() {
+        const res = await runAction(tellMeWhenPaidPlans, {
+            setBusy: setTelling,
+        });
+        if (!res) return;
+        if (!res.ok) {
+            showError(FREE_NOTE.failed);
+            return;
+        }
+        setTold(true);
+    }
 
     /** Open the details and put the keyboard on the first field in error. */
     function showProblems() {
@@ -352,10 +384,7 @@ export function ChangePlanDialog({
                     formatDay(d),
                 );
                 if (refusal) {
-                    setBlocked({
-                        error: refusal.error,
-                        pay: refusal.kind === "REFUSED_DUE",
-                    });
+                    setBlocked(refusal);
                 } else if (res.profile) {
                     setRefused({ key, error: res.error, profile: res.profile });
                 } else if (res.field === "billing-profile") {
@@ -385,12 +414,29 @@ export function ChangePlanDialog({
                     );
                     if (outcome === "paid") {
                         setPaying("confirming");
-                        const state = await confirmPaid(8, undefined, returned);
+                        // Said here, in place (board 11): no toast for a paid one.
+                        const state = await confirmPaid(
+                            8,
+                            undefined,
+                            returned,
+                            true,
+                        );
                         if (state !== "waiting") {
                             setPaying("no");
                             const next = takeNext();
                             if (state === "completed" && next) {
+                                showSuccess(`You're on ${picked.name}.`);
                                 setPacks(next);
+                                return;
+                            }
+                            if (state === "completed" && tokenQuote) {
+                                setDone(
+                                    paidWords(
+                                        tokenQuote,
+                                        r.kind === "SETUP",
+                                        localDateKey(new Date(), BILL_ZONE),
+                                    ),
+                                );
                                 return;
                             }
                             onClose();
@@ -404,6 +450,10 @@ export function ChangePlanDialog({
                             ? NOT_FINISHED
                             : "Razorpay's payment window couldn't open, so nothing was charged.",
                     );
+                    return;
+                }
+                if (r.kind === "FREE_BILL") {
+                    setDone("Nothing to pay. Your new cycle starts today.");
                     return;
                 }
                 showSuccess(tokenDoneWords(r, picked.name, formatDay));
@@ -476,6 +526,92 @@ export function ChangePlanDialog({
                     onChanged();
                 }}
             />
+        );
+    }
+
+    if (done !== null) {
+        const finish = () => {
+            onClose();
+            changed();
+        };
+        return (
+            <Dialog
+                open={picked !== null}
+                onOpenChange={(open) => {
+                    if (!open) finish();
+                }}
+            >
+                <DialogContent size="sm">
+                    <span
+                        aria-hidden
+                        className="inline-flex size-10 items-center justify-center rounded-full bg-success-subtle text-success-subtle-foreground"
+                    >
+                        <Check className="size-5" />
+                    </span>
+                    <DialogHeader>
+                        <DialogTitle>
+                            You&apos;re on {picked?.name ?? "your plan"}.
+                        </DialogTitle>
+                        <DialogDescription
+                            role="status"
+                            className="text-pretty text-[13.5px] leading-[1.55] text-foreground/80"
+                        >
+                            {done}
+                        </DialogDescription>
+                    </DialogHeader>
+                    <DialogFooter>
+                        <Button type="button" onClick={finish}>
+                            Done
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
+        );
+    }
+
+    if (blocked?.kind === "REFUSED_DUE") {
+        // Board 2, frame 6: the title, the one thing to do, and Close.
+        return (
+            <Dialog
+                open={picked !== null}
+                onOpenChange={(open) => {
+                    if (!open) onClose();
+                }}
+            >
+                <DialogContent size="md" aria-describedby={undefined}>
+                    <DialogHeader>
+                        <DialogTitle>
+                            {summary?.title ??
+                                `Change to ${picked?.name ?? ""}`}
+                        </DialogTitle>
+                    </DialogHeader>
+                    <Notice
+                        tone="warning"
+                        role="alert"
+                        align="center"
+                        action={
+                            <Button asChild variant="outline" size="sm">
+                                <a href={`${BILLING_HREF}${PAY_NOW_HREF}`}>
+                                    Pay now
+                                </a>
+                            </Button>
+                        }
+                    >
+                        <p className="text-pretty font-medium">
+                            {blocked.error}
+                        </p>
+                    </Notice>
+                    <DialogFooter>
+                        <Button
+                            type="button"
+                            variant="outline"
+                            onClick={onClose}
+                        >
+                            Close
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
         );
     }
 
@@ -635,46 +771,65 @@ export function ChangePlanDialog({
                         {note}
                     </p>
                 ))}
-                {tokenSummary?.chooses ? (
-                    <RadioCards
-                        label="How to pay each month"
-                        options={[
-                            {
-                                value: "UPI",
-                                label: "UPI autopay",
-                                note: "Approve it in your UPI app.",
-                            },
-                            {
-                                value: "CARD",
-                                label: "Card autopay",
-                                note: "Approve it with your bank.",
-                            },
-                            ...(tokenSummary.chooses.link
-                                ? [
-                                      {
-                                          value: "OFF" as const,
-                                          label: "Pay each month by link",
-                                          note: "Pay now by any method. Each month we email you a bill.",
-                                      },
-                                  ]
-                                : []),
-                        ]}
-                        value={autopay}
-                        onChange={setAutopay}
-                    />
+                {tokenSummary?.chooses && !blocked ? (
+                    <div className="grid gap-2">
+                        <p
+                            id="pay-each-month"
+                            className="text-[13px] font-semibold"
+                        >
+                            How to pay each month
+                        </p>
+                        <RadioCards
+                            labelledBy="pay-each-month"
+                            options={[
+                                {
+                                    value: "UPI",
+                                    label: "UPI autopay",
+                                    note: upiNote ?? undefined,
+                                },
+                                {
+                                    value: "CARD",
+                                    label: "Card autopay",
+                                    // The board draws Card unpicked; picked, its own limit is said here.
+                                    note:
+                                        autopay === "CARD"
+                                            ? (approves ?? undefined)
+                                            : undefined,
+                                },
+                                ...(tokenSummary.chooses.link
+                                    ? [
+                                          {
+                                              value: "OFF" as const,
+                                              label: "Pay each month by link",
+                                              note: "Paid once now by any method, then a bill by email each month.",
+                                          },
+                                      ]
+                                    : []),
+                            ]}
+                            value={autopay}
+                            onChange={setAutopay}
+                        />
+                    </div>
                 ) : null}
-                {blocked ? (
+                {blocked?.kind === "REFUSED_CARDS_OFF" ? (
+                    // Board 5: the refusal, with the Free note's own "Tell me when".
                     <Notice tone="warning" role="alert">
-                        <p className="text-pretty">{blocked.error}</p>
-                        {blocked.pay ? (
-                            <p>
-                                <Button asChild variant="outline" size="sm">
-                                    <a href={`${BILLING_HREF}${PAY_NOW_HREF}`}>
-                                        Pay now
-                                    </a>
-                                </Button>
-                            </p>
-                        ) : null}
+                        <p className="text-pretty font-medium">
+                            {blocked.error}
+                        </p>
+                        <p className="mt-2.5">
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={told}
+                                busy={telling}
+                                busyLabel="Sending…"
+                                onClick={() => void tellMe()}
+                            >
+                                {told ? FREE_NOTE.asked : FREE_NOTE.ask}
+                            </Button>
+                        </p>
                     </Notice>
                 ) : null}
                 {quoting.state === "ready" &&
@@ -704,7 +859,7 @@ export function ChangePlanDialog({
                     </p>
                 ) : null}
 
-                {noProfile ? (
+                {blocked ? null : noProfile ? (
                     <div className="grid gap-2 rounded-lg border border-border px-3.5 py-3 text-[13px]">
                         <p data-ph-unmask="" className="font-semibold">
                             Choose who Saroh bills
@@ -783,18 +938,37 @@ export function ChangePlanDialog({
                     />
                 ) : null}
 
-                <DialogFooter>
+                <DialogFooter
+                    className={
+                        blocked?.kind === "REFUSED_COLLECTING"
+                            ? "sm:items-center"
+                            : undefined
+                    }
+                >
+                    {blocked?.kind === "REFUSED_COLLECTING" ? (
+                        // Board 2, frame 5: the refusal takes the Pay button's place.
+                        <p
+                            role="alert"
+                            className="order-1 m-0 flex min-w-0 flex-1 items-start gap-2 text-pretty text-left text-[13px] leading-[1.5] text-info-subtle-foreground sm:order-none"
+                        >
+                            <Info
+                                aria-hidden
+                                className="mt-0.5 size-4 shrink-0"
+                            />
+                            {blocked.error}
+                        </p>
+                    ) : null}
                     <Button
                         type="button"
                         variant="outline"
                         onClick={onClose}
                         disabled={pending}
                     >
-                        {summary?.confirm
+                        {summary?.confirm && !blocked
                             ? (tokenSummary?.cancel ?? "Cancel")
                             : "Close"}
                     </Button>
-                    {quoting.state === "failed" ? (
+                    {blocked ? null : quoting.state === "failed" ? (
                         <Button
                             type="button"
                             onClick={() => setAttempt((n) => n + 1)}

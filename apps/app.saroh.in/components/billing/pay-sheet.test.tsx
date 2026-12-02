@@ -18,10 +18,19 @@ import { paySheet } from "@/lib/saroh-billing/token-view";
 import { confirmCheckoutAction } from "@/lib/saroh-billing/billing-actions";
 import { showError, showInfo, showSuccess } from "@saroh/ui/toast";
 
-import { BILL_WAITING, CARD_NEEDS_PHONE_HERE, PaySheet } from "./pay-sheet";
+import {
+    BILL_WAITING,
+    CARD_NEEDS_PHONE_HERE,
+    PAID_SETTING_UP,
+    PaidSheet,
+    PaySheet,
+    PHONE_HINT,
+} from "./pay-sheet";
 
 vi.mock("@/lib/query/invalidate", () => ({ afterSettingsSave: vi.fn() }));
+const savePhone = vi.fn();
 vi.mock("@/lib/saroh-billing/billing-actions", () => ({
+    updateBillingProfileAction: (...a: unknown[]) => savePhone(...a) as unknown,
     confirmCheckoutAction: vi.fn(() =>
         Promise.resolve({ ok: true, data: { state: "completed" } }),
     ),
@@ -70,8 +79,22 @@ afterEach(() => {
 const sheetOf = (next = tokens({ plan: toPay() })) =>
     must(paySheet(next, { steps: STEPS, now: NOW }));
 
-function openSheet(sheet = sheetOf(), hasPhone = true) {
-    act(() => root.render(<PaySheet sheet={sheet} hasPhone={hasPhone} />));
+const paidSettingUp = vi.fn();
+function openSheet(
+    sheet = sheetOf(),
+    hasPhone = true,
+    phoneProfileId: string | null = null,
+) {
+    act(() =>
+        root.render(
+            <PaySheet
+                sheet={sheet}
+                hasPhone={hasPhone}
+                phoneProfileId={phoneProfileId}
+                onPaidSettingUp={paidSettingUp}
+            />,
+        ),
+    );
     const button = must(
         Array.from(host.querySelectorAll("button")).find(
             (b) => b.textContent === "Pay now",
@@ -125,7 +148,89 @@ describe("PaySheet (U11, board 6 frame 2)", () => {
         });
     });
 
-    it("a card with no phone on who Saroh bills asks for it before the button", () => {
+    it("board 6: the title is the bill's dates", () => {
+        openSheet();
+        expect(document.querySelector("h2")?.textContent).toBe(
+            "Bill · 16 Jul to 15 Aug",
+        );
+    });
+
+    it("board 3: Pay refused while autopay collects takes the button's place, with Close, and no toast", async () => {
+        pay.mockResolvedValue({
+            ok: false,
+            error: "Your renewal of 2030-07-16 is being collected.",
+            reason: "renewal-in-flight",
+        });
+        openSheet();
+        await act(async () => {
+            submit().click();
+            await new Promise((r) => setTimeout(r, 0));
+        });
+        const text = String(document.body.textContent);
+        expect(text).toContain(
+            "Your renewal is being collected. Try again after 16 Jul.",
+        );
+        expect(text).not.toContain("2030-07-16");
+        expect(text).toContain("Plan B, 16 Jul to 15 Aug");
+        expect(document.querySelector('form button[type="submit"]')).toBeNull();
+        expect(
+            Array.from(document.querySelectorAll("form button")).map(
+                (b) => b.textContent,
+            ),
+        ).toContain("Close");
+        expect(showError).not.toHaveBeenCalled();
+    });
+
+    it("board 6 frame 3: a card with no phone asks for it inline, saves it on who Saroh bills, then pays", async () => {
+        savePhone.mockResolvedValue({ ok: true, data: {} });
+        pay.mockResolvedValue({ ok: false, error: "No." });
+        openSheet(sheetOf(), false, "cprofile00000000000000001");
+        act(() => must(radio("Pay and set up autopay")).click());
+        act(() => must(radio("Card")).click());
+        const text = String(document.body.textContent);
+        expect(text).toContain("Phone number");
+        expect(text).toContain(PHONE_HINT);
+        expect(text).not.toContain(CARD_NEEDS_PHONE_HERE);
+        // Nothing typed: said on the field, nothing sent.
+        await act(async () => {
+            submit().click();
+            await new Promise((r) => setTimeout(r, 0));
+        });
+        expect(savePhone).not.toHaveBeenCalled();
+        expect(pay).not.toHaveBeenCalled();
+        expect(document.body.textContent).toContain(
+            "Add a phone number, or choose UPI.",
+        );
+    });
+
+    it("board 6 frame 4: paid with autopay being set up tells the page, with no toast", async () => {
+        pay.mockResolvedValue({
+            ok: true,
+            data: { provider: "RAZORPAY", keyId: "k", orderId: "o" },
+        });
+        openWindow.mockResolvedValue("paid");
+        openSheet();
+        act(() => must(radio("Pay and set up autopay")).click());
+        await act(async () => {
+            submit().click();
+            await new Promise((r) => setTimeout(r, 0));
+        });
+        expect(paidSettingUp).toHaveBeenCalledWith("Bill · 16 Jul to 15 Aug");
+        expect(showSuccess).not.toHaveBeenCalled();
+        act(() =>
+            root.render(
+                <PaidSheet title="Bill · 16 Jul to 15 Aug" onClose={vi.fn()} />,
+            ),
+        );
+        expect(document.body.textContent).toContain(PAID_SETTING_UP);
+        expect(
+            Array.from(document.querySelectorAll("form button")).map(
+                (b) => b.textContent,
+            ),
+        ).toContain("Done");
+    });
+
+    it("a card with no phone, billed to someone else's details, is sent to Who Saroh bills", () => {
         openSheet(sheetOf(), false);
         act(() => must(radio("Pay and set up autopay")).click());
         act(() => must(radio("Card")).click());

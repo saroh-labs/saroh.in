@@ -42,6 +42,8 @@ export function useCheckoutConfirm(
             tries = 1,
             gapMs = 2500,
             returned?: WindowReturn,
+            /** The caller's own screen says "completed": no toast for it. */
+            quietDone = false,
         ): Promise<ConfirmResult["state"]> => {
             if (busy.current) return "waiting";
             busy.current = true;
@@ -64,10 +66,12 @@ export function useCheckoutConfirm(
                                     ? then.quote
                                     : null;
                             // Saroh's own bills say it in their words (board 11).
-                            showSuccess(
-                                (res.ok ? res.data.message : null) ??
-                                    `You're on ${name} now.`,
-                            );
+                            if (!quietDone) {
+                                showSuccess(
+                                    (res.ok ? res.data.message : null) ??
+                                        `You're on ${name} now.`,
+                                );
+                            }
                         } else if (state === "scheduled" && res.ok) {
                             const zone = viewerTimeZone();
                             showSuccess(

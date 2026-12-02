@@ -104,7 +104,12 @@ export function PlanChooser({
         const row = rows[want].find((r) => r.planId === wanted);
         if (row) {
             setCycle(want);
-            setPicked({ planId: row.planId, name: row.name, cycle: want });
+            setPicked({
+                planId: row.planId,
+                name: row.name,
+                cycle: want,
+                offer: row.offer,
+            });
         }
     }
     // Tidied away: the same link may open it again later.
@@ -208,6 +213,7 @@ export function PlanChooser({
                                             planId: row.planId,
                                             name: row.name,
                                             cycle,
+                                            offer: row.offer,
                                         })
                                     }
                                 />
@@ -342,6 +348,8 @@ export function PlanChooser({
                 // stands.
                 onChanged={() => router.push(BILLING_HREF)}
                 returnTo={BILLING_HREF}
+                // "Pay N months, get 12": the catalogue's own months.
+                yearlyPaid={yearly.on ? 12 - yearly.freeMonths : null}
             />
         </>
     );

@@ -28,6 +28,13 @@ vi.mock("@/lib/saroh-billing/billing-actions", () => ({
         quoteChangeAction(...args) as unknown,
 }));
 
+const tellMeWhenPaidPlans = vi.fn();
+vi.mock("@/lib/saroh-billing/paid-plans-actions", () => ({
+    tellMeWhenPaidPlans: (...args: unknown[]) =>
+        tellMeWhenPaidPlans(...args) as unknown,
+}));
+vi.mock("@/lib/query/invalidate", () => ({ afterSettingsSave: vi.fn() }));
+
 /**
  * The change-plan dialog's note on add-ons that end with the change
  * (DEC-157): said before Confirm, from the API's quote, and never drawn
@@ -607,5 +614,161 @@ describe("ChangePlanDialog: a checkout that would change the billing profile (18
         ).at(-1);
         expect(sheet?.textContent).toContain("Asha Foods LLP");
         expect(sheet?.textContent).toContain("New billing profile");
+    });
+});
+
+describe("ChangePlanDialog: Saroh's own bills (boards 2, 5, 11)", () => {
+    // Sample amounts: no real price.
+    const token = (over: Record<string, unknown> = {}) => ({
+        collection: "TOKENS",
+        kind: "NEW",
+        plan: { id: "c", name: "Plan C", version: 3 },
+        cycle: "month",
+        bill: {
+            lines: [
+                {
+                    kind: "CHARGE",
+                    ref: "plan",
+                    description: "Plan C, 16 Jun to 15 Jul",
+                    quantity: 1,
+                    unitPaise: 11_100,
+                    discountPaise: 0,
+                    taxablePaise: 11_100,
+                    gstRateBps: 1_800,
+                    amountPaise: 13_098,
+                },
+            ],
+            totals: { taxPaise: 1_998, totalPaise: 13_098, discountPaise: 0 },
+            cycleStart: "2030-06-16",
+            cycleLast: "2030-07-15",
+        },
+        next: {
+            renewalOn: "2030-07-16",
+            renewalTotalPaise: 13_098,
+            postOfferFrom: null,
+            postOfferTotalPaise: null,
+        },
+        collect: {
+            by: "SETUP",
+            stepPaise: 20_000,
+            reason: null,
+            problem: null,
+        },
+        offer: { applied: false, endsOn: null, refusal: null },
+        coupon: null,
+        effectiveOn: null,
+        pausesOnMove: [],
+        message: null,
+        then: null,
+        currency: "INR",
+        registeredAddress: true,
+        billingDetails: { missing: [], phone: true },
+        ...over,
+    });
+    const buttons = (dialog: Element) =>
+        Array.from(dialog.querySelectorAll("button"), (b) => b.textContent);
+    const dialogNow = () => {
+        const d = document.querySelector('[role="dialog"]');
+        if (!d) throw new Error("no dialog");
+        return d;
+    };
+
+    it("board 2: 'How to pay each month' in the board's words", async () => {
+        const dialog = await open(token());
+        const text = dialog.textContent;
+        expect(text).toContain(
+            "UPI autopayYou approve up to ₹200 a month. We only ever charge your bill.",
+        );
+        expect(text).toContain(
+            "Pay each month by linkPaid once now by any method, then a bill by email each month.",
+        );
+        expect(text).not.toMatch(/Approve it (in|with)/);
+        // Said once: under its choice, not in a line of its own too.
+        expect(text.split("You approve up to").length).toBe(2);
+    });
+
+    it("board 2: a renewal being collected takes the Pay button's place", async () => {
+        changePlanAction.mockResolvedValue({
+            ok: false,
+            error: "refused",
+            reason: "renewal-in-flight",
+            date: "2030-07-16",
+        });
+        const dialog = await open(token());
+        await press(dialog, "Pay ₹130.98");
+        expect(dialog.textContent).toContain(
+            "Your renewal is being collected. Try again after",
+        );
+        expect(buttons(dialog).some((b) => b.startsWith("Pay"))).toBe(false);
+        expect(buttons(dialog)).toContain("Close");
+        expect(dialog.textContent).not.toContain("How to pay each month");
+    });
+
+    it("board 2: a bill to pay first is the title, 'Pay now' and Close", async () => {
+        changePlanAction.mockResolvedValue({
+            ok: false,
+            error: "refused",
+            reason: "open-bill-first",
+        });
+        await press(await open(token()), "Pay ₹130.98");
+        const dialog = dialogNow();
+        expect(dialog.querySelector('[role="alert"]')?.textContent).toBe(
+            "Pay the open bill firstPay now",
+        );
+        expect(dialog.textContent).not.toContain("Total");
+        expect(buttons(dialog).some((b) => b.startsWith("Pay ₹"))).toBe(false);
+        expect(buttons(dialog)).toContain("Close");
+    });
+
+    it("board 5: Global's cards not open yet: the refusal, 'Tell me when', then 'We'll tell you'", async () => {
+        changePlanAction.mockResolvedValue({
+            ok: false,
+            error: "the API's words",
+            reason: "GLOBAL_CARDS_OFF",
+        });
+        tellMeWhenPaidPlans.mockResolvedValue({ ok: true });
+        const dialog = await open(
+            token({
+                currency: "USD",
+                collect: {
+                    by: "ONE_TIME",
+                    stepPaise: null,
+                    reason: "NOT_INR",
+                    problem: null,
+                },
+                message: "Each month we email you a bill to pay by card.",
+            }),
+        );
+        expect(dialog.textContent).toContain("Start Plan C");
+        expect(dialog.textContent).toContain("How you payCard only");
+        expect(dialog.textContent).toContain("Total, paid today");
+        await press(dialog, "Continue to payment");
+        expect(dialog.querySelector('[role="alert"]')?.textContent).toContain(
+            "Paying by card from outside India isn't open yet. We'll email you when it is.",
+        );
+        expect(buttons(dialog)).not.toContain("Continue to payment");
+        await press(dialog, "Tell me when");
+        expect(tellMeWhenPaidPlans).toHaveBeenCalledTimes(1);
+        const told = Array.from(dialog.querySelectorAll("button")).find(
+            (b) => b.textContent === "We'll tell you",
+        );
+        expect(told?.disabled).toBe(true);
+        expect(buttons(dialog)).toContain("Close");
+    });
+
+    it("board 11: done is said in the dialog, with Done, in place of a toast", async () => {
+        changePlanAction.mockResolvedValue({
+            ok: true,
+            data: { kind: "TOKENS", result: { kind: "FREE_BILL" } },
+        });
+        const free = token();
+        free.bill.totals = { taxPaise: 0, totalPaise: 0, discountPaise: 0 };
+        await press(await open(free), "Confirm");
+        const dialog = dialogNow();
+        expect(dialog.textContent).toContain("You're on Plan C.");
+        expect(dialog.querySelector('[role="status"]')?.textContent).toBe(
+            "Nothing to pay. Your new cycle starts today.",
+        );
+        expect(buttons(dialog)).toContain("Done");
     });
 });

@@ -227,6 +227,11 @@ describe("Cancel plan on Saroh's own bills (U11, board 12)", () => {
         expect(text).toContain(
             "Plan B stays until 12 Nov 2031, then Plan A. Autopay stops now and nothing more is charged. Packs end with the plan. Payments aren't refunded.",
         );
-        expect(text).toContain("These pause on 13 Nov 2031: 2 team members.");
+        expect(text).toContain("These pause on 13 Nov 2031:");
+        expect(
+            Array.from(dialog()?.querySelectorAll("li") ?? []).map(
+                (li) => li.textContent,
+            ),
+        ).toEqual(["2 team members"]);
     });
 });

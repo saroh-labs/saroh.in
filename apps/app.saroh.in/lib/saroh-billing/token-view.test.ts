@@ -14,6 +14,7 @@ import {
     billBlocks,
     billRows,
     paySheet,
+    planOffer,
     tokenBanner,
     tokenNotes,
 } from "./token-view";
@@ -504,6 +505,9 @@ describe("paySheet (board 6 frame 2)", () => {
         });
         expect(sheet).toMatchObject({
             billId: "cbill000000000000000000001",
+            title: "Bill · 16 Jul to 15 Aug",
+            collecting:
+                "Your renewal is being collected. Try again after 16 Jul.",
             pay: "Pay ₹98.24",
             setUp: {
                 stepPaise: 20_000,
@@ -523,7 +527,7 @@ describe("paySheet (board 6 frame 2)", () => {
             { steps: STEPS, now: NOW },
         );
         expect(packs).toMatchObject({
-            title: "Pay your packs bill",
+            title: "Bill · 16 Jul to 15 Aug",
             setUp: null,
         });
         const above = paySheet(
@@ -536,6 +540,27 @@ describe("paySheet (board 6 frame 2)", () => {
             { steps: STEPS, now: NOW },
         );
         expect(above?.setUp).toBeNull();
+    });
+
+    it("the plan card's offer: struck regular price, the price now, until when (board 1); the price alone once the note says it (board 14)", () => {
+        const inOffer = bill({ offerEndsOn: "2030-12-01" });
+        expect(planOffer(tokens({ plan: inOffer }), NOW)).toEqual({
+            was: "₹111",
+            amount: "₹83.25",
+            offer: "Offer price until 30 Nov, then ₹111 + GST a month.",
+        });
+        expect(
+            planOffer(
+                tokens({
+                    plan: bill({
+                        offerEndsOn: "2030-12-01",
+                        postOfferTotalPaise: 13_098,
+                    }),
+                }),
+                NOW,
+            ),
+        ).toEqual({ was: null, amount: "₹83.25", offer: null });
+        expect(planOffer(tokens(), NOW)).toBeNull();
     });
 
     it("nothing open: no sheet", () => {
