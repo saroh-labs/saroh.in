@@ -35,13 +35,13 @@ describe("configuredProviders", () => {
                 AUTH_GOOGLE_SECRET: "d",
             }),
         ).toEqual(["google"]);
-        // Global signs in with Google on the same pair: one client per stage.
+        // Global offers no Google until its domain is verified (`googleSignIn`).
         expect(
             configuredProviders(
                 { AUTH_GOOGLE_ID: "c", AUTH_GOOGLE_SECRET: "d" },
                 "GLOBAL",
             ),
-        ).toEqual(["google"]);
+        ).toEqual([]);
     });
 
     it("gives Global its own GitHub pair, and no GitHub without it (KTD5)", () => {
@@ -51,13 +51,13 @@ describe("configuredProviders", () => {
             AUTH_GOOGLE_ID: "c",
             AUTH_GOOGLE_SECRET: "d",
         };
-        expect(configuredProviders(india, "GLOBAL")).toEqual(["google"]);
+        expect(configuredProviders(india, "GLOBAL")).toEqual([]);
         expect(
             configuredProviders(
                 { ...india, AUTH_GITHUB_GLOBAL_ID: "e" },
                 "GLOBAL",
             ),
-        ).toEqual(["google"]);
+        ).toEqual([]);
         expect(
             configuredProviders(
                 {
@@ -68,7 +68,7 @@ describe("configuredProviders", () => {
                 },
                 "GLOBAL",
             ),
-        ).toEqual(["google", "github"]);
+        ).toEqual(["github"]);
         expect(configuredProviders(india, "INDIA")).toEqual([
             "google",
             "github",
