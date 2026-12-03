@@ -145,8 +145,9 @@ export const LEGAL_PAGES: readonly ResourcePage[] = [
         // 14 Oct: page visits (DEC-160). 17 Oct: Razorpay registers each
         // business at sign-up (DEC-165). 19 Oct: the account manager's link
         // cookie (DEC-169). 20 Nov: every sub-processor, Google's Limited
-        // Use and Meta's data deletion (review 04 H5, M1).
-        publishOn: "2026-11-20",
+        // Use and Meta's data deletion (review 04 H5, M1). 4 Dec: what Saroh
+        // reads from Google Calendar, said exactly (Google's OAuth review).
+        publishOn: "2026-12-04",
     },
     {
         id: "terms",

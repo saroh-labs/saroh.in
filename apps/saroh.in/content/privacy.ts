@@ -23,7 +23,11 @@
  * review; a disconnected Google Calendar kept 30 days, 20 Nov (DEC-233),
  * the owner asked for it, NOT YET in the owner's doc; the page a booking
  * was started or a question sent from, 20 Nov (DEC-235), NOT YET in the
- * owner's doc: a minimal factual addition for the owner to review).
+ * owner's doc: a minimal factual addition for the owner to review; what
+ * Saroh reads from Google Calendar said exactly (other events' start and
+ * end, never titles or guests), encrypted access and what a disconnect
+ * deletes, 4 Dec, the owner asked for it for Google's OAuth review, NOT
+ * YET in the owner's doc).
  * Published VERBATIM at
  * /privacy: do not reword it here. A change comes from the owner's text,
  * and moves `publishOn`, which is the "Last updated" date the page shows.
@@ -106,7 +110,13 @@ Some of these you connect yourself, with your own account: your Razorpay or Cash
 
 ## Google user data
 
-When you connect Google Calendar, Saroh reads and writes only the calendar events it makes for your bookings, your calendars' list and busy times, and Meet settings for the links it adds. Saroh's use and transfer of information received from Google APIs adheres to the Google API Services User Data Policy (developers.google.com/terms/api-services-user-data-policy), including the Limited Use requirements. We don't use it for advertising, don't sell it, don't let people read it unless you ask us to for support or the law requires it, and don't use it to train AI models. Disconnect Google Calendar at any time, or remove Saroh in your Google account's settings, and we stop using it.
+When you connect Google Calendar, Saroh asks for the list of your calendars, so you can choose the calendar your bookings go on and the calendars to check for busy times. It adds, changes and removes only the calendar events it makes for your bookings, and uses Meet settings only for the links it adds.
+
+To keep your busy times free, Saroh reads when your other events on the calendars you chose start and end, and whether you made or accepted them. It does not ask Google for their titles, descriptions, locations or guests. It keeps only the start and end of each busy time, and shows it to your team as “Busy”. If Google tells Saroh that a calendar changed, the notice says only that it changed.
+
+The access Google gives Saroh is stored encrypted. Disconnect Google Calendar at any time, or remove Saroh in your Google account's settings, and we stop using it: Saroh deletes that access, your calendar choices and the busy times it kept.
+
+Saroh's use and transfer of information received from Google APIs adheres to the Google API Services User Data Policy (developers.google.com/terms/api-services-user-data-policy), including the Limited Use requirements. We don't use it for advertising, don't sell it, don't let people read it unless you ask us to for support or the law requires it, and don't use it to train AI models.
 
 ## Deleting data a Meta app connected
 

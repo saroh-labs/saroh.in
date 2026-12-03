@@ -9,7 +9,7 @@ import { planWords } from "./plan-words";
  * lib/tools/draft-store.ts. Who handles data is the code's: the billing provider
  * isn't here, because a Global business has no billing profile (DEC-203).
  */
-export const LEGAL_UPDATED = "2026-11-20";
+export const LEGAL_UPDATED = "2026-12-04";
 
 const COMPANY = `Virashi Softwares LLP, ${REGISTERED_OFFICE.join(", ")}`;
 
@@ -371,8 +371,10 @@ export const PRIVACY: readonly LegalSection[] = [
     {
         title: "Google user data",
         paragraphs: [
-            "When you connect Google Calendar, Saroh reads and writes only the calendar events it makes for your bookings, your calendars' list and busy times, and Meet settings for the links it adds.",
-            "Saroh's use and transfer of information received from Google APIs adheres to the Google API Services User Data Policy (developers.google.com/terms/api-services-user-data-policy), including the Limited Use requirements. We don't use it for advertising, don't sell it, don't let people read it unless you ask us to for support or the law requires it, and don't use it to train AI models. Disconnect Google Calendar at any time, or remove Saroh in your Google account's settings, and we stop using it.",
+            "When you connect Google Calendar, Saroh asks for the list of your calendars, so you can choose the calendar your bookings go on and the calendars to check for busy times. It adds, changes and removes only the calendar events it makes for your bookings, and uses Meet settings only for the links it adds.",
+            "To keep your busy times free, Saroh reads when your other events on the calendars you chose start and end, and whether you made or accepted them. It does not ask Google for their titles, descriptions, locations or guests. It keeps only the start and end of each busy time, and shows it to your team as “Busy”. If Google tells Saroh that a calendar changed, the notice says only that it changed.",
+            "The access Google gives Saroh is stored encrypted. Disconnect Google Calendar at any time, or remove Saroh in your Google account's settings, and we stop using it: Saroh deletes that access, your calendar choices and the busy times it kept.",
+            "Saroh's use and transfer of information received from Google APIs adheres to the Google API Services User Data Policy (developers.google.com/terms/api-services-user-data-policy), including the Limited Use requirements. We don't use it for advertising, don't sell it, don't let people read it unless you ask us to for support or the law requires it, and don't use it to train AI models.",
         ],
     },
     {
