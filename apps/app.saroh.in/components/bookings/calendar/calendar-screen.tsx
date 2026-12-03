@@ -248,6 +248,7 @@ export function CalendarScreen({
         serviceHours,
         cancelledShown,
         askedPerson,
+        googleBusy,
     });
 
     // Google busy times, as spans of the day or of each day of the week.

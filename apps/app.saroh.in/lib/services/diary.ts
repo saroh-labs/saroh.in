@@ -481,6 +481,11 @@ export function dayColumns(
     /** The services' own hours, read only while nobody is on the diary. */
     serviceHours: ServiceHours | null = null,
     withCancelled = true,
+    /**
+     * A person's other busy time that day (their Google Calendar's): taken
+     * out of what is free, as the booking times already leave it out.
+     */
+    alsoBusy: (personId: string, date: LocalDate) => readonly Span[] = () => [],
 ): Column[] {
     const byPerson = blocksOnDay(calendar, date, timeZone);
     if (!withCancelled) {
@@ -503,7 +508,7 @@ export function dayColumns(
                 person,
                 date,
                 timeZone,
-                busySpans(blocks, gapAfter),
+                [...busySpans(blocks, gapAfter), ...alsoBusy(person.id, date)],
                 minFree(person),
             ),
             blocks,
