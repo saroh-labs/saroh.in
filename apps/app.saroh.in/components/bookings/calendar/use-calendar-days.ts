@@ -2,10 +2,13 @@
 
 import { useMemo } from "react";
 
+import type { CalendarBusy } from "@/lib/google-calendar/types";
+
 import { formatDay } from "@/lib/format/datetime";
 import { formatMoney } from "@/lib/format/money";
 import type { BookingsCalendar } from "@/lib/services/booking-calendar";
 import { EVERYONE } from "@/lib/services/bookings-opens";
+import { busySpans as googleBusySpans } from "@/lib/services/busy-blocks";
 import { summaryLine } from "@/lib/services/calendar-header";
 import type { CalendarLayout } from "@/lib/services/calendar-href";
 import type {
@@ -58,6 +61,7 @@ export function useCalendarDays({
     serviceHours,
     cancelledShown,
     askedPerson,
+    googleBusy = null,
 }: {
     calendar: BookingsCalendar;
     staff: StaffView[] | null;
@@ -71,6 +75,12 @@ export function useCalendarDays({
     cancelledShown: boolean;
     /** Whose bookings the address asks for: a staff id, or everyone. */
     askedPerson: string;
+    /**
+     * Each person's Google busy times while Google Calendar is on: left out
+     * of what is free whatever the diary is set to show, because no booking
+     * time is offered in them either.
+     */
+    googleBusy?: CalendarBusy | null;
 }) {
     const money = calendar.money;
     const gapAfter = useMemo(() => {
@@ -92,6 +102,16 @@ export function useCalendarDays({
             return theirs.length ? Math.min(...theirs) : 30;
         };
     }, [services]);
+    const alsoBusy = useMemo(() => {
+        const busy = googleBusy?.on ? googleBusy.busy : [];
+        return (personId: string, day: LocalDate): Span[] =>
+            busy.length === 0
+                ? []
+                : googleBusySpans(busy, new Set([personId]), day, timezone, [
+                      0,
+                      24 * 60,
+                  ]);
+    }, [googleBusy, timezone]);
     const allColumns = useMemo(
         () =>
             dayColumns(
@@ -103,6 +123,7 @@ export function useCalendarDays({
                 minFree,
                 serviceHours,
                 cancelledShown,
+                alsoBusy,
             ),
         [
             calendar,
@@ -113,6 +134,7 @@ export function useCalendarDays({
             minFree,
             serviceHours,
             cancelledShown,
+            alsoBusy,
         ],
     );
     // Whose bookings are shown (the chip): one person's column, or all.
@@ -156,6 +178,7 @@ export function useCalendarDays({
                 minFree,
                 serviceHours,
                 cancelledShown,
+                alsoBusy,
             );
             const cols = columnsFor(all, person);
             return {
@@ -248,6 +271,7 @@ export function useCalendarDays({
                 person,
                 first: readFirst,
                 last: readLast,
+                alsoBusy,
             }),
         [
             calendar,
@@ -259,6 +283,7 @@ export function useCalendarDays({
             person,
             readFirst,
             readLast,
+            alsoBusy,
         ],
     );
     const periodColumns = inWeek ? week.flatMap((d) => d.all) : allColumns;

@@ -382,3 +382,52 @@ describe("firstStartIn", () => {
         ).toBeNull();
     });
 });
+
+describe("dayColumns with a person's other busy time", () => {
+    const staff = [
+        {
+            ...vikram,
+            id: "st_vikram",
+            name: "Vikram",
+            title: null,
+            photo: null,
+            status: "ACTIVE",
+            serviceIds: [],
+        },
+    ] as unknown as Parameters<typeof dayColumns>[1];
+    const empty = { diaries: [] } as unknown as BookingsCalendar;
+    const freeOn = (
+        alsoBusy?: Parameters<typeof dayColumns>[8],
+    ): readonly (readonly number[])[] =>
+        dayColumns(
+            empty,
+            staff,
+            "2026-09-21",
+            IST,
+            () => 0,
+            undefined,
+            null,
+            true,
+            alsoBusy,
+        )[0]?.day?.free ?? [];
+
+    it("takes a Google busy time out of what is free, for that person only", () => {
+        expect(freeOn()).toEqual([
+            [360, 600],
+            [1020, 1260],
+        ]);
+        expect(
+            freeOn((id) => (id === "st_vikram" ? [[1080, 1140]] : [])),
+        ).toEqual([
+            [360, 600],
+            [1020, 1080],
+            [1140, 1260],
+        ]);
+        expect(
+            freeOn((id) => (id === "someone" ? [[1080, 1140]] : [])),
+        ).toEqual([
+            [360, 600],
+            [1020, 1260],
+        ]);
+    });
+});
