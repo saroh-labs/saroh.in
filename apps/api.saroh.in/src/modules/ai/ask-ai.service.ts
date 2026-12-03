@@ -400,7 +400,16 @@ export function personUsage(
     });
 }
 
-/** An event as one server-sent event frame. */
+/**
+ * An event as one server-sent event frame. Its JSON never carries a raw
+ * `<`, `>` or `&` (nor U+2028 or U+2029): each is written as its `\uXXXX`
+ * escape, which `JSON.parse` reads back the same. So the frame is inert
+ * whatever a reader takes it for, and code scanning sees it escaped too.
+ */
 export function sseFrame(event: AskAiStreamEvent | AskAiEvent): string {
-    return `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
+    const json = JSON.stringify(event).replace(
+        /[<>&\u2028\u2029]/g,
+        (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
+    );
+    return `event: ${event.type}\ndata: ${json}\n\n`;
 }

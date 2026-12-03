@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { emailLooksRight, sendTellMeWhen } from "./tell-me-when";
+import {
+    askedBefore,
+    emailLooksRight,
+    rememberAsked,
+    sendTellMeWhen,
+} from "./tell-me-when";
 
 const answering =
     (status: number): typeof fetch =>
@@ -56,5 +61,38 @@ describe("Tell me when (KTD8)", () => {
                 () => Promise.reject(new Error("down")),
             ),
         ).toBe("unavailable");
+    });
+});
+
+describe("an address asked with before", () => {
+    const store = () => {
+        const kept = new Map<string, string>();
+        return {
+            kept,
+            getItem: (k: string) => kept.get(k) ?? null,
+            setItem: (k: string, v: string) => void kept.set(k, v),
+        };
+    };
+
+    it("is known again, whatever its case or spaces, and others are not", () => {
+        const s = store();
+        expect(askedBefore("asha@example.com", s)).toBe(false);
+        rememberAsked(" Asha@Example.com ", s);
+        expect(askedBefore("asha@example.com", s)).toBe(true);
+        expect(askedBefore("ravi@example.com", s)).toBe(false);
+    });
+
+    it("keeps a mark, never the address", () => {
+        const s = store();
+        rememberAsked("asha@example.com", s);
+        expect([...s.kept.values()].join()).not.toContain("asha");
+    });
+
+    it("says no when storage is off or holds something else", () => {
+        expect(askedBefore("asha@example.com", null)).toBe(false);
+        const s = store();
+        s.kept.set("saroh.tell-me-when", "not json");
+        expect(askedBefore("asha@example.com", s)).toBe(false);
+        expect(() => rememberAsked("asha@example.com", null)).not.toThrow();
     });
 });

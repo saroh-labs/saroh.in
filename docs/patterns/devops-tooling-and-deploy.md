@@ -230,6 +230,29 @@ seconds). Shared setup is `.github/actions/setup`.
 - **Adopted** — **Production confidence is more than unit tests** — critical
   journeys get browser coverage (PRODUCT_STRATEGY §27, `frontend-verification.md`).
 
+## Code scanning — **Current** (2026-12-02)
+
+GitHub's CodeQL runs in default setup (no config file), so it cannot be told
+that a helper is safe: the code has to be written in a shape it understands.
+Two shapes that keep it quiet for a real reason:
+
+- **Text written straight to a response** (`res.write`, `res.send`,
+  `res.end` on a Nest `@Res()`) is read as HTML whatever content type is
+  set: CodeQL's Nest model never looks at the header. Escape it instead:
+  JSON goes out with `<`, `>` and `&` as their `\uXXXX` escapes (a
+  `.replace` after `JSON.stringify`, as `sseFrame` does in
+  `modules/ai/ask-ai.service.ts`), which `JSON.parse` reads back unchanged.
+  Prefer returning a value from the handler over `@Res()` where a stream
+  is not needed.
+- **Generated code** never gets a value through `JSON.stringify`: that is a
+  JSON escaper, not a code escaper, and CodeQL flags it
+  (`js/bad-code-sanitization`). Check the value against a strict pattern
+  (`/^[a-z0-9-]+$/`) and quote it as it is, as `docs-content.config.ts`
+  does for a tool's slug.
+
+An alert that is a false alarm is dismissed on GitHub with its reason only
+after looking for a shape like these.
+
 ## Dependencies
 
 - **Adopted** — Before adding one, check it is not already installed under another

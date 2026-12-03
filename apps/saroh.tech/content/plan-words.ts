@@ -128,6 +128,8 @@ export const TELL_ME = {
     ask: "Tell me when",
     asked: "We'll tell you",
     askedLine: "We'll email you when paid plans are available.",
+    already:
+        "You've already asked with this email. We'll email you when paid plans are available.",
     label: "Your email",
     invalid: "Enter an email like name@shop.com.",
     check: "The check didn't pass. Try again.",
