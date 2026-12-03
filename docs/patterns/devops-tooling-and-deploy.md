@@ -230,6 +230,16 @@ seconds). Shared setup is `.github/actions/setup`.
 - **Adopted** — **Production confidence is more than unit tests** — critical
   journeys get browser coverage (PRODUCT_STRATEGY §27, `frontend-verification.md`).
 
+## The integration database in CI — **Current** (2026-12-03)
+
+CI's Postgres for the integration shards is a throwaway, so it runs with
+`fsync`, `synchronous_commit` and `full_page_writes` off and a one-hour
+`checkpoint_timeout` (the "Test database, no durability" step in
+`ci.yml`). Every spec file truncates every table when it ends; with
+durability on, a checkpoint in the middle of a run stalled the next
+truncate or transaction past its limit (#1556). Never copy these settings
+to a database that holds anything worth keeping.
+
 ## Code scanning — **Current** (2026-12-02)
 
 GitHub's CodeQL runs in default setup (no config file), so it cannot be told
