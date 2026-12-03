@@ -482,7 +482,7 @@ export function yourPlan(input: {
     const priceText =
         paise > 0
             ? `${priceWords(paise, yearlyPaise !== null ? "year" : "month")}${plusTax()}`
-            : "₹0";
+            : planMoney(0);
 
     const versionNote =
         access.version !== null &&
