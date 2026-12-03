@@ -306,12 +306,17 @@ export function collectWords(
     }
 }
 
-/** The first anchored cycle start at or after the offer's end. */
+/**
+ * The first anchored cycle start at or after the offer's end; null when
+ * the bill is the same after it.
+ */
 export function postOfferFrom(
     pb: PeriodBill,
     offerEndsOn: IstDay | null,
 ): IstDay | null {
     if (!offerEndsOn || pb.next.postOfferTotalPaise === null) return null;
+    // An offer that leaves this bill as it is has no "after" to announce.
+    if (pb.next.postOfferTotalPaise === pb.next.renewalTotalPaise) return null;
     let start = pb.period.cycleEnd;
     while (start < offerEndsOn) {
         start = cycleEndOf(start, "month", pb.period.anchorDay);
