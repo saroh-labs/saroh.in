@@ -175,6 +175,8 @@ describe("the launch offer on the pricing page (U11, #1505)", () => {
             price: "R88800",
             was: "R99900",
             then: "Year 2: R99900 + GST",
+            // The month it comes to is of the offer's year, not the regular one.
+            sub: "About R7400 a month + GST",
         });
     });
 
