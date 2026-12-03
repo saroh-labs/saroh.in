@@ -538,6 +538,27 @@ jobs:
       - name: Build what the api imports
         run: pnpm turbo run build --filter=@saroh/api^...
 
+      # A throwaway database that nothing must survive: no flush to disk, and
+      # no checkpoint inside a run. Every spec file ends by truncating every
+      # table, which makes thousands of new files; a checkpoint then synced
+      # 130,000 to 270,000 of them for two to three minutes, and the truncate
+      # or the next file's first transaction waited past its limit (#1556:
+      # two failed runs, each inside a checkpoint). Each setting reloads
+      # without a restart; one `-c` each, since ALTER SYSTEM takes no
+      # transaction.
+      - name: Test database, no durability
+        run: >-
+          docker exec ${{ job.services.postgres.id }}
+          psql -U postgres -d saroh_test -v ON_ERROR_STOP=1
+          -c "ALTER SYSTEM SET fsync = off"
+          -c "ALTER SYSTEM SET synchronous_commit = off"
+          -c "ALTER SYSTEM SET full_page_writes = off"
+          -c "ALTER SYSTEM SET checkpoint_timeout = '1h'"
+          -c "ALTER SYSTEM SET max_wal_size = '8GB'"
+          -c "SELECT pg_reload_conf()"
+          -c "SELECT pg_sleep(1)"
+          -c "SHOW fsync" -c "SHOW checkpoint_timeout"
+
       - name: Integration tests
         working-directory: apps/api.saroh.in
         run: pnpm exec jest -c jest.integration.config.js --shard=${{ matrix.shard }}/4

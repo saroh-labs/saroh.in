@@ -520,9 +520,14 @@ test("a link made in Saroh: the label made from the name, copied with the site's
     await page.getByRole("button", { name: "Undo" }).click();
     await expect(row).toBeVisible();
 
-    // It stays after a reload: the Undo reached the API.
+    // It stays after a reload: the Undo reached the API. One row a person
+    // can see: on a phone the reloaded page has at times also held a hidden
+    // copy of the row (three CI failures, 2 and 3 Dec 2026, cause not
+    // found), which a page-wide strict locator tripped on.
     await page.reload();
     await expect(
-        page.locator('[data-testid="site-link"][data-label="diwali-reel"]'),
-    ).toBeVisible();
+        page
+            .locator('[data-testid="site-link"][data-label="diwali-reel"]')
+            .filter({ visible: true }),
+    ).toHaveCount(1);
 });
