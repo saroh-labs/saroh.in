@@ -118,6 +118,10 @@ function servicesFor(edition: Edition): Parameters<typeof createAuth>[0] {
     return {
         ...authServices,
         ...githubOf(edition),
+        // No Google where the edition doesn't offer it (DEC-286): the
+        // instance has no such provider, so the round trip is refused too,
+        // not only the button hidden.
+        ...(editionProfile(edition).googleSignIn ? {} : { google: null }),
         // Email verification is code-based (see the emailOTP plugin in
         // @saroh/auth): no verification LINK is sent, so there is no link
         // sender to inject. A held address gets none (admin console U9,

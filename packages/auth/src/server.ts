@@ -246,6 +246,12 @@ export interface CreateAuthOptions {
      */
     github?: { clientId: string; clientSecret: string } | null;
     /**
+     * Null: no Google on this instance, and a Google sign-in is refused as
+     * an unknown provider, as GitHub is (DEC-286: Global, until Google has
+     * verified the app). Unset: `AUTH_GOOGLE_ID` and `AUTH_GOOGLE_SECRET`.
+     */
+    google?: null;
+    /**
      * Wrong passwords per account (A-03): `blocked` before a password
      * sign-in turns it away with a neutral 429 once the account's window is
      * used up; `failed` counts each wrong password (any 401). Keyed by the
@@ -1018,14 +1024,19 @@ export function authOptions(opts: CreateAuthOptions = {}): BetterAuthOptions {
                           clientSecret: process.env.AUTH_GITHUB_SECRET ?? "",
                       },
                   }),
-            google: {
-                clientId: process.env.AUTH_GOOGLE_ID ?? "",
-                clientSecret: process.env.AUTH_GOOGLE_SECRET ?? "",
-                // Sign-in asks for name, email and photo, and its token
-                // covers only those (GC-08): never the calendar access the
-                // same Google client was given for Google Calendar.
-                includeGrantedScopes: false,
-            },
+            ...(opts.google === null
+                ? {}
+                : {
+                      google: {
+                          clientId: process.env.AUTH_GOOGLE_ID ?? "",
+                          clientSecret: process.env.AUTH_GOOGLE_SECRET ?? "",
+                          // Sign-in asks for name, email and photo, and its
+                          // token covers only those (GC-08): never the
+                          // calendar access the same Google client was given
+                          // for Google Calendar.
+                          includeGrantedScopes: false,
+                      },
+                  }),
         },
         advanced: {
             // The development environment names its cookie apart from

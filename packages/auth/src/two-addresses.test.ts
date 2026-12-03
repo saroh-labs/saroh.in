@@ -217,4 +217,20 @@ describe("one API on two domains", () => {
         expect(refused.status).toBeGreaterThanOrEqual(400);
         expect(refused.status).toBeLessThan(500);
     });
+
+    it("leaves Google off an address told to, refuses it there, and keeps it on the other (DEC-286)", async () => {
+        vi.stubEnv("AUTH_GOOGLE_ID", "g-id");
+        vi.stubEnv("AUTH_GOOGLE_SECRET", "g-secret");
+        const { india, global } = pair({ google: null });
+        expect(global.options.socialProviders?.google).toBeUndefined();
+        expect(india.options.socialProviders?.google).toBeDefined();
+        const refused = await global.handler(
+            post("https://api.saroh.tech/api/auth/sign-in/social", {
+                provider: "google",
+                callbackURL: "https://accounts.saroh.tech/",
+            }),
+        );
+        expect(refused.status).toBeGreaterThanOrEqual(400);
+        expect(refused.status).toBeLessThan(500);
+    });
 });
