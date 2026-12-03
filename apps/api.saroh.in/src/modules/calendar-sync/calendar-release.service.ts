@@ -3,6 +3,7 @@ import { outsideOrgContext, prisma, runInOrgContext } from "@saroh/database";
 
 import type { SealedConnection } from "./calendar-access";
 import { openRefreshToken, SEALED_CONNECTION } from "./calendar-access";
+import { stopWatches } from "./calendar-watch";
 import type { GoogleCalendarPort } from "./google/google-calendar.port";
 import { GOOGLE_CALENDAR, isGoogleError } from "./google/google-calendar.port";
 import { sealedToken } from "./sealing";
@@ -132,6 +133,8 @@ export class CalendarReleaseService {
             },
         });
         if (!connection || connection.status === "DISCONNECTED") return 0;
+        // Google stops calling, while the token can still say so.
+        await stopWatches(this.google, connection);
         if (
             sealedToken(connection) &&
             (await this.lastUse(

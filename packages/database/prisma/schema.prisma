@@ -390,6 +390,7 @@ model Organization {
   googleCalendarLinks       GoogleCalendarLink[]
   googleCalendarEvents      GoogleCalendarEvent[]
   googleCalendarBusy        GoogleCalendarBusy[]
+  googleCalendarChannels    GoogleCalendarChannel[]
 
   // Subdomain / custom-domain claims (S2-007). Each Domain is org-owned and its
   // `hostname` is globally unique, so a hostname maps to at most one org.
@@ -11154,6 +11155,7 @@ model GoogleCalendarConnection {
   calendars GoogleCalendarLink[]
   events    GoogleCalendarEvent[]
   busy      GoogleCalendarBusy[]
+  channels  GoogleCalendarChannel[]
 
   @@unique([membershipId, googleEmail])
   @@index([organizationId])
@@ -11179,6 +11181,38 @@ model GoogleCalendarLink {
   // One calendar to write to per connection.
   @@unique([connectionId], map: "GoogleCalendarLink_one_write", where: raw("\"writeTo\""))
   @@index([organizationId])
+}
+
+// One Google push channel (`events.watch`) on a calendar a connection
+// checks for busy times: Google calls Saroh when the calendar changes, and
+// Saroh reads the connection's busy times at once (`calendar-watch.ts`).
+// Keyed by the calendar, not its GoogleCalendarLink row: choosing calendars
+// makes the link rows afresh.
+model GoogleCalendarChannel {
+  id             String                   @id @default(cuid())
+  organizationId String
+  organization   Organization             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  connectionId   String
+  connection     GoogleCalendarConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  calendarId String
+  // Saroh's own id for the channel at Google (a random uuid): what a
+  // notification names.
+  channelId  String  @unique
+  // Google's id for what is watched; `channels.stop` needs it. Null when
+  // Google refused to watch this calendar (not the person's own): nothing
+  // is open at Google, and it is asked again at `expiresAt`.
+  resourceId String?
+  // SHA-256 of the channel's random token, never the token: a notification
+  // must carry the token.
+  tokenHash  String
+  // When Google stops sending on it. Replaced a day before.
+  expiresAt  DateTime
+
+  createdAt DateTime @default(now())
+
+  @@index([organizationId])
+  @@index([connectionId])
 }
 
 // The event Saroh made in Google for one booking, and its Meet link.

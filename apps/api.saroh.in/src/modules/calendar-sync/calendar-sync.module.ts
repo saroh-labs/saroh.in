@@ -25,6 +25,7 @@ import {
 } from "./calendar-connect.controller";
 import { CalendarConnectService } from "./calendar-connect.service";
 import { CalendarLapseService } from "./calendar-lapse.service";
+import { CalendarNotifyController } from "./calendar-notify.controller";
 import { CalendarReleaseService } from "./calendar-release.service";
 import { CALENDAR_SWEEP_TYPE, CalendarSweepJob } from "./calendar-sweep.job";
 import {
@@ -46,7 +47,11 @@ import { googleCalendarProvider } from "./google/google-calendar.provider";
         JobsModule,
         AuditModule,
     ],
-    controllers: [CalendarConnectController, CalendarCallbackController],
+    controllers: [
+        CalendarConnectController,
+        CalendarCallbackController,
+        CalendarNotifyController,
+    ],
     providers: [
         googleCalendarProvider,
         CalendarConnectService,

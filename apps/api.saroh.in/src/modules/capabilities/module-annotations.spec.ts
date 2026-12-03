@@ -179,6 +179,10 @@ const NEVER: Record<string, string> = {
     // calendar:connect-own; disconnecting must work whatever is on.
     "calendar-sync/calendar-connect.controller.ts":
         "a person's own Google Calendar connection, not a capability module",
+    // Google's own caller, with no session: the GOOGLE_CALENDAR_PUSH flag
+    // is asked for the business the channel belongs to.
+    "calendar-sync/calendar-notify.controller.ts":
+        "where Google posts when a watched calendar changes, not a capability module",
     "notifications/notifications.controller.ts": "cross-cutting",
     // F14: a person's own alert choices; the rows follow their role and
     // the modules on, read by the service.
