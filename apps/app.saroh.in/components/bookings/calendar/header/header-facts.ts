@@ -3,7 +3,12 @@ import { avatarInitials } from "@saroh/ui/avatar";
 import type { BookingsCalendar } from "@/lib/services/booking-calendar";
 import { EVERYONE } from "@/lib/services/bookings-opens";
 import type { DayFacts } from "@/lib/services/calendar-header";
-import type { Column, LocalDate, ServiceHours } from "@/lib/services/diary";
+import type {
+    Column,
+    LocalDate,
+    ServiceHours,
+    Span,
+} from "@/lib/services/diary";
 import { dayColumns } from "@/lib/services/diary";
 import { countBlocks } from "@/lib/services/session-counts";
 import type { StaffView } from "@/lib/staff/types";
@@ -39,6 +44,7 @@ export function dayFactsOf({
     person,
     first,
     last,
+    alsoBusy,
 }: {
     calendar: BookingsCalendar;
     staff: StaffView[] | null;
@@ -47,6 +53,8 @@ export function dayFactsOf({
     minFree: (person: StaffView) => number;
     serviceHours: ServiceHours | null;
     person: string;
+    /** A person's Google busy times on a day: left out of what is free. */
+    alsoBusy?: (personId: string, date: LocalDate) => readonly Span[];
     first: LocalDate;
     last: LocalDate;
 }): (d: LocalDate) => DayFacts {
@@ -65,6 +73,7 @@ export function dayFactsOf({
                 minFree,
                 serviceHours,
                 false,
+                alsoBusy,
             ),
             person,
         );

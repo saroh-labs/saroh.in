@@ -202,6 +202,7 @@ export function OptionsSheet({
         body = sub(
             "Start Bookings on",
             <Choices
+                titled
                 label="Start Bookings on"
                 value={start}
                 options={STARTS}
@@ -213,6 +214,7 @@ export function OptionsSheet({
         body = sub(
             "Show bookings for",
             <Choices
+                titled
                 label="Show bookings for"
                 value={showFor}
                 options={opens}
@@ -224,6 +226,7 @@ export function OptionsSheet({
         body = sub(
             "Whose busy times",
             <Choices
+                titled
                 label="Whose busy times"
                 value={google.show === "mine" ? "mine" : "all"}
                 options={[
@@ -402,12 +405,15 @@ function PageRow({
 /** A labelled set of radio cards ("Start Bookings on", "Show bookings for"). */
 function Choices<V extends string>({
     label,
+    titled = false,
     value,
     options,
     onChange,
     className,
 }: {
     label: string;
+    /** The panel above already says the label: it is only named, not drawn again. */
+    titled?: boolean;
     value: V;
     options: readonly { value: V; label: string; sub: string }[];
     onChange: (value: V) => void;
@@ -415,7 +421,7 @@ function Choices<V extends string>({
 }) {
     return (
         <div className={className}>
-            <div className={LABEL}>{label}</div>
+            {titled ? null : <div className={LABEL}>{label}</div>}
             <RadioCards
                 label={label}
                 value={value}
