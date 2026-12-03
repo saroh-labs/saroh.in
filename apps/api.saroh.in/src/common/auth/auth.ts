@@ -31,6 +31,7 @@ import { clearStaffVerification } from "./email-verification";
 import { passwordTries } from "./password-tries";
 import { reportAuthServerError } from "./report-auth-error";
 import { mayStartSession } from "./sign-in-holds";
+import { alertSignup } from "./signup-alert";
 import { noteFailedStaffSignIn } from "./staff-sign-in-failed";
 import { deliverVerificationOtp } from "./verification-otp";
 
@@ -54,7 +55,12 @@ const authServices: Parameters<typeof createAuth>[0] = {
     // The `signed_up` product milestone (DEC-125): the user's id and, from
     // the request's cookies, where they came from (DEC-187). A no-op unless
     // PostHog is on.
-    onUserCreated: ({ id }, cookieHeader) => signedUp(id, cookieHeader),
+    // Saroh's own inboxes are told too (`signup-alert.ts`): not awaited, so
+    // a slow or failing mail server is never a sign-up's problem.
+    onUserCreated: ({ id }, cookieHeader) => {
+        signedUp(id, cookieHeader);
+        void alertSignup(id);
+    },
     // An account deleted with billing profiles (DEC-167): each business
     // billed to one, or with a payment on one, is raised for an operator.
     // Never refuses the deletion (`@saroh/auth` swallows a failure).
@@ -112,6 +118,10 @@ function servicesFor(edition: Edition): Parameters<typeof createAuth>[0] {
     return {
         ...authServices,
         ...githubOf(edition),
+        // No Google where the edition doesn't offer it (DEC-286): the
+        // instance has no such provider, so the round trip is refused too,
+        // not only the button hidden.
+        ...(editionProfile(edition).googleSignIn ? {} : { google: null }),
         // Email verification is code-based (see the emailOTP plugin in
         // @saroh/auth): no verification LINK is sent, so there is no link
         // sender to inject. A held address gets none (admin console U9,

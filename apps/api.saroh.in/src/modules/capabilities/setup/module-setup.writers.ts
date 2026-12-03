@@ -57,7 +57,7 @@ import type {
 } from "./module-setup.dto";
 import type { ModuleSetups } from "./module-setup.parse";
 import { setupRefusal } from "./module-setup.parse";
-import { TRADE_PRESETS } from "./trade-presets";
+import { samplePriceIn, TRADE_PRESETS } from "./trade-presets";
 
 /** What a setup made or reused, so the app can land on it. */
 export interface SetupCreated {
@@ -351,7 +351,14 @@ async function writeAppointments(
         : null;
     let firstId: string | undefined;
     // One at a time: a transaction runs on one connection.
-    for (const each of toWrite) {
+    for (const written of toWrite) {
+        // A trade's sample is priced in rupees: said in the business's money.
+        const each = sample
+            ? {
+                  ...written,
+                  priceCents: samplePriceIn(written.priceCents, currency),
+              }
+            : written;
         const service = await tx.service.create({
             data: {
                 organizationId,
