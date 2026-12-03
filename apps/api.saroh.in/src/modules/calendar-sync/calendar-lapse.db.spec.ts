@@ -42,7 +42,12 @@ const tag = `${process.pid}x${Date.now() % 100000}`;
 let seq = 0;
 const uniq = (label: string) => `${label}-${tag}-${++seq}`;
 
-const flags = { isEnabled: jest.fn().mockResolvedValue(true) };
+// Push notifications have their own spec (`calendar-watch.db.spec.ts`).
+const flags = {
+    isEnabled: jest.fn((key: string) =>
+        Promise.resolve(key !== "GOOGLE_CALENDAR_PUSH"),
+    ),
+};
 let google: FakeGoogleCalendar;
 let lapses: CalendarLapseService;
 

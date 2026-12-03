@@ -37,6 +37,8 @@ const ALLOWED: Record<string, string> = {
 /** Provider callbacks: no browser origin from a test host ever reaches them. */
 const EXEMPT = [
     "POST public/billing/webhooks/:provider",
+    // Google's servers, when a watched calendar changes: always a 200.
+    "POST public/calendar/google/notifications",
     // Stripe's Back link (U7): a test host never makes a session to cancel,
     // as its create-intent routes are REFUSED.
     "POST public/payments/checkout/cancel",

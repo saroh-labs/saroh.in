@@ -248,6 +248,17 @@ export const FlagKey = {
      * `calendar-sync/calendar-busy.handler.ts`.
      */
     GOOGLE_CALENDAR: "GOOGLE_CALENDAR",
+    /**
+     * Google Calendar push notifications: Google tells Saroh when a
+     * person's calendar changes and their busy times are read at once,
+     * beside the 10-minute read. Only means anything where
+     * `GOOGLE_CALENDAR` is on. Off, Saroh opens no channel at Google, the
+     * notification address answers 200 and does nothing, and the next busy
+     * read closes any channel left open. Readers:
+     * `calendar-sync/calendar-busy.handler.ts`,
+     * `calendar-sync/calendar-watch.ts`.
+     */
+    GOOGLE_CALENDAR_PUSH: "GOOGLE_CALENDAR_PUSH",
 } as const;
 
 export type FlagKey = (typeof FlagKey)[keyof typeof FlagKey];
@@ -538,5 +549,15 @@ export const FLAG_METADATA: Record<FlagKey, FlagMetadata> = {
         reviewBy: "2027-06-30",
         removeWhen:
             "Google Calendar has been on for every business on every instance for a release with no need to switch it off, and the calendar-sync module no longer asks it.",
+    },
+    GOOGLE_CALENDAR_PUSH: {
+        shownAs: "Google Calendar instant busy times",
+        group: "feature",
+        purpose:
+            "Has Google tell Saroh the moment a connected person's calendar changes, so their busy times block slots within seconds instead of at the next 10-minute read. It only does anything where Google Calendar is on. Turn it on for Saroh's own test business first, once Google can reach the API's notification address. Off, Saroh asks Google for no notifications, ignores any that arrive, and busy times are read every 10 minutes as before.",
+        owner: "Owner",
+        reviewBy: "2027-06-30",
+        removeWhen:
+            "Instant busy times have been on for every business with Google Calendar on every instance for a release with no need to switch them off.",
     },
 };

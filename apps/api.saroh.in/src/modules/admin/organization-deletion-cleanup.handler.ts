@@ -13,6 +13,7 @@ import {
     onLegalHold,
     onLegalHoldLocked,
 } from "../organizations/legal-hold";
+import { businessDeleted } from "../organizations/member-leaving";
 import { OrganizationLifecycleStatus } from "../organizations/organization-lifecycle.policy";
 import { activeMandatesByProvider } from "../payments/provider-memberships";
 import { refundsOutstanding } from "../payments/refunds-outstanding";
@@ -174,7 +175,10 @@ export async function enqueueDeletionCleanup(
  *    Its own connections (`MerchantPaymentProvider`,
  *    `CommunicationProvider` for email and WhatsApp) and the storefronts'
  *    older ones (`StorePaymentConfig`, `IntegrationSecret`) — never while a
- *    customer is still owed a refund.
+ *    customer is still owed a refund. Its people's Google Calendar
+ *    connections are let go here too, refund or not (`businessDeleted`,
+ *    `CalendarReleaseService.releaseBusiness`): the memberships stay, so
+ *    nothing else would.
  *
  * **On legal hold it removes nothing** (DEC-122): a run that finds the
  * business held stands aside whole, notes it on the ledger and ends without
@@ -305,9 +309,16 @@ export class OrganizationDeletionCleanupHandler {
         await step("memberships", async () => ({
             mandatesLeftAtProvider: await this.readMandates(organizationId),
         }));
-        await step("keys", async () => ({
-            keysDeleted: await this.deleteKeys(organizationId),
-        }));
+        await step("keys", async () => {
+            // Its people's Google Calendar tokens are credentials too: let
+            // go first, so refunds still owed don't keep them. Asked again
+            // here, right before: a hold placed since this run began must
+            // stop it, because a grant revoked at Google can't be put back.
+            if (!(await onLegalHold(prisma, organizationId))) {
+                await businessDeleted(organizationId);
+            }
+            return { keysDeleted: await this.deleteKeys(organizationId) };
+        });
 
         const line = Object.entries(counts)
             .map(([k, v]) => `${k}=${v}`)

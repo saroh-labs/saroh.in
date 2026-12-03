@@ -172,6 +172,24 @@ export interface MeetSpace {
     access: MeetAccess | null;
 }
 
+/** A push channel to open on one calendar's events (`events.watch`). */
+export interface WatchInput {
+    /** Saroh's own id for it: unique in the Google project, 64 characters at most. */
+    channelId: string;
+    /** Sent back with every notification, so Saroh knows the caller is Google. */
+    token: string;
+    /** Where Google posts: HTTPS, with a certificate Google trusts. */
+    address: string;
+    /** How long to ask for. Google may give less. */
+    ttlSeconds: number;
+}
+
+export interface WatchResult {
+    /** Google's id for what is watched: stopping the channel needs it. */
+    resourceId: string;
+    expiresAt: Date;
+}
+
 export interface GoogleCalendarPort {
     consentUrl(input: ConsentInput): string;
     exchangeCode(code: string, redirectUri: string): Promise<Grant>;
@@ -240,6 +258,22 @@ export interface GoogleCalendarPort {
         calendarId: string,
         eventId: string,
     ): Promise<EventResult>;
+    /**
+     * Have Google tell `address` when this calendar's events change. The
+     * events scope reaches a calendar the person owns: `refused` or `gone`
+     * for one they don't. A notification says only that something changed.
+     */
+    watchEvents(
+        accessToken: string,
+        calendarId: string,
+        input: WatchInput,
+    ): Promise<WatchResult>;
+    /** Stop a channel. One already gone counts as done. */
+    stopChannel(
+        accessToken: string,
+        channelId: string,
+        resourceId: string,
+    ): Promise<void>;
     getMeetSpace(accessToken: string, meetCode: string): Promise<MeetSpace>;
     setMeetAccess(
         accessToken: string,

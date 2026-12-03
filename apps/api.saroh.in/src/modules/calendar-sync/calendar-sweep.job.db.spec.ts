@@ -228,3 +228,81 @@ describe("releasing a removed member's calendar (DEC-233)", () => {
         ).toBe(1);
     });
 });
+
+describe("a closed account and a deleted business let go too", () => {
+    const row = (id: string) =>
+        prisma.googleCalendarConnection.findUniqueOrThrow({ where: { id } });
+    const signsInWithGoogle = (userId: string) =>
+        prisma.account.create({
+            data: {
+                id: uniq("acc"),
+                accountId: uniq("sub"),
+                providerId: "google",
+                userId,
+            },
+        });
+
+    it("revokes for a closing account though it signs in with Google itself", async () => {
+        const c = await connected();
+        await signsInWithGoogle(c.userId);
+        const google = new FakeGoogleCalendar();
+        const releases = new CalendarReleaseService(google);
+        const { googleEmail } = await row(c.connectionId);
+        // Any other day their own sign-in keeps the grant.
+        expect(
+            await releases.lastUse(c.connectionId, googleEmail, c.userId),
+        ).toBe(false);
+
+        await releases.releaseAccount(c.userId);
+
+        expect(google.revoked).toEqual(["refresh-token"]);
+        expect(await row(c.connectionId)).toMatchObject({
+            status: "DISCONNECTED",
+            tokenCiphertext: null,
+        });
+    });
+
+    it("keeps the grant while someone else's account still uses that Google account", async () => {
+        const c = await connected();
+        const other = await connected();
+        const { googleEmail } = await row(c.connectionId);
+        await prisma.googleCalendarConnection.update({
+            where: { id: other.connectionId },
+            data: { googleEmail },
+        });
+        const google = new FakeGoogleCalendar();
+
+        await new CalendarReleaseService(google).releaseAccount(c.userId);
+
+        expect(google.revoked).toEqual([]);
+        expect((await row(c.connectionId)).status).toBe("DISCONNECTED");
+        expect((await row(other.connectionId)).status).toBe("CONNECTED");
+    });
+
+    it("never throws when Google refuses, and does nothing without Google", async () => {
+        const c = await connected();
+        await new CalendarReleaseService(null).releaseAccount(c.userId);
+        expect((await row(c.connectionId)).status).toBe("CONNECTED");
+
+        const google = new FakeGoogleCalendar().failNext("revoke", "retry");
+        await expect(
+            new CalendarReleaseService(google).releaseAccount(c.userId),
+        ).resolves.toBeUndefined();
+        expect((await row(c.connectionId)).status).toBe("DISCONNECTED");
+    });
+
+    it("lets go of every connection of a deleted business", async () => {
+        const c = await connected();
+        const google = new FakeGoogleCalendar();
+
+        await new CalendarReleaseService(google).releaseBusiness(
+            c.organizationId,
+        );
+
+        expect(google.revoked).toEqual(["refresh-token"]);
+        expect(await row(c.connectionId)).toMatchObject({
+            status: "DISCONNECTED",
+            tokenCiphertext: null,
+        });
+    });
+});

@@ -17,15 +17,15 @@ This page names no price, plan limit, date, host or private note: the
 repository is public. Values live in the admin console, on the host and in
 the operator's notes.
 
-| Feature          | saroh.in switch          | Release check key | App and API switches                                                         |
-| ---------------- | ------------------------ | ----------------- | ---------------------------------------------------------------------------- |
-| AI apps          | `NEXT_PUBLIC_AI_APPS`    | `ai-apps`         | `API_MCP` flag; `NEXT_PUBLIC_API_AREA` (app)                                 |
-| Share and posts  | `NEXT_PUBLIC_SOCIAL`     | `social`          | `SHARE_POSTS` (API env); `NEXT_PUBLIC_SHARE_POSTS` (app)                     |
-| Ask AI           | `NEXT_PUBLIC_ASK_AI`     | `ask-ai`          | Ask AI's own switches (plan 2026-11-13-001)                                  |
-| API and webhooks | `NEXT_PUBLIC_DEVELOPERS` | `developers`      | `API_SECRET`, `API_STOREFRONT`, `API_WEBHOOKS` flags; `NEXT_PUBLIC_API_AREA` |
-| Docs site        | `NEXT_PUBLIC_DOCS`       | `docs`            | none: says docs.saroh.in answers                                             |
-| Templates        | `NEXT_PUBLIC_TEMPLATES`  | `templates`       | `SITE_TEMPLATE_CHOICE` flag (DEC-135, DEC-216)                               |
-| Google Calendar  | none yet                 | none yet          | `GOOGLE_CALENDAR` flag (#1047, #1048); its app screens come next             |
+| Feature          | saroh.in switch          | Release check key | App and API switches                                                                      |
+| ---------------- | ------------------------ | ----------------- | ----------------------------------------------------------------------------------------- |
+| AI apps          | `NEXT_PUBLIC_AI_APPS`    | `ai-apps`         | `API_MCP` flag; `NEXT_PUBLIC_API_AREA` (app)                                              |
+| Share and posts  | `NEXT_PUBLIC_SOCIAL`     | `social`          | `SHARE_POSTS` (API env); `NEXT_PUBLIC_SHARE_POSTS` (app)                                  |
+| Ask AI           | `NEXT_PUBLIC_ASK_AI`     | `ask-ai`          | Ask AI's own switches (plan 2026-11-13-001)                                               |
+| API and webhooks | `NEXT_PUBLIC_DEVELOPERS` | `developers`      | `API_SECRET`, `API_STOREFRONT`, `API_WEBHOOKS` flags; `NEXT_PUBLIC_API_AREA`              |
+| Docs site        | `NEXT_PUBLIC_DOCS`       | `docs`            | none: says docs.saroh.in answers                                                          |
+| Templates        | `NEXT_PUBLIC_TEMPLATES`  | `templates`       | `SITE_TEMPLATE_CHOICE` flag (DEC-135, DEC-216)                                            |
+| Google Calendar  | none yet                 | none yet          | `GOOGLE_CALENDAR` flag (#1047, #1048), then `GOOGLE_CALENDAR_PUSH` for instant busy times |
 
 ## The release check
 

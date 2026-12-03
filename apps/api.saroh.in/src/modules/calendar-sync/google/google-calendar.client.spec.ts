@@ -455,6 +455,73 @@ describe("busy reads and guest limits (GC-01, GC-04, GC-09, GC-10, GC-12)", () =
     });
 });
 
+describe("push channels", () => {
+    const input = {
+        channelId: "0b1c2d3e-0000-4000-8000-000000000001",
+        token: "channel-token",
+        address: "https://api.example.com/public/calendar/google/notifications",
+        ttlSeconds: 604_800,
+    };
+
+    it("opens a web_hook channel on the calendar's events and reads Google's answer", async () => {
+        const { fetch: f, calls } = fetchOf(
+            json(200, { resourceId: "res-1", expiration: "1800000000000" }),
+        );
+        await expect(
+            client(f).watchEvents("at", "me@example.com", input),
+        ).resolves.toEqual({
+            resourceId: "res-1",
+            expiresAt: new Date(1_800_000_000_000),
+        });
+        expect(calls[0].url).toBe(
+            "https://www.googleapis.com/calendar/v3/calendars/me%40example.com/events/watch",
+        );
+        expect(calls[0].init.method).toBe("POST");
+        expect(JSON.parse(String(calls[0].init.body))).toEqual({
+            id: input.channelId,
+            type: "web_hook",
+            address: input.address,
+            token: "channel-token",
+            params: { ttl: "604800" },
+        });
+    });
+
+    it("reads a calendar that isn't the person's as refused or gone, and no channel as retry", async () => {
+        const { fetch: f } = fetchOf(
+            json(403, { error: { errors: [{ reason: "forbidden" }] } }),
+            json(404, { error: { errors: [{ reason: "notFound" }] } }),
+            json(200, {}),
+        );
+        const c = client(f);
+        for (const kind of ["refused", "gone", "retry"]) {
+            await expect(
+                c.watchEvents("at", "primary", input),
+            ).rejects.toMatchObject({ kind });
+        }
+    });
+
+    it("stops a channel by its id and resource, and counts one already gone as done", async () => {
+        const { fetch: f, calls } = fetchOf(
+            new Response(null, { status: 204 }),
+            json(404, { error: { errors: [{ reason: "notFound" }] } }),
+            json(500, {}),
+        );
+        const c = client(f);
+        await c.stopChannel("at", input.channelId, "res-1");
+        await c.stopChannel("at", input.channelId, "res-1");
+        expect(calls[0].url).toBe(
+            "https://www.googleapis.com/calendar/v3/channels/stop",
+        );
+        expect(JSON.parse(String(calls[0].init.body))).toEqual({
+            id: input.channelId,
+            resourceId: "res-1",
+        });
+        await expect(
+            c.stopChannel("at", input.channelId, "res-1"),
+        ).rejects.toMatchObject({ kind: "retry" });
+    });
+});
+
 describe("FakeGoogleCalendar", () => {
     it("keeps events in memory, and fails when told to", async () => {
         const fake = new FakeGoogleCalendar();

@@ -864,6 +864,49 @@ What the review (GC-01 to GC-18) settled:
   before the service's typed link, in the booker's answer
   (`toPublicBooking`) and the team's booking page (`joinLink`).
 
+### Google Calendar: push notifications — **Current**, dark (`GOOGLE_CALENDAR_PUSH`)
+
+Google tells Saroh when a watched calendar changes and the connection's
+busy times are read at once (`calendar-watch.ts`,
+`calendar-notify.controller.ts`). Off by default, and it only means
+anything where `GOOGLE_CALENDAR` is on. Off: no `events.watch` call, the
+address answers 200 and does nothing, and the next busy read stops any
+channel left open.
+
+- **A notification means "read now".** It has no body and Google says some
+  are lost, so it only brings the connection's one waiting `calendar.busy`
+  run forward (`scheduleBusy`): a burst is one read. No sync tokens. The
+  10-minute read is unchanged and stays the net.
+- **One channel per checked calendar the person owns**
+  (`GoogleCalendarChannel`, keyed by connection and calendar, since choosing
+  calendars makes the link rows afresh). `calendar.events.owned` can watch
+  only an owned calendar, and Google has no watch for free/busy: a shared
+  calendar, or a grant without the events scope, stays on the 10-minute
+  read. Google's refusal is kept as a row with no `resourceId` and asked
+  again in a week.
+- **The busy read keeps channels in step** (`reconcileWatches`), with the
+  access token it already holds, so the hourly sweep still calls Google
+  never. It opens what is missing, and a day before a channel ends (they
+  last a week at most, and Google has no renewal) opens a new one, then
+  stops the old. A calendar no longer checked, the flag off, a pause, a
+  disconnect: stopped at Google and the row deleted (`stopWatches`). A
+  lapse has no token to stop with: the rows go, and the channel ends by
+  itself within the week.
+- **Google is known by the channel's token.** Each channel has a random
+  token, sent to Google once and stored only as a SHA-256 hash, compared in
+  constant time. `POST /public/calendar/google/notifications` has no guard,
+  reads three headers (`X-Goog-Channel-ID`, `X-Goog-Channel-Token`,
+  `X-Goog-Resource-State`), logs none of them, ignores `sync`, and is
+  limited per caller.
+- **Always an empty 200.** Google's guide counts 200, 201, 202, 204 and 102
+  as received, retries only 500, 502, 503 and 504, and names no answer that
+  closes a channel. So an unknown channel gets 200 too (nothing to gain
+  from an error, and it says nothing about which channels exist), and a
+  failure inside is logged, never a 5xx.
+- **The address is the edition's API** (`apiBase(edition)`, as the consent's
+  redirect): HTTPS with a certificate Google trusts, and reachable by
+  Google's servers without a browser check in front of it.
+
 ## Media storage — **Current**
 
 R2 buckets in the Saroh labs Cloudflare account, each with its own Object

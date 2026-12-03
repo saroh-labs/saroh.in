@@ -87,6 +87,16 @@ async function businessWithRows(name: string) {
             endAt: new Date(startAt.getTime() + 3_600_000),
         },
     });
+    const channel = await prisma.googleCalendarChannel.create({
+        data: {
+            organizationId,
+            connectionId: connection.id,
+            calendarId: "primary",
+            channelId: uniq("chan"),
+            tokenHash: "0".repeat(64),
+            expiresAt: new Date(startAt.getTime() + 86_400_000),
+        },
+    });
     return {
         orgId: organizationId,
         userId: user.id,
@@ -95,6 +105,7 @@ async function businessWithRows(name: string) {
         linkId: link.id,
         eventId: event.id,
         busyId: busy.id,
+        channelId: channel.id,
     };
 }
 
@@ -105,6 +116,7 @@ const tables: [string, (r: Rows) => string][] = [
     ["googleCalendarLink", (r) => r.linkId],
     ["googleCalendarEvent", (r) => r.eventId],
     ["googleCalendarBusy", (r) => r.busyId],
+    ["googleCalendarChannel", (r) => r.channelId],
 ];
 
 type Delegate = {

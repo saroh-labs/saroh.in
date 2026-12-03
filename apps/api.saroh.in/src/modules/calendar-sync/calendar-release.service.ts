@@ -1,8 +1,9 @@
 import { Inject, Injectable, Logger, Optional } from "@nestjs/common";
-import { outsideOrgContext, prisma } from "@saroh/database";
+import { outsideOrgContext, prisma, runInOrgContext } from "@saroh/database";
 
 import type { SealedConnection } from "./calendar-access";
 import { openRefreshToken, SEALED_CONNECTION } from "./calendar-access";
+import { stopWatches } from "./calendar-watch";
 import type { GoogleCalendarPort } from "./google/google-calendar.port";
 import { GOOGLE_CALENDAR, isGoogleError } from "./google/google-calendar.port";
 import { sealedToken } from "./sealing";
@@ -20,6 +21,9 @@ import { sealedToken } from "./sealing";
  *   Google account connected again picks them back up by their ids, Meet
  *   links and all. Its busy times go at once. The hourly sweep deletes the
  *   row after `GOOGLE_CALENDAR_DISCONNECTED_KEEP_DAYS` (30) days.
+ * - **A deleted business and a closed account let go the same way**
+ *   (`releaseBusiness`, `releaseAccount`): neither removes a membership
+ *   through the team screen, so nothing else would tell Google.
  * - **Google's grant is revoked only at its last use.** Revoking one token
  *   removes the whole grant for Saroh's Google client (Google's docs), so
  *   it would also stop the same Google account connected in another
@@ -62,12 +66,63 @@ export class CalendarReleaseService {
     }
 
     /**
+     * Every Google account connected in a deleted business, from its
+     * clean-up job. Google failing is logged and passed over (`revoke`); a
+     * database failure throws, so the clean-up's step is tried again.
+     */
+    async releaseBusiness(organizationId: string): Promise<void> {
+        const rows = await prisma.googleCalendarConnection.findMany({
+            where: { organizationId, status: { not: "DISCONNECTED" } },
+            select: { id: true },
+        });
+        for (const row of rows) await this.release(organizationId, row.id);
+    }
+
+    /**
+     * Every Google account of a person closing their Saroh account, in
+     * every business, before the rows go with their memberships. Never
+     * throws: an account's deletion is not refused over a calendar. Without
+     * Google there is nobody to tell, and the rows go by cascade anyway.
+     */
+    async releaseAccount(userId: string): Promise<void> {
+        if (!this.google) return;
+        try {
+            const rows = await outsideOrgContext(() =>
+                prisma.googleCalendarConnection.findMany({
+                    where: {
+                        membership: { userId },
+                        status: { not: "DISCONNECTED" },
+                    },
+                    select: { id: true, organizationId: true },
+                }),
+            );
+            for (const row of rows) {
+                try {
+                    await runInOrgContext(row.organizationId, () =>
+                        this.release(row.organizationId, row.id, true),
+                    );
+                } catch (error) {
+                    this.logger.warn(
+                        `google_calendar_release_failed connection=${row.id} reason=${reasonOf(error)}`,
+                    );
+                }
+            }
+        } catch (error) {
+            this.logger.warn(
+                `google_calendar_release_failed connection=none reason=${reasonOf(error)}`,
+            );
+        }
+    }
+
+    /**
      * Revoke when it's the last use, drop the token and busy times, and
      * keep the row as DISCONNECTED. Answers how many upcoming events stay.
+     * `accountClosing`: the person's Saroh account is being deleted.
      */
     async release(
         organizationId: string,
         connectionId: string,
+        accountClosing = false,
     ): Promise<number> {
         const connection = await prisma.googleCalendarConnection.findFirst({
             where: { id: connectionId, organizationId },
@@ -78,12 +133,15 @@ export class CalendarReleaseService {
             },
         });
         if (!connection || connection.status === "DISCONNECTED") return 0;
+        // Google stops calling, while the token can still say so.
+        await stopWatches(this.google, connection);
         if (
             sealedToken(connection) &&
             (await this.lastUse(
                 connection.id,
                 connection.googleEmail,
                 connection.membership.userId,
+                accountClosing,
             ))
         ) {
             await this.revoke(connection);
@@ -144,11 +202,16 @@ export class CalendarReleaseService {
      * connected connection reaches it, in any business, and nobody signs in
      * with Google as this person or this address. Read across businesses,
      * outside the request's own.
+     *
+     * `accountClosing`: this person's Saroh account is being deleted, so
+     * their own Google sign-in goes with it and doesn't count. Someone
+     * else's account signing in as that address still does.
      */
     async lastUse(
         connectionId: string,
         googleEmail: string,
         userId: string,
+        accountClosing = false,
     ): Promise<boolean> {
         const email = googleEmail.trim();
         const [elsewhere, signIn] = await outsideOrgContext(() =>
@@ -163,8 +226,9 @@ export class CalendarReleaseService {
                 prisma.account.count({
                     where: {
                         providerId: "google",
+                        ...(accountClosing ? { userId: { not: userId } } : {}),
                         OR: [
-                            { userId },
+                            ...(accountClosing ? [] : [{ userId }]),
                             {
                                 user: {
                                     email: {

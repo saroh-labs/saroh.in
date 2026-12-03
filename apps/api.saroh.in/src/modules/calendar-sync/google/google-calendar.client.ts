@@ -12,6 +12,8 @@ import type {
     Grant,
     MeetAccess,
     MeetSpace,
+    WatchInput,
+    WatchResult,
 } from "./google-calendar.port";
 import { CONSENT_SCOPES, GoogleCalendarError } from "./google-calendar.port";
 
@@ -400,6 +402,58 @@ export class GoogleCalendarClient implements GoogleCalendarPort {
                 "event get",
             ),
         );
+    }
+
+    async watchEvents(
+        accessToken: string,
+        calendarId: string,
+        input: WatchInput,
+    ): Promise<WatchResult> {
+        const body = await this.json<{
+            resourceId?: string;
+            expiration?: string;
+        }>(
+            `${CALENDAR}/calendars/${encodeURIComponent(calendarId)}/events/watch`,
+            accessToken,
+            {
+                method: "POST",
+                body: JSON.stringify({
+                    id: input.channelId,
+                    type: "web_hook",
+                    address: input.address,
+                    token: input.token,
+                    params: { ttl: String(input.ttlSeconds) },
+                }),
+            },
+            "events watch",
+        );
+        // Milliseconds since 1970, as a string.
+        const expiresAt = new Date(Number(body.expiration));
+        if (!body.resourceId || Number.isNaN(expiresAt.getTime())) {
+            throw new GoogleCalendarError(
+                "retry",
+                "events watch gave no channel",
+            );
+        }
+        return { resourceId: body.resourceId, expiresAt };
+    }
+
+    async stopChannel(
+        accessToken: string,
+        channelId: string,
+        resourceId: string,
+    ): Promise<void> {
+        const res = await this.call(`${CALENDAR}/channels/stop`, {
+            method: "POST",
+            headers: authJson(accessToken),
+            body: JSON.stringify({ id: channelId, resourceId }),
+        });
+        // 404: expired or stopped already, which is the point.
+        if (res.ok || res.status === 404) {
+            await res.body?.cancel();
+            return;
+        }
+        throw await errorOf(res, "channel stop");
     }
 
     async getMeetSpace(

@@ -11,6 +11,7 @@ import {
     scheduleBusy,
 } from "./calendar-jobs";
 import { CalendarLapseService } from "./calendar-lapse.service";
+import { reconcileWatches, stopWatches } from "./calendar-watch";
 import { eventIdFor } from "./event-shape";
 import type {
     BusyInterval,
@@ -50,6 +51,10 @@ export const BUSY_AHEAD_MS = 60 * 86_400_000;
  * a disconnected or paused one (`calendar-allowed.ts`) ends it too, and
  * its busy times go; the daily sweep, connecting again or reading the
  * status starts it again.
+ *
+ * With `GOOGLE_CALENDAR_PUSH` on, Google also calls when a watched
+ * calendar changes and this run is brought forward (`calendar-watch.ts`).
+ * Each read keeps those channels in step; the 10-minute run stays as it is.
  */
 @Injectable()
 export class CalendarBusyHandler {
@@ -117,7 +122,9 @@ export class CalendarBusyHandler {
                 connectionId,
             )
         ) {
-            // Paused: its busy times stop blocking now, not in two hours.
+            // Paused: Google stops calling, and its busy times stop
+            // blocking now, not in two hours.
+            await stopWatches(google, connection);
             await prisma.googleCalendarBusy.deleteMany({
                 where: { connectionId },
             });
@@ -153,11 +160,32 @@ export class CalendarBusyHandler {
                         // holidays or other public calendar, or one unshared
                         // since) must not stop the person's other calendars.
                         if (!isGoogleError(error, "gone")) throw error;
-                        this.logger.warn(
-                            `google_calendar_busy_calendar_skipped connection=${connectionId} reason=${error.detail}`,
-                        );
+                        const line = `google_calendar_busy_calendar_skipped connection=${connectionId} reason=${error.detail}`;
+                        // Free/busy's own `notFound` repeats on every run
+                        // for such a calendar: not a WARN each ten minutes.
+                        if (error.detail.endsWith(" notFound")) {
+                            this.logger.debug(line);
+                        } else {
+                            this.logger.warn(line);
+                        }
                     }
                 }
+                // Google's push channels, kept in step while the access
+                // token is in hand (`calendar-watch.ts`): none while the
+                // flag is off, or without the events scope.
+                const push =
+                    parts.events &&
+                    (await this.flags.isEnabled(
+                        "GOOGLE_CALENDAR_PUSH",
+                        organizationId,
+                    ));
+                await reconcileWatches(
+                    google,
+                    access,
+                    connection,
+                    push ? ids : [],
+                    now,
+                );
             } catch (error) {
                 if (isGoogleError(error, "lapsed")) return false;
                 if (!isGoogleError(error)) throw error;
@@ -171,6 +199,9 @@ export class CalendarBusyHandler {
                 });
                 return true;
             }
+        } else {
+            // No calendar is checked now: nothing is left to watch.
+            await stopWatches(google, connection);
         }
         await prisma.$transaction(async (tx) => {
             await tx.googleCalendarBusy.deleteMany({ where: { connectionId } });

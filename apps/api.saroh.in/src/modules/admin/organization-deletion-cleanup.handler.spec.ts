@@ -30,6 +30,7 @@ import { prisma } from "@saroh/database";
 
 import type { DeletedBusinessBilling } from "../billing/business-closing";
 import type { DomainsService } from "../domains/domains.service";
+import { setClosingHooks } from "../organizations/member-leaving";
 import { activeMandatesByProvider } from "../payments/provider-memberships";
 import { refundsOutstanding } from "../payments/refunds-outstanding";
 import {
@@ -142,6 +143,25 @@ describe("OrganizationDeletionCleanupHandler (#921)", () => {
         });
         expect(billing.end).toHaveBeenCalledWith("org_1");
         expect(domains.releaseForDeletedBusiness).toHaveBeenCalledWith("org_1");
+    });
+
+    it("lets go of its people's Google Calendar with the keys, never on legal hold", async () => {
+        const hooks = { businessDeleted: jest.fn(), accountClosing: jest.fn() };
+        setClosingHooks(hooks);
+        try {
+            await build().handler.run("org_1", "job_1");
+            expect(hooks.businessDeleted).toHaveBeenCalledWith("org_1");
+
+            hooks.businessDeleted.mockClear();
+            readOrg.mockResolvedValue({
+                lifecycleStatus: "DELETED_RETAINED",
+                legalHoldAt: new Date(),
+            });
+            await build().handler.run("org_1", "job_1");
+            expect(hooks.businessDeleted).not.toHaveBeenCalled();
+        } finally {
+            setClosingHooks(null);
+        }
     });
 
     it("keeps the business's files: no step removes media (DEC-122)", () => {

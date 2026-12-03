@@ -989,6 +989,10 @@ bg_step blocks pnpm run check:blocks
 bg_step site-motion pnpm run check:site-motion
 bg_step cycles pnpm run check:cycles
 bg_step private-terms-test pnpm run check:private-terms
+# The lists every public route must be on. They read the controllers from
+# disk, so `--changedSince` never picks them for a new controller: a new
+# public address passed the quick gate and failed CI (3 Dec 2026).
+bg_step route-lists pnpm run check:route-lists
 bg_step e2e-covers pnpm run check:e2e-covers
 bg_step merchant-site-tracking pnpm run check:merchant-site-tracking
 bg_step migration-ids pnpm run check:migration-ids

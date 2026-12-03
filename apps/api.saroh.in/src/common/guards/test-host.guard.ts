@@ -52,9 +52,10 @@ export interface TestHostWriteGuardOptions {
  * What always passes:
  *  - GET, HEAD and OPTIONS;
  *  - anything outside `/public/`;
- *  - provider webhooks and the checkout return (`/public/webhooks`,
- *    `/public/billing/webhooks`, `/public/payments`), which carry no
- *    browser origin from a test host;
+ *  - provider webhooks, the checkout return and Google Calendar's
+ *    notifications (`/public/webhooks`, `/public/billing/webhooks`,
+ *    `/public/payments`, `/public/calendar/google/notifications`), which
+ *    carry no browser origin from a test host;
  *  - a route marked `@AllowOnTestRelease()`, for read-shaped POSTs.
  *
  * `test-host-routes.spec.ts` lists every public write, so a new one is
@@ -73,6 +74,8 @@ export class TestHostWriteGuard implements CanActivate {
         `/${WEBHOOK_ROUTE}`,
         "/public/billing/webhooks",
         "/public/payments",
+        // Google's own servers, on a calendar change: always answered 200.
+        "/public/calendar/google/notifications",
     ] as const;
 
     constructor(
