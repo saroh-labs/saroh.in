@@ -22,7 +22,7 @@ type Joined = { name: string | null; email: string | null } | null;
 /** A detail as the alert says it; an empty one is "not given". */
 const given = (value: string | null | undefined): string => {
     const text = value?.trim();
-    return text ? text : "not given";
+    return text === undefined || text === "" ? "not given" : text;
 };
 
 const whoJoined = (userId: string): Promise<Joined> =>
