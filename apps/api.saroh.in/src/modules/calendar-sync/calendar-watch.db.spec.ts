@@ -17,7 +17,12 @@ import { CalendarBusyHandler } from "./calendar-busy.handler";
 import { CALENDAR_BUSY_TYPE, scheduleBusy } from "./calendar-jobs";
 import { CalendarLapseService } from "./calendar-lapse.service";
 import { CalendarReleaseService } from "./calendar-release.service";
-import { googleNotified, NOTIFY_PATH, RENEW_BEFORE_MS } from "./calendar-watch";
+import {
+    googleNotified,
+    MIN_READ_GAP_MS,
+    NOTIFY_PATH,
+    RENEW_BEFORE_MS,
+} from "./calendar-watch";
 import { FakeGoogleCalendar } from "./google/fake-google-calendar";
 import { SCOPES } from "./google/google-calendar.port";
 import { sealToken, tokenColumns } from "./sealing";
@@ -330,7 +335,7 @@ describe("a connection that stops syncing", () => {
 });
 
 describe("notifications from Google", () => {
-    it("leave exactly one read waiting, now, however many arrive", async () => {
+    it("leave exactly one read waiting, within a minute, however many arrive", async () => {
         const c = await connected();
         await read(c);
         const [channel] = [...google.channels.values()];
@@ -353,7 +358,11 @@ describe("notifications from Google", () => {
         expect(results).toEqual(["queued", "queued", "queued"]);
         const jobs = await waiting(c);
         expect(jobs).toHaveLength(1);
-        expect(jobs[0].runAt.getTime()).toBeLessThanOrEqual(Date.now());
+        // Brought forward from ten minutes on, to no sooner than a minute
+        // after the read just made (`MIN_READ_GAP_MS`).
+        expect(jobs[0].runAt.getTime()).toBeLessThanOrEqual(
+            Date.now() + MIN_READ_GAP_MS,
+        );
     });
 
     it("queue nothing for the sync message or a wrong token", async () => {
