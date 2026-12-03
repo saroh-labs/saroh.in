@@ -208,7 +208,12 @@ export async function googleNotified(
     if (!n.token || n.token.length > 256) return "ignored";
     const row = await prisma.googleCalendarChannel.findUnique({
         where: { channelId: n.channelId },
-        select: { organizationId: true, connectionId: true, tokenHash: true },
+        select: {
+            organizationId: true,
+            connectionId: true,
+            tokenHash: true,
+            connection: { select: { busyRefreshedAt: true } },
+        },
     });
     // An unknown channel pays for the same compare as a known one.
     if (!tokenMatches(n.token, row?.tokenHash ?? NO_HASH) || !row) {
@@ -218,9 +223,17 @@ export async function googleNotified(
     if (!(await flags.isEnabled("GOOGLE_CALENDAR_PUSH", row.organizationId))) {
         return "ignored";
     }
-    await scheduleBusy(row.organizationId, row.connectionId, new Date());
+    // Never sooner than a minute after the last read: someone changing an
+    // event over and over (each change is a notification) gets one read a
+    // minute, not a read per change on Saroh's shared Google quota.
+    const last = row.connection.busyRefreshedAt?.getTime() ?? 0;
+    const runAt = new Date(Math.max(Date.now(), last + MIN_READ_GAP_MS));
+    await scheduleBusy(row.organizationId, row.connectionId, runAt);
     return "queued";
 }
+
+/** The least time between two reads a notification asks for. */
+export const MIN_READ_GAP_MS = 60_000;
 
 const NO_HASH = "0".repeat(64);
 

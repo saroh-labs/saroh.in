@@ -24,6 +24,7 @@ const row = {
     organizationId: "org_1",
     connectionId: "conn_1",
     tokenHash: hash("right-token"),
+    connection: { busyRefreshedAt: null as Date | null },
 };
 const on = { isEnabled: jest.fn().mockResolvedValue(true) };
 const off = { isEnabled: jest.fn().mockResolvedValue(false) };
@@ -68,6 +69,19 @@ describe("a notification from Google", () => {
             "GOOGLE_CALENDAR_PUSH",
             "org_1",
         );
+    });
+
+    it("waits a minute after the last read, so a change a second is one read a minute", async () => {
+        const lastRead = new Date(Date.now() - 5_000);
+        findUnique.mockResolvedValueOnce({
+            ...row,
+            connection: { busyRefreshedAt: lastRead },
+        });
+        await googleNotified(from("exists"), on);
+        const runAt = (
+            scheduleBusy.mock.calls.at(-1) as [string, string, Date]
+        )[2];
+        expect(runAt.getTime()).toBe(lastRead.getTime() + 60_000);
     });
 
     it("reads now for not_exists too", async () => {

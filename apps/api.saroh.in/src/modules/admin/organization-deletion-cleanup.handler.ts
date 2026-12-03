@@ -311,8 +311,12 @@ export class OrganizationDeletionCleanupHandler {
         }));
         await step("keys", async () => {
             // Its people's Google Calendar tokens are credentials too: let
-            // go first, so refunds still owed don't keep them.
-            await businessDeleted(organizationId);
+            // go first, so refunds still owed don't keep them. Asked again
+            // here, right before: a hold placed since this run began must
+            // stop it, because a grant revoked at Google can't be put back.
+            if (!(await onLegalHold(prisma, organizationId))) {
+                await businessDeleted(organizationId);
+            }
             return { keysDeleted: await this.deleteKeys(organizationId) };
         });
 
