@@ -155,15 +155,23 @@ function offerCard(
     let then: string;
     let lead = "";
     let head: string | undefined;
+    // What the year's card charges: its "about a month" is this over 12.
+    let yearCharge = regularYear;
     if (yearly) {
         const offerYear =
             entry?.yearlyPaise !== undefined ? taxed(entry.yearlyPaise) : null;
         const off = offerYear !== null && offerYear < regularYear;
-        price = money(off ? offerYear : regularYear);
+        if (off) yearCharge = offerYear;
+        price = money(yearCharge);
         was = off ? money(regularYear) : undefined;
         then = off
             ? `Year 2: ${money(regularYear)}${after}`
             : `Pay ${catalog.yearly.paid} months, get 12`;
+        // The switch's "save up to N%" is the best of these (yearlyLabel).
+        const pct = Math.floor(
+            (100 * (12 * monthly - yearCharge)) / (12 * monthly),
+        );
+        if (pct > 0) lead = `Save ${pct}%`;
     } else {
         const offerMonth = entry ? taxed(entry.monthlyPaise) : null;
         const off = offerMonth !== null && offerMonth < monthly;
@@ -190,7 +198,7 @@ function offerCard(
         then: then || undefined,
         per: yearly ? "a year, paid once" : `a month${after}`,
         sub: yearly
-            ? `About ${money(monthlyEquivalentPaise(regularYear))} a month${after}`
+            ? `About ${money(monthlyEquivalentPaise(yearCharge))} a month${after}`
             : "",
         cta: {
             plan: p.id,
