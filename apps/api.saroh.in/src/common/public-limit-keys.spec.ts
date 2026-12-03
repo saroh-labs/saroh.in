@@ -11,6 +11,8 @@ import { join, relative } from "node:path";
  * with who calls it. A route saroh.app's server calls never belongs here.
  */
 const BROWSER_ONLY: Record<string, string> = {
+    "POST public/calendar/google/notifications":
+        "Google's servers call it, never a visitor through a site's relay",
     "POST public/orders/:orderId/payment-intent":
         "site-blocks checkout, from the visitor's browser",
     "GET public/orders/:orderId/receipt": "the visitor's browser after paying",

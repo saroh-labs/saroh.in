@@ -25,6 +25,8 @@ export const MERCHANT_API_ROUTES = [
 export const NOT_ON_MERCHANT_API = [
     "public/billing",
     "public/business-reports",
+    // Google's calendar change notices come to Saroh's own API address.
+    "public/calendar",
     "public/contact-messages",
     "public/downloads",
     "public/funnel",

@@ -109,5 +109,12 @@ export async function markLapsed(
             tokenAuthTag: null,
         },
     });
+    if (count === 1) {
+        // Its push channels can't be stopped at Google without a token:
+        // they end by themselves, and their notifications find no row.
+        await prisma.googleCalendarChannel.deleteMany({
+            where: { connectionId },
+        });
+    }
     return count === 1;
 }

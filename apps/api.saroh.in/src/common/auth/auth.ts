@@ -10,6 +10,7 @@ import { renewPhoneOnEmailSignIn } from "../../modules/account-phone/phone-fresh
 import { signedUp } from "../../modules/analytics/product-milestones";
 import { noticeProfilesOfDeletedOwnerInTx } from "../../modules/billing/billing-profile-owner";
 import { oauthGate } from "../../modules/mcp/oauth-gate";
+import { accountClosing } from "../../modules/organizations/member-leaving";
 import { authLimitStorage } from "../../modules/rate-limits/auth-limit-storage";
 import { sharedRedis } from "../../modules/rate-limits/redis-client";
 import {
@@ -64,7 +65,10 @@ const authServices: Parameters<typeof createAuth>[0] = {
     // An account deleted with billing profiles (DEC-167): each business
     // billed to one, or with a payment on one, is raised for an operator.
     // Never refuses the deletion (`@saroh/auth` swallows a failure).
+    // Their Google Calendar connections are let go first, outside any
+    // transaction (it calls Google); that never throws.
     onUserDeleting: async ({ id }) => {
+        await accountClosing(id);
         await prisma.$transaction((tx) =>
             noticeProfilesOfDeletedOwnerInTx(tx, deletionLogger, id),
         );

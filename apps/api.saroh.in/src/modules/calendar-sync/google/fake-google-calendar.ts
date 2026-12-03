@@ -10,6 +10,8 @@ import type {
     Grant,
     MeetAccess,
     MeetSpace,
+    WatchInput,
+    WatchResult,
 } from "./google-calendar.port";
 import { GoogleCalendarError, SCOPES } from "./google-calendar.port";
 
@@ -42,6 +44,8 @@ export class FakeGoogleCalendar implements GoogleCalendarPort {
     readonly notOwned = new Set<string>();
     readonly spaces = new Map<string, MeetAccess>();
     readonly revoked: string[] = [];
+    /** Open push channels, by Saroh's channel id. */
+    readonly channels = new Map<string, WatchInput & { calendarId: string }>();
     readonly calls: Op[] = [];
     calendars: GoogleCalendarEntry[] = [
         { id: "primary-cal", name: "Meera", primary: true, canWrite: true },
@@ -238,6 +242,32 @@ export class FakeGoogleCalendar implements GoogleCalendarPort {
             const event = this.events.get(calendarId)?.get(eventId);
             if (!event) throw new GoogleCalendarError("gone", "event get 404");
             return this.resultOf(eventId, event.meetCode);
+        });
+    }
+
+    watchEvents(
+        _accessToken: string,
+        calendarId: string,
+        input: WatchInput,
+    ): Promise<WatchResult> {
+        return this.answer("watchEvents", () => {
+            if (this.notOwned.has(calendarId)) {
+                throw new GoogleCalendarError(
+                    "refused",
+                    "events watch 403 forbidden",
+                );
+            }
+            this.channels.set(input.channelId, { calendarId, ...input });
+            return {
+                resourceId: `res-${calendarId}`,
+                expiresAt: new Date(Date.now() + input.ttlSeconds * 1000),
+            };
+        });
+    }
+
+    stopChannel(_accessToken: string, channelId: string): Promise<void> {
+        return this.answer("stopChannel", () => {
+            this.channels.delete(channelId);
         });
     }
 
