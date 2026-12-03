@@ -123,6 +123,9 @@ const ASKS: Record<string, How> = {
     "POST public/waitlist": { exempt: "Saroh's own launch waitlist" },
     // Provider callbacks: a demo connects no provider.
     "POST public/billing/webhooks/:provider": { exempt: "Saroh's billing" },
+    "POST public/calendar/google/notifications": {
+        exempt: "Google's calendar change notices",
+    },
     "POST public/payments/return": { exempt: "a provider's redirect" },
     "POST public/payments/checkout/cancel": {
         exempt: "Stripe's Back link; a demo never starts a session to close",

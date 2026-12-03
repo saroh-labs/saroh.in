@@ -7685,3 +7685,10 @@ object doesn't prove the read carries the field.
 **Cause**: the test database's own checkpoints. Every spec file ends by truncating every table, which makes thousands of new files, and a timed checkpoint then synced 130,000 to 270,000 of them for two to three minutes. Both failures fell inside one (the Postgres log at the end of each job shows it): the truncate hit its 30 s statement limit, or the next file's first transaction waited past its limit.
 **Fix**: CI's integration database runs with no durability (`fsync`, `synchronous_commit` and `full_page_writes` off) and no checkpoint inside a run (`checkpoint_timeout` 1 h), set by `ALTER SYSTEM` and a reload before the tests.
 **Rule**: a database test that fails on a wait, on a different file each run, is the database's doing: read the Postgres log before the spec. A throwaway test database never needs durability.
+
+## A new public route passed the quick gate and failed CI's unit tests (3 Dec 2026)
+
+**Symptom**: `POST public/calendar/google/notifications` went up with a green `pnpm prepush`, and CI's Unit tests failed three specs.
+**Cause**: every public route must be entered in three lists: `MERCHANT_API_ROUTES` or `NOT_ON_MERCHANT_API` (`common/merchant-api.ts`), `ASKS` in `organizations/demo-routes.spec.ts`, and, when it limits by the caller's address, `BROWSER_ONLY` in `common/public-limit-keys.spec.ts`. Those specs read the controllers from disk, so the quick gate's `--changedSince` run never selects them for a new controller.
+**Fix**: the route is on all three, and the quick gate runs the three specs every time (`check:route-lists`).
+**Rule**: a new `public/...` route goes on the three lists in the same commit.
