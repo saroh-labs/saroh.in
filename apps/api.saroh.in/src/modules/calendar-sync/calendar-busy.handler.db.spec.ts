@@ -332,7 +332,12 @@ describe("calendar.busy", () => {
         try {
             await handler.handle(job(c.organizationId, c.connectionId));
 
-            expect(warn).not.toHaveBeenCalled();
+            // Other warnings (an unset flag row) are none of this test's.
+            expect(warn).not.toHaveBeenCalledWith(
+                expect.stringContaining(
+                    "google_calendar_busy_calendar_skipped",
+                ),
+            );
             expect(debug).toHaveBeenCalledWith(
                 expect.stringContaining(
                     "google_calendar_busy_calendar_skipped",
