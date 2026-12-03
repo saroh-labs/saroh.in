@@ -520,6 +520,23 @@ const envSchema = z.object({
                     .every((a) => z.email().safeParse(a).success),
             "a comma list of email addresses",
         ),
+    // Who is told by email that someone made an account: a comma list of
+    // addresses, set on the host by the owner and never committed (the
+    // repository is public and these are Saroh's own inboxes). Unset: no
+    // email, and nothing else changes.
+    SAROH_SIGNUP_ALERT_EMAILS: z
+        .string()
+        .optional()
+        .refine(
+            (v) =>
+                v === undefined ||
+                v
+                    .split(",")
+                    .map((a) => a.trim())
+                    .filter(Boolean)
+                    .every((a) => z.email().safeParse(a).success),
+            "a comma list of email addresses",
+        ),
     // The SAC printed against each line.
     SAROH_INVOICE_SAC: z
         .string()
