@@ -7,7 +7,10 @@ import { setGoogleBusyGate } from "../bookings/google-busy-gate";
 import { FeatureFlagModule } from "../feature-flags/feature-flags.module";
 import { JobHandlerRegistry } from "../jobs/job-handler.registry";
 import { JobsModule } from "../jobs/jobs.module";
-import { setMemberLeavingHook } from "../organizations/member-leaving";
+import {
+    setClosingHooks,
+    setMemberLeavingHook,
+} from "../organizations/member-leaving";
 import { OrganizationContextModule } from "../organizations/organization-context.module";
 import { googleBusyConnections } from "./calendar-allowed";
 import { CalendarBookingsService } from "./calendar-bookings.service";
@@ -74,6 +77,11 @@ export class CalendarSyncModule implements OnModuleInit, OnModuleDestroy {
         setMemberLeavingHook(async (organizationId, membershipId) => {
             await this.releases.releaseMember(organizationId, membershipId);
         });
+        // A deleted business and a closed account let go of theirs too.
+        setClosingHooks({
+            businessDeleted: (id) => this.releases.releaseBusiness(id),
+            accountClosing: (id) => this.releases.releaseAccount(id),
+        });
         // A booking's event in Google, made, moved or deleted (U5).
         this.registry.register(CALENDAR_SYNC_TYPE, this.sync.handle);
         // A person's busy times read from Google, every 10 minutes (U6).
@@ -91,6 +99,7 @@ export class CalendarSyncModule implements OnModuleInit, OnModuleDestroy {
     onModuleDestroy(): void {
         setGoogleBusyGate(null);
         setMemberLeavingHook(null);
+        setClosingHooks(null);
         clearInterval(this.chainCheck);
     }
 }

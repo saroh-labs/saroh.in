@@ -153,9 +153,14 @@ export class CalendarBusyHandler {
                         // holidays or other public calendar, or one unshared
                         // since) must not stop the person's other calendars.
                         if (!isGoogleError(error, "gone")) throw error;
-                        this.logger.warn(
-                            `google_calendar_busy_calendar_skipped connection=${connectionId} reason=${error.detail}`,
-                        );
+                        const line = `google_calendar_busy_calendar_skipped connection=${connectionId} reason=${error.detail}`;
+                        // Free/busy's own `notFound` repeats on every run
+                        // for such a calendar: not a WARN each ten minutes.
+                        if (error.detail.endsWith(" notFound")) {
+                            this.logger.debug(line);
+                        } else {
+                            this.logger.warn(line);
+                        }
                     }
                 }
             } catch (error) {

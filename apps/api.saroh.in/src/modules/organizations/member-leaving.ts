@@ -22,3 +22,29 @@ export async function memberLeaving(
 ): Promise<void> {
     await hook?.(organizationId, membershipId);
 }
+
+/**
+ * The same letting-go for two endings that remove no membership through
+ * the team screen: a business deleted (its clean-up's `keys` step: the
+ * memberships stay as records) and a person closing their Saroh account
+ * (`onUserDeleting`: the memberships go by cascade). Registered beside the
+ * hook above; null when Google Calendar isn't loaded.
+ */
+export interface ClosingHooks {
+    businessDeleted: (organizationId: string) => Promise<void>;
+    accountClosing: (userId: string) => Promise<void>;
+}
+
+let closing: ClosingHooks | null = null;
+
+export function setClosingHooks(next: ClosingHooks | null): void {
+    closing = next;
+}
+
+export async function businessDeleted(organizationId: string): Promise<void> {
+    await closing?.businessDeleted(organizationId);
+}
+
+export async function accountClosing(userId: string): Promise<void> {
+    await closing?.accountClosing(userId);
+}

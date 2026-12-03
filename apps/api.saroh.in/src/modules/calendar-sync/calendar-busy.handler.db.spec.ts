@@ -10,6 +10,7 @@
  */
 import { randomBytes } from "node:crypto";
 
+import { Logger } from "@nestjs/common";
 import type { Job } from "@saroh/database";
 import { prisma } from "@saroh/database";
 
@@ -26,7 +27,7 @@ import { CALENDAR_BUSY_TYPE, scheduleBusy } from "./calendar-jobs";
 import { CalendarLapseService } from "./calendar-lapse.service";
 import { CalendarSyncHandler } from "./calendar-sync.handler";
 import { FakeGoogleCalendar } from "./google/fake-google-calendar";
-import { SCOPES } from "./google/google-calendar.port";
+import { GoogleCalendarError, SCOPES } from "./google/google-calendar.port";
 import { sealToken, tokenColumns } from "./sealing";
 
 const mutableEnv = env as { CALENDAR_ENC_KEY?: string };
@@ -299,6 +300,56 @@ describe("calendar.busy", () => {
                 where: { connectionId: c.connectionId },
             }),
         ).toBe(1);
+    });
+
+    it("skips a calendar free/busy can't find quietly, and still reads the rest", async () => {
+        const c = await connected();
+        await prisma.googleCalendarLink.create({
+            data: {
+                organizationId: c.organizationId,
+                connectionId: c.connectionId,
+                calendarId: "holidays-cal",
+                name: "Holidays",
+                checkBusy: true,
+            },
+        });
+        for (const id of ["primary-cal", "holidays-cal"]) {
+            google.notOwned.add(id);
+            google.busy.set(id, [{ startAt: hours(24), endAt: hours(25) }]);
+        }
+        jest.spyOn(google, "freeBusy").mockRejectedValueOnce(
+            new GoogleCalendarError("gone", "freebusy calendar error notFound"),
+        );
+        const warn = jest.spyOn(Logger.prototype, "warn").mockImplementation();
+        const debug = jest
+            .spyOn(Logger.prototype, "debug")
+            .mockImplementation();
+        try {
+            await handler.handle(job(c.organizationId, c.connectionId));
+
+            expect(warn).not.toHaveBeenCalled();
+            expect(debug).toHaveBeenCalledWith(
+                expect.stringContaining(
+                    "google_calendar_busy_calendar_skipped",
+                ),
+            );
+            expect(
+                await prisma.googleCalendarBusy.count({
+                    where: { connectionId: c.connectionId },
+                }),
+            ).toBe(1);
+
+            // Any other "gone" for one calendar still warns.
+            google.failNext("freeBusy", "gone");
+            await handler.handle(job(c.organizationId, c.connectionId));
+            expect(warn).toHaveBeenCalledWith(
+                expect.stringContaining(
+                    "google_calendar_busy_calendar_skipped",
+                ),
+            );
+        } finally {
+            jest.restoreAllMocks();
+        }
     });
 
     it("pauses on a Free plan: busy times go, the chain ends, slots ignore it (GC-02)", async () => {
