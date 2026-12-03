@@ -167,6 +167,11 @@ function offerCard(
         then = off
             ? `Year 2: ${money(regularYear)}${after}`
             : `Pay ${catalog.yearly.paid} months, get 12`;
+        // The switch's "save up to N%" is the best of these (yearlyLabel).
+        const pct = Math.floor(
+            (100 * (12 * monthly - yearCharge)) / (12 * monthly),
+        );
+        if (pct > 0) lead = `Save ${pct}%`;
     } else {
         const offerMonth = entry ? taxed(entry.monthlyPaise) : null;
         const off = offerMonth !== null && offerMonth < monthly;
