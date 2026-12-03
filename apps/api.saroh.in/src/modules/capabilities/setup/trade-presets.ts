@@ -6,8 +6,9 @@
  * Every service here is a sample: written with `isSample` and hidden from
  * the booking page until the owner keeps or edits it. The prices are made-up
  * sample prices for the merchant's own list (taken from the Gulmohar and
- * Pulse demo businesses), in minor units of the business's currency — not
- * anything Saroh charges.
+ * Pulse demo businesses), written here in rupees and turned into the
+ * business's own currency by {@link samplePriceIn} — not anything Saroh
+ * charges.
  *
  * A gym's classes are services with more than one place (U19's rule), so a
  * class is a sample service like any other; no course or pack is written.
@@ -57,6 +58,36 @@ const one = (
     priceCents,
     capacity,
 });
+
+/** Currencies a sample price is a believable figure in: two decimals, priced about like the dollar. */
+const DOLLAR_LIKE = new Set([
+    "USD",
+    "EUR",
+    "GBP",
+    "CAD",
+    "AUD",
+    "NZD",
+    "SGD",
+    "CHF",
+]);
+
+/**
+ * A preset's rupee price as a sample in the business's currency. Rupees
+ * stay as written. A dollar-like currency gets a twentieth, to the nearest
+ * five (a Rs 900 manicure is 45, never 900 dollars). Any other currency
+ * gets no sample price: a made-up figure there would be wrong by an unknown
+ * amount, so the owner types their own.
+ */
+export function samplePriceIn(
+    priceCents: number | null,
+    currency: string | null,
+): number | null {
+    if (priceCents === null || currency === null || currency === "INR") {
+        return priceCents;
+    }
+    if (!DOLLAR_LIKE.has(currency)) return null;
+    return Math.max(5, Math.round(priceCents / 100 / 20 / 5) * 5) * 100;
+}
 
 export const TRADE_PRESETS: Record<Trade, TradePreset> = {
     SALON: {
