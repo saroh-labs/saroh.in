@@ -1,4 +1,4 @@
-import { TRADE_PRESETS, TRADES } from "./trade-presets";
+import { samplePriceIn, TRADE_PRESETS, TRADES } from "./trade-presets";
 
 /** The trade starters (DEC-189) are a ready setup the owner can book from. */
 describe.each(TRADES)("the %s starter", (trade) => {
@@ -44,5 +44,33 @@ describe("the gym starter", () => {
         const { services } = TRADE_PRESETS.GYM;
         expect(services.some((s) => s.capacity > 1)).toBe(true);
         expect(services.some((s) => s.capacity === 1)).toBe(true);
+    });
+});
+
+describe("samplePriceIn", () => {
+    it("keeps a rupee price as written", () => {
+        expect(samplePriceIn(90_000, "INR")).toBe(90_000);
+    });
+
+    it("says a dollar-like price as a twentieth, to the nearest five", () => {
+        expect(samplePriceIn(90_000, "USD")).toBe(4_500);
+        expect(samplePriceIn(45_000, "GBP")).toBe(2_500);
+        expect(samplePriceIn(25_000, "EUR")).toBe(1_500);
+        // Never nothing for a priced sample.
+        expect(samplePriceIn(4_000, "USD")).toBe(500);
+    });
+
+    it("gives no sample price in a currency it can't judge, and keeps free free", () => {
+        expect(samplePriceIn(90_000, "JPY")).toBeNull();
+        expect(samplePriceIn(null, "USD")).toBeNull();
+    });
+
+    it("leaves no salon or gym sample over 200 in dollars", () => {
+        for (const preset of Object.values(TRADE_PRESETS)) {
+            for (const s of preset.services) {
+                const usd = samplePriceIn(s.priceCents, "USD");
+                if (usd !== null) expect(usd).toBeLessThanOrEqual(20_000);
+            }
+        }
     });
 });

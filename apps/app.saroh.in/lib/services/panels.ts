@@ -7,6 +7,7 @@ import { MEET_ACCESS_WORDS } from "@/lib/google-calendar/words";
  * live line are `form.ts`'s.
  */
 
+import { PROFILE } from "@/lib/edition";
 import { formatClockRange } from "@/lib/format/datetime";
 import { formatMoney } from "@/lib/format/money";
 import { count } from "@/lib/format/plural";
@@ -81,7 +82,11 @@ export const PANEL_SAYS: Record<PanelKey, string> = {
     timezone: "The zone its times are kept in.",
     what: "Its name, who comes, what customers read, and who does it.",
     time: "How long it takes, the breaks, where, and when it can be booked.",
-    money: "Its price, GST, what they pay when booking, and visits in a package.",
+    // GST is India's word: elsewhere the tax is a line the business names.
+    money:
+        PROFILE.taxSystem === "gst"
+            ? "Its price, GST, what they pay when booking, and visits in a package."
+            : "Its price, tax, what they pay when booking, and visits in a package.",
 };
 
 function minutesWords(value: string, none = "None"): string {

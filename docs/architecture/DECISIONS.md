@@ -3706,6 +3706,7 @@ yearly offer price
 
 - Context: Google sign-in is one client for both editions, so setting its keys turned it on for Global too, where Google shows its unverified-app warning.
 - Decision: **Global's sign-in and sign-up pages do not offer Google for now.** India's are unchanged. Email sign-in and Global's own GitHub pair are unchanged.
-- Limits: this hides the offer (`GET /public/sign-in-options`); the Google round trip itself is not refused on Global's address. Someone who already signed up there with Google sets a password by "Forgot password" until it is back.
+- Limits: someone who already signed up there with Google sets a password by "Forgot password" until it is back.
+- Amended 2026-12-03 (owner: "refuse google sign in on saroh.tech"): Global's sign-in instance has no Google provider at all, so the round trip is refused there as an unknown provider, not only the offer hidden (`createAuth`'s `google: null`, set from `googleSignIn` in `servicesFor`).
 - To turn it back on: `googleSignIn: true` for `GLOBAL` in `packages/edition/src/index.ts`, with the next release.
 - Rules: `packages/edition/src/index.ts` (`googleSignIn`), `apps/api.saroh.in/src/modules/sign-in-options/sign-in-options.ts`.
