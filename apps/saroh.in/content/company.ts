@@ -71,6 +71,13 @@ export const COMPANY: CompanyFacts = {
         postalCode: "122001",
         country: "IN",
     },
+    // The owner's, 4 Dec 2026, for Stripe's support-page rule: India only,
+    // so saroh.tech never shows it.
+    phone: {
+        display: "+91 79887 76328",
+        dial: "+917988776328",
+        hours: "Monday to Saturday, 10 am to 7 pm",
+    },
 };
 
 /** The registered office on one line, or null when it isn't set. */

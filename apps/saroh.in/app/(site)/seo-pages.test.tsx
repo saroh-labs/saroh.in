@@ -299,7 +299,7 @@ describe("Home and the waitlist", () => {
         expect(all).toContain("Virashi Softwares LLP");
         expect(all).toContain("contact@saroh.in");
         expect(all).not.toMatch(
-            /"offers"|"price"|aggregateRating|"review"|telephone|GSTIN|LLPIN/,
+            /"offers"|"price"|aggregateRating|"review"|GSTIN|LLPIN/,
         );
     });
 });
@@ -321,9 +321,13 @@ describe("About and Contact", () => {
                 `https://www.saroh.in/${name}`,
             );
             expect(sent[0].legalName).toBe("Virashi Softwares LLP");
+            // The phone is published on /contact (owner, 4 Dec 2026), so it
+            // may be sent; the registration numbers and prices are not.
             expect(JSON.stringify(sent)).not.toMatch(
-                /telephone|GSTIN|LLPIN|"offers"|"price"/,
+                /GSTIN|LLPIN|"offers"|"price"/,
             );
+            const tel = /"telephone":"([^"]*)"/.exec(JSON.stringify(sent));
+            if (tel) expect(tel[1]).toBe("+917988776328");
         },
     );
 });

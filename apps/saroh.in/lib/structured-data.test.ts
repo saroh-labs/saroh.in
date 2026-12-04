@@ -80,9 +80,8 @@ describe("organizationLd", () => {
     });
 
     it("leaves out what isn't set: no phone, no address, no empty value", () => {
-        // Today no phone number is published.
-        expect(COMPANY.phone).toBeUndefined();
-        expect(keys(org).has("telephone")).toBe(false);
+        // The owner's number is published on /contact (4 Dec 2026).
+        expect(org.telephone).toBe(COMPANY.phone?.dial);
 
         const bare: CompanyFacts = { legalName: "Example LLP" };
         const without = organizationLd(bare);

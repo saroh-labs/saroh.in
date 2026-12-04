@@ -3709,4 +3709,5 @@ yearly offer price
 - Limits: someone who already signed up there with Google sets a password by "Forgot password" until it is back.
 - Amended 2026-12-03 (owner: "refuse google sign in on saroh.tech"): Global's sign-in instance has no Google provider at all, so the round trip is refused there as an unknown provider, not only the offer hidden (`createAuth`'s `google: null`, set from `googleSignIn` in `servicesFor`).
 - To turn it back on: `googleSignIn: true` for `GLOBAL` in `packages/edition/src/index.ts`, with the next release.
+- Amended 2026-12-04 (owner): **Google sign-in is back on Global.** The owner added saroh.tech to the Google client. Plain sign-in asks only for name, email and profile, which shows no unverified-app warning; the Calendar scopes still wait on Google's verification.
 - Rules: `packages/edition/src/index.ts` (`googleSignIn`), `apps/api.saroh.in/src/modules/sign-in-options/sign-in-options.ts`.
