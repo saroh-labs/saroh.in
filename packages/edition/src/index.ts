@@ -49,9 +49,10 @@ export interface EditionProfile {
     /** Whether people can sign in to Saroh with a phone (each code costs money). */
     phoneSignIn: boolean;
     /**
-     * Whether the sign-in pages offer Google. Off for Global until Google
-     * has verified the app for its domain (owner, 2 Dec 2026); the keys are
-     * one pair for both editions, so the edition says it.
+     * Whether the sign-in pages offer Google. Off for Global from 2 Dec
+     * 2026, back on 4 Dec once saroh.tech was added to the Google client
+     * (DEC-286); the keys are one pair for both editions, so the edition
+     * says it.
      */
     googleSignIn: boolean;
     /**
@@ -139,7 +140,7 @@ export const EDITION_PROFILES: Record<Edition, EditionProfile> = {
         sarohBilling: false,
         sarohPlanMoney: { currency: "USD", tax: "none" },
         phoneSignIn: false,
-        googleSignIn: false,
+        googleSignIn: true,
         ownMediaBucket: true,
         struckPrice: "original-price",
         toolPages: "hub",
