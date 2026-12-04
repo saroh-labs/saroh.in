@@ -68,7 +68,9 @@ describe.each(["waitlist", "open"] as const)("/contact in %s mode", (mode) => {
         const { container } = render(<ContactPage mode={mode} ctx={shown} />);
         expect(container.textContent).not.toMatch(/[[\]]/);
         expect(container.textContent).not.toMatch(/0{4,}/);
-        expect(container.textContent).not.toMatch(/LLPIN|GSTIN|Phone/);
+        // The phone is the owner's real number (4 Dec 2026); the
+        // registration numbers are not set, so never drawn.
+        expect(container.textContent).not.toMatch(/LLPIN|GSTIN/);
     });
 
     it("never links to Pricing or Templates", () => {
@@ -145,7 +147,7 @@ describe("/contact: the page", () => {
             .closest("div") as HTMLElement;
         expect(
             Array.from(ways.querySelectorAll("dt")).map((d) => d.textContent),
-        ).toEqual(["Email", "Instagram", "LinkedIn", "X"]);
+        ).toEqual(["Email", "Phone", "Instagram", "LinkedIn", "X"]);
         expect(
             Array.from(ways.querySelectorAll("dd a")).map((a) => [
                 a.textContent,
@@ -153,6 +155,7 @@ describe("/contact: the page", () => {
             ]),
         ).toEqual([
             ["contact@saroh.in", "mailto:contact@saroh.in"],
+            ["+91 79887 76328", "tel:+917988776328"],
             ["@sarohlabs", "https://www.instagram.com/sarohlabs"],
             [
                 "linkedin.com/company/saroh",

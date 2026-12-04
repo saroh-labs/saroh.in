@@ -279,7 +279,9 @@ async function open(
         return true;
     } catch (error) {
         if (isGoogleError(error, "refused") || isGoogleError(error, "gone")) {
-            logger.warn(
+            // Expected for a calendar that isn't the person's own (a shared
+            // or holidays one): asked again weekly, so not a warning.
+            logger.debug(
                 `google_calendar_watch_refused connection=${connection.id} reason=${error.detail}`,
             );
             return true;

@@ -99,9 +99,10 @@ describe("a fact that isn't set", () => {
     });
 
     it("is the state today for the founder, the phone and the numbers", () => {
-        // Each waits for the owner's own facts; none is guessed.
+        // Each waits for the owner's own facts; none is guessed. The phone
+        // is the owner's (4 Dec 2026).
         expect(founderNote()).toBeNull();
-        expect(COMPANY.phone).toBeUndefined();
+        expect(COMPANY.phone?.dial).toBe("+917988776328");
         expect(registrationLine()).toBeNull();
     });
 });
