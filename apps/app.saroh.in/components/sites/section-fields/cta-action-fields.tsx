@@ -119,7 +119,20 @@ export function isMissingPage(
     pages: SitePage[],
 ): boolean {
     const href = action.href.trim();
-    return href.startsWith("/") && !pageAt(href, pages);
+    return (
+        href.startsWith("/") && !isBuiltInRoute(href) && !pageAt(href, pages)
+    );
+}
+
+/**
+ * The site's own routes, which answer without a page: the API's
+ * RESERVED_PAGE_PATHS (sites/page-kinds.ts), which its link check skips too.
+ */
+const BUILT_IN_ROUTES = ["/book", "/shop", "/checkout", "/pay", "/paid"];
+
+function isBuiltInRoute(href: string): boolean {
+    const path = href.split(/[?#]/)[0].replace(/\/+$/, "").toLowerCase();
+    return BUILT_IN_ROUTES.some((r) => path === r || path.startsWith(`${r}/`));
 }
 
 /** A blank action of the given kind, for when the merchant switches kinds. */

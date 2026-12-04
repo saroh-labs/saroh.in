@@ -775,6 +775,8 @@ function isBrokenInternalLink(href: string, pagePaths: Set<string>): boolean {
     if (!href.startsWith("/")) return false;
     // Compare the path alone: /about#hours and /about are the same page.
     const path = trimTrailingSlashes(href.split(/[?#]/)[0]);
+    // A built-in route (/book, /shop, /checkout, …) answers without a page.
+    if (reservedPathFor(path)) return false;
     return !pagePaths.has(path === "" ? "/" : path);
 }
 
