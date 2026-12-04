@@ -1,13 +1,16 @@
+import { createHash } from "node:crypto";
+
 import type { Prisma } from "@prisma/client";
 
 import { backfillInvoicePayments } from "../../backfill/invoice-payments";
 import { assertDatabaseTarget } from "../../database-target";
 import { alignOrderNumberSequence } from "../../order-number";
 import { liveCataloguePlanRow } from "../../pricing-catalogue";
-import { OWNER_EMAIL } from "../data";
+import { OWNER_EMAIL, seedPassword } from "../data";
 import type { Db } from "../helpers";
 import {
     balanceStockLog,
+    hashPassword,
     listProductAt,
     setStockLevel,
     syncStorefrontFulfilmentTypes,
@@ -29,6 +32,7 @@ import type {
 } from "./data";
 import {
     BOOKINGS_A_MONTH,
+    CEDARLINE,
     FIRST_NAMES,
     GLOBAL_BUSINESSES,
     LAST_NAMES,
@@ -142,7 +146,11 @@ interface Doc {
     }[];
 }
 
-export async function seedGlobal(clock: Date = new Date()): Promise<void> {
+export async function seedGlobal(
+    clock: Date = new Date(),
+    /** One business's key: only it is torn down and written again. */
+    only?: string,
+): Promise<void> {
     const target = assertDatabaseTarget();
     console.log(`[global] target: ${target.database} on ${target.host}`);
     const { prisma } = await import("../../client");
@@ -154,17 +162,25 @@ export async function seedGlobal(clock: Date = new Date()): Promise<void> {
         where: { email: OWNER_EMAIL },
         select: { id: true },
     });
-    await deleteSeeded(prisma, PREFIX);
+    const fixtures: readonly GlobalBusiness[] = only
+        ? [...GLOBAL_BUSINESSES, CEDARLINE].filter((b) => b.key === only)
+        : GLOBAL_BUSINESSES;
+    if (fixtures.length === 0)
+        throw new Error(`[global] no business "${only}"`);
+    const prefix = only ? `${PREFIX}${only}_` : PREFIX;
+    await deleteSeeded(prisma, prefix);
     await prisma.stockEntry.deleteMany({
-        where: { organization: { id: { startsWith: PREFIX } } },
+        where: { organization: { id: { startsWith: prefix } } },
     });
-    for (const fixture of GLOBAL_BUSINESSES) {
+    for (const fixture of fixtures) {
         const biz = { ...fixture, zone: morningZone(now) };
         await seedOne(prisma, biz, now, demo.id);
     }
     // Thistlewick's Ask AI conversations, already asked, for saroh.tech's shots.
-    await seedThistlewickAskAi(prisma, now, morningZone(now), demo.id);
-    const ids = GLOBAL_BUSINESSES.map((b) => `${PREFIX}${b.key}_org`);
+    if (!only) {
+        await seedThistlewickAskAi(prisma, now, morningZone(now), demo.id);
+    }
+    const ids = fixtures.map((b) => `${PREFIX}${b.key}_org`);
     await syncStorefrontFulfilmentTypes(prisma, ids);
     for (const orgId of ids) {
         await balanceStockLog(prisma, { organizationId: orgId, at: now });
@@ -176,7 +192,8 @@ export async function seedGlobal(clock: Date = new Date()): Promise<void> {
     if (ledger.skipped.length > 0) {
         throw new Error("[global] paid invoices the ledger can't hold");
     }
-    await checkGlobal(prisma, ids, now);
+    const logins = fixtures.reduce((n, b) => n + 1 + (b.team?.length ?? 0), 0);
+    await checkGlobal(prisma, ids, now, logins);
     console.log("[global] done.");
 }
 
@@ -316,7 +333,9 @@ async function seedOne(
                 currency: biz.currency,
                 timezone: biz.zone,
                 kind: s.kind ?? "SHOP",
-                address: `${biz.addressLine1}, ${biz.city}${biz.state ? `, ${biz.state}` : ""} ${biz.postalCode}`,
+                address:
+                    s.address ??
+                    `${biz.addressLine1}, ${biz.city}${biz.state ? `, ${biz.state}` : ""} ${biz.postalCode}`,
                 openingHours: biz.hours.map((h) => ({ ...h })),
                 collectionEnabled: true,
                 shippingEnabled: false,
@@ -509,6 +528,55 @@ async function seedOne(
         });
     }
 
+    // --- the team's logins, each with its role
+    const loginOf = new Map<string, string>();
+    for (const t of biz.team ?? []) {
+        const user = await prisma.user.upsert({
+            where: { email: t.email },
+            update: { name: t.name, emailVerified: true },
+            create: {
+                id: sid("user", t.key),
+                email: t.email,
+                name: t.name,
+                emailVerified: true,
+            },
+            select: { id: true },
+        });
+        const password = await hashPassword(seedPassword());
+        await prisma.account.upsert({
+            where: { id: sid("account", t.key) },
+            update: { password },
+            create: {
+                id: sid("account", t.key),
+                accountId: user.id,
+                providerId: "credential",
+                userId: user.id,
+                password,
+            },
+        });
+        const m = await prisma.membership.create({
+            data: {
+                id: sid("membership", t.key),
+                organizationId: orgId,
+                userId: user.id,
+                role: t.role,
+            },
+        });
+        if (t.role === "OWNER") {
+            for (const [k, storeId] of Array.from(storeIds.entries())) {
+                await prisma.storeOwner.create({
+                    data: {
+                        id: sid("storeowner", biz.stores[k].key, t.key),
+                        storeId,
+                        userId: user.id,
+                        role: "OWNER",
+                    },
+                });
+            }
+        }
+        if (t.staff) loginOf.set(t.staff, m.id);
+    }
+
     // --- who is on the diary
     for (const s of biz.staff) {
         await prisma.staffMember.create({
@@ -518,7 +586,8 @@ async function seedOne(
                 name: s.name,
                 title: s.title,
                 status: "ACTIVE",
-                membershipId: s.owner ? membership.id : null,
+                membershipId:
+                    loginOf.get(s.key) ?? (s.owner ? membership.id : null),
                 createdAt,
             },
         });
@@ -655,6 +724,22 @@ async function seedOne(
             at,
             rng: rng("orders"),
             regularOf,
+        });
+        await writeReviews(prisma, biz, sid, orgId, now, demoUserId);
+    }
+    for (const d of biz.discounts ?? []) {
+        await prisma.discount.create({
+            data: {
+                id: sid("discount", d.code.toLowerCase()),
+                organizationId: orgId,
+                code: d.code,
+                description: d.description,
+                kind: "PERCENTAGE",
+                percentBps: d.percent * 100,
+                appliesTo: "BUSINESS",
+                createdAt: at(-30, 600),
+                updatedAt: at(-30, 600),
+            },
         });
     }
 
@@ -1292,6 +1377,108 @@ async function writeCatalogue(
 }
 
 type Placed = Awaited<ReturnType<typeof writeCatalogue>>;
+
+/**
+ * The fixture's product reviews, each on the newest delivered order line for
+ * its product that has none yet, as the review invitation leaves them (#471).
+ */
+async function writeReviews(
+    prisma: Db,
+    biz: GlobalBusiness,
+    sid: (...parts: (string | number)[]) => string,
+    orgId: string,
+    now: Date,
+    demoUserId: string,
+) {
+    const HOUR = 3_600_000;
+    const used = new Set<string>();
+    const reviewers = new Set<string>();
+    const invitations = new Map<
+        string,
+        Prisma.ReviewInvitationCreateManyInput
+    >();
+    const reviews: Prisma.ProductReviewCreateManyInput[] = [];
+    for (const [k, r] of Array.from((biz.reviews ?? []).entries())) {
+        const i = biz.products.findIndex((p) => p.slug === r.product);
+        if (i < 0) throw new Error(`[global] review of unknown ${r.product}`);
+        const line = await prisma.orderItem.findFirst({
+            where: {
+                productId: sid("product", i),
+                id: { notIn: Array.from(used) },
+                order: {
+                    organizationId: orgId,
+                    status: "DELIVERED",
+                    customerId: { notIn: Array.from(reviewers) },
+                },
+            },
+            orderBy: { order: { updatedAt: "desc" } },
+            select: {
+                id: true,
+                order: {
+                    select: {
+                        id: true,
+                        storeId: true,
+                        updatedAt: true,
+                        customer: {
+                            select: {
+                                id: true,
+                                email: true,
+                                firstName: true,
+                                lastName: true,
+                            },
+                        },
+                    },
+                },
+            },
+        });
+        const customer = line?.order.customer;
+        if (!line || !customer) {
+            throw new Error(`[global] no delivered ${r.product} to review`);
+        }
+        used.add(line.id);
+        reviewers.add(customer.id);
+        const invitationId = sid("invitation", line.order.id);
+        const sentAt = new Date(line.order.updatedAt.getTime() + HOUR / 2);
+        invitations.set(line.order.id, {
+            id: invitationId,
+            organizationId: orgId,
+            orderId: line.order.id,
+            tokenHash: createHash("sha256").update(invitationId).digest("hex"),
+            toAddress: customer.email,
+            expiresAt: new Date(sentAt.getTime() + 30 * 24 * HOUR),
+            completedAt: null,
+            lastSentAt: sentAt,
+            createdByUserId: demoUserId,
+            createdAt: sentAt,
+        });
+        const at = new Date(
+            Math.min(sentAt.getTime() + 6 * HOUR, now.getTime() - 3 * HOUR),
+        );
+        reviews.push({
+            id: sid("review", k),
+            organizationId: orgId,
+            storeId: line.order.storeId,
+            invitationId,
+            orderItemId: line.id,
+            productId: sid("product", i),
+            customerId: customer.id,
+            productName: biz.products[i].name,
+            invitedTo: customer.email,
+            rating: r.rating,
+            body: r.body,
+            displayName: `${customer.firstName} ${customer.lastName?.charAt(0)}.`,
+            status: "PUBLISHED",
+            reply: r.reply ?? null,
+            repliedAt: r.reply ? new Date(at.getTime() + 2 * HOUR) : null,
+            createdAt: at,
+            updatedAt: at,
+        });
+    }
+    await prisma.reviewInvitation.createMany({
+        data: Array.from(invitations.values()),
+    });
+    await prisma.productReview.createMany({ data: reviews });
+}
 
 /**
  * Counter orders over five weeks, paid by hand at pick-up or on delivery, each
@@ -2095,7 +2282,13 @@ async function writeInvoices(
 }
 
 /** Stop the run if a Global business could show India's details. */
-async function checkGlobal(prisma: Db, orgIds: readonly string[], now: Date) {
+async function checkGlobal(
+    prisma: Db,
+    orgIds: readonly string[],
+    now: Date,
+    /** The demo owner on each, plus each business's own team logins. */
+    logins: number,
+) {
     const orgs = await prisma.organization.findMany({
         where: { id: { in: [...orgIds] } },
         select: {
@@ -2115,14 +2308,14 @@ async function checkGlobal(prisma: Db, orgIds: readonly string[], now: Date) {
         }
     }
     const scoped = { organizationId: { in: [...orgIds] } };
-    // One person each: a diary person with no login would take a seat.
+    // A login for everyone on the diary: one with none would take a seat.
     // Payments is on where the business sells memberships (paid plans, owner
     // 16 Nov 2026), with no provider connected.
     const [members, otherStaff] = await Promise.all([
         prisma.membership.count({ where: scoped }),
         prisma.staffMember.count({ where: { ...scoped, membershipId: null } }),
     ]);
-    if (members !== orgIds.length || otherStaff > 0) {
+    if (members !== logins || otherStaff > 0) {
         throw new Error(
             `[global] more than one person: ${members} members, ${otherStaff} staff with no login`,
         );
@@ -2184,8 +2377,9 @@ async function checkGlobal(prisma: Db, orgIds: readonly string[], now: Date) {
     // What each business's marketing page names (owner, 15 Nov 2026): a
     // full Today, and its treatments in every state they're written in.
     const zone = morningZone(now);
-    for (const biz of GLOBAL_BUSINESSES) {
+    for (const biz of [...GLOBAL_BUSINESSES, CEDARLINE]) {
         const organizationId = `${PREFIX}${biz.key}_org`;
+        if (!orgIds.includes(organizationId)) continue;
         const treatments = biz.treatments ?? [];
         const fullyPast = treatments.filter(
             (t) =>
