@@ -208,6 +208,13 @@ export interface GlobalBusiness {
         role: "OWNER" | "ADMIN" | "MEMBER";
         staff?: string;
     }[];
+    /**
+     * Films only (owner, 4 Dec 2026): keep the business's own zone rather than
+     * a morning one, say its kind of place (DEC-216), and store the state as
+     * the address's region, so Home's setup card and "Coordinated Universal
+     * Time" don't show on camera. Record while it's morning there.
+     */
+    film?: { trade: string };
     /** Discount codes, whole-business, by percent. */
     discounts?: readonly {
         code: string;
@@ -1578,17 +1585,20 @@ export const CEDARLINE: GlobalBusiness = {
     country: "US",
     countryName: "United States",
     currency: "USD",
-    zone: "America/Los_Angeles",
+    // New York in winter (UTC-5, no daylight time until March): the seed
+    // needs a fixed offset; the after-seed step names it America/New_York.
+    zone: "Etc/GMT+5",
     addressLine1: "1200 Sample Street",
-    city: "Portland",
-    state: "OR",
-    postalCode: "97209",
+    city: "New York",
+    state: "NY",
+    postalCode: "10013",
     phone: usPhone,
     contactEmail: "hello.cedarline@example.com",
     taxName: null,
     taxRate: null,
     taxId: null,
     modules: ["CRM", "APPOINTMENTS", "WEBSITE", "COMMERCE", "PAYMENTS"],
+    film: { trade: "gym" },
     plan: "pro",
     memberships: {
         plans: [
@@ -1619,11 +1629,11 @@ export const CEDARLINE: GlobalBusiness = {
     },
     invoiceStyle: "CLASSIC",
     stores: [
-        { key: "main", name: "Pearl District studio" },
+        { key: "main", name: "SoHo studio" },
         {
             key: "east",
-            name: "Hawthorne studio",
-            address: "3400 Sample Boulevard, Portland, OR 97214",
+            name: "Brooklyn studio",
+            address: "3400 Sample Avenue, Brooklyn, NY 11211",
         },
     ],
     hours: hoursFrom({
@@ -1849,7 +1859,7 @@ export const CEDARLINE: GlobalBusiness = {
         },
     ],
     site: {
-        heading: "Yoga for every body, in the heart of Portland.",
+        heading: "Yoga for every body, in the heart of New York.",
         text: "Small classes, kind teachers, and two studios. Your first class is free.",
         cta: { label: "Book your free class", href: "/book" },
         servicesHeading: "Classes and private sessions",
@@ -1870,7 +1880,7 @@ export const CEDARLINE: GlobalBusiness = {
                 },
             ],
         },
-        visit: "<h2>Come and see us</h2><p>1200 Sample Street, Portland, OR 97209</p><p>3400 Sample Boulevard, Portland, OR 97214</p><p>Open every day, from 7 am on weekdays.</p>",
+        visit: "<h2>Come and see us</h2><p>1200 Sample Street, New York, NY 10013</p><p>3400 Sample Avenue, Brooklyn, NY 11211</p><p>Open every day, from 7 am on weekdays.</p>",
         footer: "Cedarline Yoga. A demo business.",
     },
     rules: {

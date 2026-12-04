@@ -173,7 +173,9 @@ export async function seedGlobal(
         where: { organization: { id: { startsWith: prefix } } },
     });
     for (const fixture of fixtures) {
-        const biz = { ...fixture, zone: morningZone(now) };
+        const biz = fixture.film
+            ? fixture
+            : { ...fixture, zone: morningZone(now) };
         await seedOne(prisma, biz, now, demo.id);
     }
     // Thistlewick's Ask AI conversations, already asked, for saroh.tech's shots.
@@ -211,6 +213,7 @@ async function seedOne(
             id: orgId,
             name: biz.name,
             slug: biz.slug,
+            trade: biz.film?.trade ?? null,
             edition: "GLOBAL",
             currency: biz.currency,
             createdAt,
@@ -230,7 +233,9 @@ async function seedOne(
             taxRate: biz.taxRate,
             taxId: biz.taxId,
             addressLine1: biz.addressLine1,
-            city: biz.state ? `${biz.city}, ${biz.state}` : biz.city,
+            city:
+                biz.state && !biz.film ? `${biz.city}, ${biz.state}` : biz.city,
+            region: biz.film ? biz.state : null,
             postalCode: biz.postalCode,
             phone: biz.phone(0),
             invoiceStyle: biz.invoiceStyle,
@@ -2376,10 +2381,10 @@ async function checkGlobal(
     }
     // What each business's marketing page names (owner, 15 Nov 2026): a
     // full Today, and its treatments in every state they're written in.
-    const zone = morningZone(now);
     for (const biz of [...GLOBAL_BUSINESSES, CEDARLINE]) {
         const organizationId = `${PREFIX}${biz.key}_org`;
         if (!orgIds.includes(organizationId)) continue;
+        const zone = biz.film ? biz.zone : morningZone(now);
         const treatments = biz.treatments ?? [];
         const fullyPast = treatments.filter(
             (t) =>
