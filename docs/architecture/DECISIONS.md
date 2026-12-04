@@ -3711,3 +3711,12 @@ yearly offer price
 - To turn it back on: `googleSignIn: true` for `GLOBAL` in `packages/edition/src/index.ts`, with the next release.
 - Amended 2026-12-04 (owner): **Google sign-in is back on Global.** The owner added saroh.tech to the Google client. Plain sign-in asks only for name, email and profile, which shows no unverified-app warning; the Calendar scopes still wait on Google's verification.
 - Rules: `packages/edition/src/index.ts` (`googleSignIn`), `apps/api.saroh.in/src/modules/sign-in-options/sign-in-options.ts`.
+
+## DEC-287 Ask AI runs on Anthropic's standard API terms: no training, up to 30 days' retention, said in the privacy policy
+
+**Status: Accepted — 2026-12-04** · owner (4 Dec 2026: "go with B")
+
+- Context: the `ASK_AI` switch said merchants get Ask AI only once Anthropic confirms zero data retention in writing. Anthropic's commercial terms do not train on API content by default, and keep it for 30 days; zero data retention is a separate agreement for qualifying accounts, and may not cover the newest models.
+- Decision: **Ask AI may reach merchants on the standard terms.** The privacy policy (both editions) says Anthropic keeps Ask AI content under its own data retention policy, with a pointer to privacy.anthropic.com, and does not use it to train its models. Amended the same day (owner): point to Anthropic's policy rather than name its 30 days, so the page stays right if Anthropic changes it. Zero data retention can still be asked for and tightened later.
+- Unchanged: Ask AI is for paying plans (DEC-220); it receives no Google Calendar data.
+- Rules: `apps/api.saroh.in/src/modules/feature-flags/flags.ts` (`ASK_AI` purpose), `apps/saroh.in/content/privacy.ts` and `apps/saroh.tech/content/legal.ts` (the Anthropic row).

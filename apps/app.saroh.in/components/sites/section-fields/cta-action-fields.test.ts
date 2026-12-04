@@ -71,6 +71,14 @@ describe("a typed link to the site's own page", () => {
         );
         expect(
             isMissingPage({ kind: "url", href: "https://example.com" }, pages),
-        ).toBe(false);
+        ).toBe(false); // The site's own routes answer without a page.
+        for (const href of [
+            "/book",
+            "/book?service=x",
+            "/shop/mats",
+            "/checkout",
+        ]) {
+            expect(isMissingPage({ kind: "url", href }, pages)).toBe(false);
+        }
     });
 });

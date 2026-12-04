@@ -488,7 +488,7 @@ export function SignInSheet({
                                 type="email"
                                 inputMode="email"
                                 autoComplete="email"
-                                placeholder="you@example.in"
+                                placeholder="you@example.com"
                                 value={email}
                                 onChange={(e) => setEmail(e.target.value)}
                                 className={input}
@@ -721,7 +721,7 @@ export function ProblemText({
             body = `${businessName} isn't taking sign-ins right now.`;
             break;
         case "email":
-            body = "Enter your email address, like you@example.in.";
+            body = "Enter your email address, like you@example.com.";
             break;
         case "phone":
             body =

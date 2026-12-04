@@ -1,5 +1,5 @@
 import { PHOTOS } from "../showcase/bakery-product-page";
-import { RYE_CAKE_PHOTOS } from "../showcase/catalog-photos";
+import { PULSE_PHOTOS, RYE_CAKE_PHOTOS } from "../showcase/catalog-photos";
 
 /**
  * The Global edition's demo businesses (global edition plan, U11), for
@@ -189,7 +189,45 @@ export interface GlobalBusiness {
     courses?: readonly GlobalCourse[];
     invoiceStyle?: string;
     invoiceColour?: string;
-    stores: readonly { key: string; name: string; kind?: "SHOP" | "ONLINE" }[];
+    stores: readonly {
+        key: string;
+        name: string;
+        kind?: "SHOP" | "ONLINE";
+        /** Its own street address; else the business's. */
+        address?: string;
+    }[];
+    /**
+     * Logins on the team, each with its role, beside the demo owner. `staff`
+     * links the login to that diary person. Emails are example.com: these
+     * sign in with the seed's password and receive nothing.
+     */
+    team?: readonly {
+        key: string;
+        name: string;
+        email: string;
+        role: "OWNER" | "ADMIN" | "MEMBER";
+        staff?: string;
+    }[];
+    /**
+     * Films only (owner, 4 Dec 2026): keep the business's own zone rather than
+     * a morning one, say its kind of place (DEC-216), and store the state as
+     * the address's region, so Home's setup card and "Coordinated Universal
+     * Time" don't show on camera. Record while it's morning there.
+     */
+    film?: { trade: string };
+    /** Discount codes, whole-business, by percent. */
+    discounts?: readonly {
+        code: string;
+        description: string;
+        percent: number;
+    }[];
+    /** Reviews left on products, on the newest finished orders that hold them. */
+    reviews?: readonly {
+        product: string;
+        rating: number;
+        body: string;
+        reply?: string;
+    }[];
     hours: readonly {
         day: string;
         open: string;
@@ -1529,6 +1567,326 @@ export const WRENFIELD: GlobalBusiness = {
         bookAheadDays: 28,
         latestBookingMinutes: 120,
         freeCancelHours: 24,
+    },
+};
+
+const gear = (slug: string) => PULSE_PHOTOS[slug];
+
+/**
+ * The studio the saroh.tech demo film follows (owner, 4 Dec 2026): every
+ * feature the film shows, in dollars. Not in GLOBAL_BUSINESSES, so saroh.tech's
+ * seeded shots don't change; seeded alone with `db:seed:global-one yoga`.
+ */
+export const CEDARLINE: GlobalBusiness = {
+    key: "yoga",
+    name: "Cedarline Yoga",
+    slug: "cedarline-yoga",
+    legalName: "Cedarline Yoga LLC",
+    country: "US",
+    countryName: "United States",
+    currency: "USD",
+    // New York in winter (UTC-5, no daylight time until March): the seed
+    // needs a fixed offset; the after-seed step names it America/New_York.
+    zone: "Etc/GMT+5",
+    addressLine1: "1200 Sample Street",
+    city: "New York",
+    state: "NY",
+    postalCode: "10013",
+    phone: usPhone,
+    contactEmail: "hello.cedarline@example.com",
+    taxName: null,
+    taxRate: null,
+    taxId: null,
+    modules: ["CRM", "APPOINTMENTS", "WEBSITE", "COMMERCE", "PAYMENTS"],
+    film: { trade: "gym" },
+    plan: "pro",
+    memberships: {
+        plans: [
+            {
+                name: "Monthly unlimited",
+                description: "Every class, every week.",
+                price: 9900,
+                interval: "MONTH",
+                weight: 4,
+            },
+            {
+                name: "Four classes a month",
+                description: "One class a week, any you like.",
+                price: 5900,
+                interval: "MONTH",
+                classesPerMonth: 4,
+                weight: 3,
+            },
+            {
+                name: "Unlimited, yearly",
+                description: "A year of unlimited, paid once: two months free.",
+                price: 99000,
+                interval: "YEAR",
+                weight: 1,
+            },
+        ],
+        members: 18,
+    },
+    invoiceStyle: "CLASSIC",
+    stores: [
+        { key: "main", name: "SoHo studio" },
+        {
+            key: "east",
+            name: "Brooklyn studio",
+            address: "3400 Sample Avenue, Brooklyn, NY 11211",
+        },
+    ],
+    hours: hoursFrom({
+        MON: ["07:00", "20:00"],
+        TUE: ["07:00", "20:00"],
+        WED: ["07:00", "20:00"],
+        THU: ["07:00", "20:00"],
+        FRI: ["07:00", "18:00"],
+        SAT: ["08:00", "14:00"],
+        SUN: ["09:00", "13:00"],
+    }),
+    services: [
+        {
+            key: "private",
+            name: "Private session",
+            description: "An hour with your teacher, one to one.",
+            minutes: 60,
+            capacity: 1,
+            price: 4000,
+            weight: 4,
+        },
+        {
+            key: "intro",
+            name: "First class free",
+            description: "Come in, try a class, meet your teacher.",
+            minutes: 60,
+            capacity: 1,
+            price: 0,
+            weight: 2,
+        },
+        {
+            key: "flow",
+            name: "Vinyasa flow",
+            description: "A steady, breath-led hour for every level.",
+            minutes: 60,
+            capacity: 16,
+            price: 2000,
+            weight: 0,
+            classAt: [{ days: [1, 3], at: "18:00" }],
+            fill: [1, 1],
+        },
+        {
+            key: "slow",
+            name: "Slow and restorative",
+            description: "Long holds, props and a quiet room.",
+            minutes: 75,
+            capacity: 14,
+            price: 2200,
+            weight: 0,
+            classAt: [{ days: [6], at: "09:30" }],
+            fill: [1, 1],
+        },
+    ],
+    staff: [
+        {
+            key: "tessa",
+            name: "Tessa Lin",
+            title: "Owner and teacher",
+            owner: true,
+            services: ["private", "intro", "flow", "slow"],
+            hours: [
+                { days: [1, 2, 3, 4], from: "07:00", to: "20:00" },
+                { days: [5], from: "07:00", to: "18:00" },
+                { days: [6], from: "08:00", to: "14:00" },
+            ],
+        },
+        {
+            key: "maya",
+            name: "Maya Brooks",
+            title: "Teacher",
+            services: ["private", "intro", "slow"],
+            hours: [
+                { days: [2, 4], from: "09:00", to: "17:00" },
+                { days: [6, 0], from: "08:00", to: "13:00" },
+            ],
+        },
+    ],
+    team: [
+        {
+            key: "tessa",
+            name: "Tessa Lin",
+            email: "tessa.cedarline@example.com",
+            role: "OWNER",
+            staff: "tessa",
+        },
+        {
+            key: "owen",
+            name: "Owen Park",
+            email: "owen.cedarline@example.com",
+            role: "ADMIN",
+        },
+        {
+            key: "maya",
+            name: "Maya Brooks",
+            email: "maya.cedarline@example.com",
+            role: "MEMBER",
+            staff: "maya",
+        },
+    ],
+    categories: [{ key: "gear", name: "Studio gear" }],
+    options: [],
+    products: [
+        {
+            slug: "studio-yoga-mat",
+            name: "Studio yoga mat",
+            category: "gear",
+            price: "48.00",
+            description: "The grippy mat we use in class, 5 mm thick.",
+            stock: [14, 6],
+            warnAt: 4,
+            photos: gear("yoga-mat"),
+            weight: 4,
+        },
+        {
+            slug: "foam-roller",
+            name: "Foam roller",
+            category: "gear",
+            price: "32.00",
+            description: "For tight calves and slow Sunday mornings.",
+            stock: [9, 3],
+            warnAt: 3,
+            photos: gear("foam-roller"),
+            weight: 2,
+        },
+        {
+            slug: "studio-towel",
+            name: "Studio towel",
+            category: "gear",
+            price: "18.00",
+            description: "Soft cotton, sized for your mat.",
+            stock: [20, 8],
+            warnAt: 5,
+            photos: gear("gym-towel"),
+            weight: 3,
+        },
+        {
+            slug: "studio-tote",
+            name: "Studio bag",
+            category: "gear",
+            price: "36.00",
+            description: "Fits a rolled mat, a towel and a change of clothes.",
+            stock: [6, 2],
+            warnAt: 2,
+            photos: gear("gym-bag"),
+            weight: 1,
+        },
+    ],
+    discounts: [
+        {
+            code: "SPRING15",
+            description: "Fifteen percent off the shop this spring.",
+            percent: 15,
+        },
+    ],
+    reviews: [
+        {
+            product: "studio-yoga-mat",
+            rating: 5,
+            body: "Doesn't slip, even in the warm room. Worth it.",
+            reply: "So glad it's working for you. See you Wednesday!",
+        },
+        {
+            product: "studio-yoga-mat",
+            rating: 5,
+            body: "Same mat as class, so practice at home feels the same.",
+        },
+        {
+            product: "foam-roller",
+            rating: 4,
+            body: "Firm at first, now I use it every evening.",
+        },
+        {
+            product: "studio-towel",
+            rating: 5,
+            body: "Soft, dries fast, and fits the mat exactly.",
+        },
+    ],
+    regulars: [
+        {
+            key: "jamie",
+            first: "Jamie",
+            last: "Cole",
+            notes: ["Coming back after a knee injury. Prefers slow classes."],
+            visits: 6,
+            orders: 2,
+        },
+        { key: "priya", first: "Priya", last: "Shah", visits: 4, orders: 2 },
+        { key: "sam", first: "Sam", last: "Okafor", visits: 3, orders: 1 },
+    ],
+    people: 60,
+    busyness: 0.01,
+    todayAtLeast: 4,
+    orders: 24,
+    manualInvoices: [
+        {
+            key: "today",
+            billTo: "Sam Okafor",
+            email: "sam.okafor@example.com",
+            lines: [
+                {
+                    description: "Private session",
+                    quantity: 1,
+                    unit: 4000,
+                },
+            ],
+            daysAgo: 0,
+            dueInDays: 0,
+            paid: { after: 0, method: "CARD" },
+        },
+        {
+            key: "corp",
+            billTo: "Riverside Design Co.",
+            email: "office.riverside@example.com",
+            lines: [
+                {
+                    description: "Team yoga at your office, four Fridays",
+                    quantity: 4,
+                    unit: 15000,
+                },
+            ],
+            daysAgo: 12,
+            dueInDays: 14,
+        },
+    ],
+    site: {
+        heading: "Yoga for every body, in the heart of New York.",
+        text: "Small classes, kind teachers, and two studios. Your first class is free.",
+        cta: { label: "Book your free class", href: "/book" },
+        servicesHeading: "Classes and private sessions",
+        features: {
+            heading: "How it works",
+            items: [
+                {
+                    title: "Start with a free class",
+                    body: "An hour, no pressure, mats provided.",
+                },
+                {
+                    title: "Small classes",
+                    body: "Sixteen people at most, so your teacher sees you.",
+                },
+                {
+                    title: "Pay as you like",
+                    body: "Per class, or a membership you can pause.",
+                },
+            ],
+        },
+        visit: "<h2>Come and see us</h2><p>1200 Sample Street, New York, NY 10013</p><p>3400 Sample Avenue, Brooklyn, NY 11211</p><p>Open every day, from 7 am on weekdays.</p>",
+        footer: "Cedarline Yoga. A demo business.",
+    },
+    rules: {
+        bookAheadDays: 21,
+        latestBookingMinutes: 120,
+        freeCancelHours: 12,
     },
 };
 

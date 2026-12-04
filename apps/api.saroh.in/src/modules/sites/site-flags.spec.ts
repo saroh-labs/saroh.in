@@ -368,6 +368,21 @@ describe("broken links", () => {
         }
     });
 
+    it("accepts the site's own routes, which answer without a page", () => {
+        for (const href of [
+            "/book",
+            "/book?service=x",
+            "/shop/mats",
+            "/checkout",
+        ]) {
+            const flags = checkPage(
+                page([{ type: "cta", content: { label: "Book", href } }]),
+                ["/"],
+            );
+            expect(types(flags)).not.toContain("brokenLink");
+        }
+    });
+
     it("says nothing about external links", () => {
         // Checking one means a network request: a pre-publish screen that
         // stalls on someone else's slow server, or wrongly calls a live site

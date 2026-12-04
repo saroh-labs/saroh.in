@@ -524,7 +524,7 @@ export const FLAG_METADATA: Record<FlagKey, FlagMetadata> = {
         shownAs: "Ask AI",
         group: "feature",
         purpose:
-            "Lets a business on a paying plan ask Ask AI about its own data and get drafts to confirm (DEC-220). Turn it on for Saroh's own test business first, and for merchants only once Anthropic has confirmed zero data retention in writing; off, Ask AI says \"Ask AI isn't available right now\" and its button stays, history is still readable, and nothing is counted.",
+            "Lets a business on a paying plan ask Ask AI about its own data and get drafts to confirm (DEC-220). Turn it on for Saroh's own test business first; for merchants on Anthropic's standard API terms (no training, up to 30 days' retention, disclosed in the privacy policy, DEC-287); off, Ask AI says \"Ask AI isn't available right now\" and its button stays, history is still readable, and nothing is counted.",
         owner: "Owner",
         reviewBy: "2027-06-30",
         removeWhen:
