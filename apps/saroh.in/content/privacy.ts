@@ -27,7 +27,9 @@
  * Saroh reads from Google Calendar said exactly (other events' start and
  * end, never titles or guests), encrypted access and what a disconnect
  * deletes, 4 Dec, the owner asked for it for Google's OAuth review, NOT
- * YET in the owner's doc).
+ * YET in the owner's doc; Anthropic keeps Ask AI questions under its own
+ * retention policy and does not train on them, 4 Dec, DEC-287, the owner chose it, NOT YET
+ * in the owner's doc).
  * Published VERBATIM at
  * /privacy: do not reword it here. A change comes from the owner's text,
  * and moves `publishOn`, which is the "Last updated" date the page shows.
@@ -96,7 +98,7 @@ Every company that receives personal data from Saroh, what it gets and why. A ro
 | MSG91 | Phone numbers and one-time codes | Sending sign-in codes by SMS or WhatsApp, when someone signs in with a phone number |
 | Meta (WhatsApp Cloud API) | Phone numbers, one-time codes and the message sent | Sending sign-in codes and notices on WhatsApp from Saroh's own number |
 | Meta (Facebook, Instagram) and Threads | The posts you schedule, and your Page's or profile's name and access | Posting for your business, when you turn on Saroh Social and connect those accounts |
-| Anthropic | The question you type in Ask AI and the business records needed to answer it. Processed outside India | Answering Ask AI questions, when your business turns it on |
+| Anthropic | The question you type in Ask AI and the business records needed to answer it. Processed outside India. Anthropic keeps it under its own data retention policy and does not use it to train its models (privacy.anthropic.com) | Answering Ask AI questions, when your business turns it on |
 | Google (sign-in) | Your name, email and Google account ID | Signing you in with Google, when you choose it |
 | Google (Calendar and Meet) | The bookings Saroh adds to your calendar, your calendars' busy times and Meet link settings | Putting bookings on your calendar, keeping busy times free and adding Meet links, when you connect Google Calendar |
 | GitHub | Your name, email and GitHub account ID | Signing you in with GitHub, when you choose it |

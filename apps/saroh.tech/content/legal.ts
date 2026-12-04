@@ -357,7 +357,7 @@ export const PRIVACY: readonly LegalSection[] = [
             "PostHog: counting visits to this site, finding and fixing errors in Saroh, seeing which setup steps businesses complete, and keeping the recordings of use. Stored in the EU.",
             "Google or GitHub: your name, email and account ID, only if you choose to sign in with them.",
             "Cloudflare Turnstile: your IP address and browser details, to check a form is filled in by a person and not a bot.",
-            "Anthropic: the question you type in Ask AI and the business records needed to answer it, when your business turns Ask AI on. Processed outside India.",
+            "Anthropic: the question you type in Ask AI and the business records needed to answer it, when your business turns Ask AI on. Processed outside India. Anthropic keeps it under its own data retention policy and does not use it to train its models (privacy.anthropic.com).",
             "Google (Calendar and Meet): the bookings Saroh adds to your calendar, your calendars' busy times and Meet link settings, when you connect Google Calendar.",
             "Meta (Facebook, Instagram) and Threads: the posts you schedule, and your Page's or profile's name and access, when you turn on Saroh Social and connect those accounts.",
         ],
